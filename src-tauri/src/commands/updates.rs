@@ -131,7 +131,15 @@ fn parse_release(value: &Value, now: u64) -> Result<UpdateInfo, String> {
         .find_map(|asset| {
             let name = asset["name"].as_str()?.to_ascii_lowercase();
             let url = asset["browser_download_url"].as_str()?;
-            (name.ends_with("-portable.zip") && official_url(url, true)).then(|| url.to_owned())
+            let matches_platform = if cfg!(windows) {
+                name.ends_with("-portable.zip")
+            } else if cfg!(target_os = "macos") {
+                let arch = if cfg!(target_arch = "aarch64") { "macos-arm64.dmg" } else { "macos-x64.dmg" };
+                name.ends_with(arch)
+            } else {
+                name.ends_with("linux-x64.appimage")
+            };
+            (matches_platform && official_url(url, true)).then(|| url.to_owned())
         })
         .unwrap_or_default();
     info.notes = value["body"]
@@ -284,15 +292,7 @@ pub fn open_update_link(url: String) -> Result<(), String> {
     {
         return Err("只允许打开本项目官方 Release 或下载地址".into());
     }
-    #[cfg(windows)]
-    hidden_command("rundll32.exe")
-        .args(["url.dll,FileProtocolHandler", &url])
-        .spawn()
-        .map_err(|e| e.to_string())?;
-    #[cfg(not(windows))]
-    return Err("当前仅支持 Windows 上打开下载链接".into());
-    #[allow(unreachable_code)]
-    Ok(())
+    super::native::open_url(&url)
 }
 
 #[cfg(test)]
@@ -314,6 +314,7 @@ mod tests {
             false
         ));
         value["assets"][0]["browser_download_url"] = "https://github.com/fysh1010/AgentSkillHub/releases/download/v999.0.0/AgentSkillHub-v999.0.0-portable.zip".into();
+        #[cfg(windows)]
         assert!(!parse_release(&value, 42).unwrap().download_url.is_empty());
         value["prerelease"] = true.into();
         assert!(parse_release(&value, 42).is_err());

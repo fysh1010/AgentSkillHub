@@ -1,22 +1,31 @@
 import { readonly, ref } from "vue";
 
 export const appearanceOptions = [
-  { id: "monochrome", name: "黑白", color: "#27272a" },
-  { id: "blue", name: "蓝白", color: "#3b82f6" },
-  { id: "latte", name: "Catppuccin Latte", color: "#8839ef" },
-  { id: "mocha", name: "Catppuccin Mocha", color: "#cba6f7" },
-  { id: "tokyo", name: "Tokyo Night", color: "#7aa2f7" },
-  { id: "nord", name: "Nord", color: "#88c0d0" },
+  { id: "fluent", name: "Fluent 云母", color: "#1769d2", description: "清透蓝灰 · 细边框与悬浮层次" },
+  { id: "material", name: "Material You", color: "#6750a4", description: "柔和紫调 · 圆润分层色面" },
+  { id: "bento", name: "便当网格", color: "#426951", description: "模块卡片 · 清晰紧凑的层次" },
+  { id: "glass", name: "玻璃拟态", color: "#5c54c7", description: "半透材质 · 高光与柔和光晕" },
+  { id: "soft-gradient", name: "柔雾渐层", color: "#b74477", description: "粉紫渐层 · 柔软边缘与浮影" },
+  { id: "neumorphism", name: "新拟物柔光", color: "#37699a", description: "同色柔光 · 双向明暗浮雕" },
+  { id: "notion", name: "Notion 工作区", color: "#3b6d91", description: "纸感白灰 · 克制安静的工具界面" },
+  { id: "swiss", name: "瑞士国际主义", color: "#c6382b", description: "黑白红 · 利落细框与精确秩序" },
+  { id: "luxury", name: "奢华极简", color: "#796343", description: "暖纸香槟 · 精细边框与柔和层次" },
+  { id: "oled", name: "OLED 深夜", color: "#8cbcff", description: "深黑蓝调 · 高对比的悬浮面板" },
 ] as const;
+
 export type Appearance = typeof appearanceOptions[number]["id"];
 const storageKey = "agentskillhub.appearance";
+const legacyAppearance: Record<string, Appearance> = {
+  monochrome: "fluent", blue: "fluent", latte: "material",
+  mocha: "oled", tokyo: "oled", nord: "oled",
+};
 
 function loadAppearance(): Appearance {
   try {
     const saved = localStorage.getItem(storageKey);
-    return appearanceOptions.some(option => option.id === saved) ? saved as Appearance : "monochrome";
+    return appearanceOptions.some(option => option.id === saved) ? saved as Appearance : legacyAppearance[saved || ""] || "fluent";
   } catch {
-    return "monochrome";
+    return "fluent";
   }
 }
 

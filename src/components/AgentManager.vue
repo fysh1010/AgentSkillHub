@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, useId, watch } from "vue";
 import { discovery, discoverMachine, loadAll, openSkillAllocation, store, toast } from "../store";
 import { revealPath, saveCustomAgent, setAgentManagement } from "../api/tauri";
 import { useEsc } from "../composables/useEsc";
@@ -7,6 +7,13 @@ import type { MachineAgent } from "../types";
 import { mcpInventory, mcpSaveBinding, mcpFormats, type McpTarget } from "../api/mcp";
 import AgentIcon from "./AgentIcon.vue";
 
+const props = withDefaults(defineProps<{ editorOnly?: boolean; editAgentId?: string }>(), { editorOnly: false, editAgentId: "" });
+const emit = defineEmits<{ close: [] }>();
+type PathTarget = Pick<MachineAgent, "id" | "name" | "skills_dir" | "executable_path" | "management_enabled" | "installed">;
+const editor = ref<HTMLElement | null>(null);
+const editorTitleId = useId();
+let editorRequest = 0;
+onBeforeUnmount(() => { editorRequest++; });
 const list = ref<"installed" | "uninstalled">("installed");
 const keyword = ref("");
 const busy = ref("");
@@ -26,6 +33,11 @@ async function refreshBindings() {
 function mcpTarget(id: string) { return mcpTargets.value.find(t => t.agent_id === id); }
 watch(() => store.revision, () => { if (!editing.value && !saving.value && !busy.value) void refreshBindings(); });
 useEsc(() => { if (!saving.value) editing.value = false; });
+watch(editing, async open => {
+  if (!open) { if (props.editorOnly) emit("close"); return; }
+  await nextTick();
+  editor.value?.querySelector<HTMLInputElement>("input:not([readonly])")?.focus();
+});
 
 const candidates = computed(() => (discovery.inventory?.agents || []).filter(a => !a.shared));
 const installed = computed(() => candidates.value.filter(a => a.installed));
@@ -37,6 +49,7 @@ const visible = computed(() => (list.value === "installed" ? installed.value : u
   `${a.name} ${a.id} ${a.skills_dir}`.toLowerCase().includes(keyword.value.trim().toLowerCase())));
 
 onMounted(() => {
+  if (props.editorOnly) return;
   if (!discovery.inventory || Date.now()/1000 - discovery.inventory.scanned_at > 15) void discoverMachine();
   void refreshBindings();
 });
@@ -55,12 +68,14 @@ async function toggle(agent: MachineAgent, value: boolean) {
   finally { busy.value = ""; }
 }
 
-async function openEditor(agent?: MachineAgent) {
-  if (bindingLoading.value) return;
+async function openEditor(agent?: PathTarget) {
+  if (bindingLoading.value || saving.value) return false;
+  const request = ++editorRequest;
   bindingLoading.value = true;
   try { mcpTargets.value = (await mcpInventory()).targets; }
-  catch(e) { toast(`无法读取 MCP 配置位置：${e}`, "error"); return; }
-  finally { bindingLoading.value = false; }
+  catch(e) { if (request === editorRequest) toast(`无法读取 MCP 配置位置：${e}`, "error"); return false; }
+  finally { if (request === editorRequest) bindingLoading.value = false; }
+  if (request !== editorRequest) return false;
   originalId.value = agent?.id || "";
   Object.assign(form, { id:agent?.id || "", name:agent?.name || "", skills_dir:agent?.skills_dir || "",
     executable_path:agent?.executable_path || store.config?.agent_preferences?.[agent?.id || ""]?.executable_path || "",
@@ -69,7 +84,22 @@ async function openEditor(agent?: MachineAgent) {
     mcp_format:mcpTargets.value.find(t => t.agent_id === agent?.id)?.binding?.format || "json" });
   if (agent && !agent.installed) form.enabled = true;
   editing.value = true;
+  return true;
 }
+
+watch(() => props.editAgentId, async id => {
+  if (!props.editorOnly || !id) return;
+  const registered = store.config?.agents.find(agent => agent.id === id);
+  if (!registered) { toast("此 Agent 已不可用，请刷新后重试", "error"); emit("close"); return; }
+  const agent = discovery.inventory?.agents.find(agent => agent.id === id);
+  const preferences = store.config?.agent_preferences[id];
+  const opened = await openEditor({
+    id, name: registered.name, skills_dir: registered.skills_dir,
+    executable_path: preferences?.executable_path || agent?.executable_path || "",
+    management_enabled: preferences?.enabled !== false, installed: agent?.installed ?? true,
+  });
+  if (!opened) emit("close");
+}, { immediate: true });
 
 async function save() {
   if (saving.value || discovery.loading) return;
@@ -109,6 +139,7 @@ function evidenceLabel(agent: MachineAgent) {
 
 <template>
   <section class="agent-manager">
+    <template v-if="!props.editorOnly">
     <div class="manager-heading">
       <div><h2>AI Agent 工具</h2><p>先确认本机已安装的工具，再选择允许本软件配置哪些 Agent。</p></div>
       <div class="manager-actions"><button class="btn" :disabled="discovery.loading || !!busy || saving" @click="discoverMachine()">{{ discovery.loading ? '扫描中…' : '↻ 重新扫描' }}</button><button class="btn primary" :disabled="discovery.loading || !!busy" @click="openEditor()">＋ 自定义工具</button></div>
@@ -152,11 +183,12 @@ function evidenceLabel(agent: MachineAgent) {
       </article>
       <div v-if="!visible.length" class="empty"><div class="icon">⌕</div>{{ discovery.loading ? '正在查找本机安装的工具…' : keyword ? '没有匹配的工具。' : list === 'installed' ? '尚未确认已安装的 Agent，可以重新扫描或自定义添加。' : '没有其他待确认的工具。' }}</div>
     </div>
-    <div v-if="configured" class="manager-footer"><span>开关即时保存，无需额外点击保存。</span><button class="btn" @click="configure">配置已开启的 Agent →</button></div>
+    <div v-if="configured" class="manager-footer"><span>开关即时保存，无需额外点击保存。</span><button class="btn" @click="configure">查看部署差异 →</button></div>
+    </template>
 
     <div v-if="editing" class="modal-mask" @click.self="!saving && (editing = false)">
-      <form class="modal custom-agent-modal" @submit.prevent="save">
-        <div class="modal-head"><b>{{ originalId ? '编辑并确认工具路径' : '添加自定义工具' }}</b><button type="button" class="btn ghost" :disabled="saving" aria-label="关闭" @click="editing = false">✕</button></div>
+      <form ref="editor" class="modal custom-agent-modal" role="dialog" aria-modal="true" :aria-labelledby="editorTitleId" @submit.prevent="save">
+        <div class="modal-head"><b :id="editorTitleId">{{ originalId ? '编辑并确认工具路径' : '添加自定义工具' }}</b><button type="button" class="btn ghost" :disabled="saving" aria-label="关闭" @click="editing = false">✕</button></div>
         <div class="modal-body">
           <p class="custom-help">自定义用于新工具、便携安装或自动识别失败的情况。请确认本机已经安装该工具；提供有效的技能目录或程序文件作为依据。</p>
           <label>工具名称<input v-model="form.name" class="input" required placeholder="例如 My Agent" /></label>
@@ -183,14 +215,42 @@ function evidenceLabel(agent: MachineAgent) {
 .manager-heading,.manager-toolbar,.manager-footer { justify-content:space-between; gap:18px; }
 .manager-heading h2 { font-size:17px; font-weight:600; }.manager-heading p { margin-top:5px; color:var(--muted); font-size:12px; }
 .manager-actions { gap:9px; flex-shrink:0; }.manager-summary { gap:24px; padding:18px 0 22px; color:var(--muted); font-size:12px; }.manager-summary b { color:var(--text); font-weight:600; margin-right:4px; }
-.catalog-note { margin-left:auto; color:var(--faint); font-size:11px; }.manager-tabs { display:flex; gap:4px; background:var(--panel-2); padding:4px; border-radius:7px; }
-.manager-tabs button { border:1px solid transparent; border-radius:5px; background:none; color:var(--muted); font-size:12px; padding:7px 11px; cursor:pointer; white-space:nowrap; }.manager-tabs button.active { background:var(--panel); color:var(--text); border-color:var(--border); box-shadow:var(--shadow-sm); }.manager-tabs span { margin-left:5px; font-size:10px; color:var(--faint); }
-.manager-search { width:260px; }.manager-note { margin:14px 0 18px; color:var(--muted); font-size:11px; line-height:1.8; }
-.agent-settings-list { border:1px solid var(--border); border-radius:10px; overflow:hidden; }.agent-settings-row { display:flex; gap:14px; align-items:center; padding:20px; border-bottom:1px solid var(--border-soft); }.agent-settings-row:last-child { border-bottom:0; }.agent-settings-row:hover { background:var(--bg-soft); }
-.tool-avatar { width:38px; height:38px; border:1px solid var(--border); border-radius:9px; background:var(--panel); display:grid; place-items:center; font:500 12px "Bahnschrift",sans-serif; flex-shrink:0; }.tool-content { flex:1; min-width:0; }.tool-title { gap:10px; margin-bottom:7px; }.tool-title h3 { font-size:13px; font-weight:600; }.tool-title .badge { font-size:10px; }
-.tool-path { gap:8px; min-width:0; }.tool-path > span { font-size:10px; color:var(--faint); }.tool-path code { font-size:11px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--muted); }.path-link { border:0; background:none; color:var(--accent); cursor:pointer; font-size:14px; flex-shrink:0; }
-.tool-link-map { display:flex; align-items:baseline; flex-wrap:wrap; gap:4px 8px; margin-top:7px; font-size:10px; color:var(--muted); }.tool-link-map code { font-size:10px; color:var(--text); overflow-wrap:anywhere; }.tool-skill-links { margin-top:8px; color:var(--muted); font-size:10px; }.tool-skill-links summary { cursor:pointer; width:max-content; max-width:100%; color:var(--accent); }.tool-skill-links .tool-link-map { padding:4px 0 4px 10px; border-left:1px solid var(--border); }
-.tool-evidence { margin-top:5px; color:var(--faint); font-size:10px; }.tool-actions { gap:24px; flex-shrink:0; }.tool-edit { font-size:11px; border:0; background:none; cursor:pointer; color:var(--muted); }.tool-edit:hover { color:var(--accent); text-decoration:underline; }.management-control { min-width:121px; justify-content:flex-end; gap:10px; font-size:11px; color:var(--muted); }.management-switch { width:34px; height:20px; padding:2px; border:1px solid #d4d4d8; border-radius:12px; background:#d4d4d8; cursor:pointer; flex-shrink:0; }.management-switch span { display:block; width:14px; height:14px; background:#fff; border-radius:50%; box-shadow:0 1px 2px #0002; transition:transform .15s; }.management-switch.on { background:var(--accent); border-color:var(--accent); }.management-switch.on span { transform:translateX(14px); }.unavailable-label { font-size:11px; color:var(--faint); min-width:121px; text-align:right; }
+.catalog-note { margin-left: auto; color: var(--faint); font-size: 11px; }
+.manager-tabs { display: flex; gap: 4px; background: var(--panel-2); border: 1px solid var(--border-soft); padding: 4px; border-radius: 10px; box-shadow: var(--glass-highlight); }
+.manager-tabs button { border: 1px solid transparent; border-radius: 7px; background: none; color: var(--muted); font-size: 12px; padding: 7px 12px; cursor: pointer; white-space: nowrap; transition: all 0.15s; }
+.manager-tabs button:hover { color: var(--text); }
+.manager-tabs button.active { background: var(--nav-active-bg); color: var(--nav-active-text); border-color: var(--glass-rim); font-weight: 600; box-shadow: var(--shadow-sm); }
+.manager-tabs span { margin-left: 5px; font-size: 10.5px; color: var(--faint); }
+.manager-search { width: 260px; }
+.manager-note { margin: 14px 0 18px; color: var(--muted); font-size: 11.5px; line-height: 1.8; }
+.agent-settings-list { border: 1px solid var(--border); border-radius: var(--radius); background: var(--panel); box-shadow: var(--shadow-sm), var(--glass-highlight); overflow: hidden; }
+.agent-settings-row { display: flex; gap: 14px; align-items: center; padding: 18px 20px; border-bottom: 1px solid var(--border-soft); transition: background-color 0.15s; }
+.agent-settings-row:last-child { border-bottom: 0; }
+.agent-settings-row:hover { background: var(--bg-soft); }
+.tool-avatar { width: 40px; height: 40px; border: 1px solid var(--glass-rim); border-radius: 10px; background: var(--panel-2); box-shadow: var(--glass-highlight); display: grid; place-items: center; font: 500 12px "Bahnschrift", sans-serif; flex-shrink: 0; }
+.tool-content { flex: 1; min-width: 0; }
+.tool-title { gap: 10px; margin-bottom: 7px; }
+.tool-title h3 { font-size: 13.5px; font-weight: 650; }
+.tool-title .badge { font-size: 10px; }
+.tool-path { gap: 8px; min-width: 0; }
+.tool-path > span { font-size: 10px; color: var(--faint); }
+.tool-path code { font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+.path-link { border: 0; background: none; color: var(--accent); cursor: pointer; font-size: 14px; flex-shrink: 0; }
+.tool-link-map { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 8px; margin-top: 7px; font-size: 10px; color: var(--muted); }
+.tool-link-map code { font-size: 10px; color: var(--text); overflow-wrap: anywhere; }
+.tool-skill-links { margin-top: 8px; color: var(--muted); font-size: 10px; }
+.tool-skill-links summary { cursor: pointer; width: max-content; max-width: 100%; color: var(--accent); }
+.tool-skill-links .tool-link-map { padding: 4px 0 4px 10px; border-left: 1px solid var(--border); }
+.tool-evidence { margin-top: 5px; color: var(--faint); font-size: 10.5px; }
+.tool-actions { gap: 16px; flex-shrink: 0; }
+.tool-edit { font-size: 11.5px; border: 0; background: none; cursor: pointer; color: var(--muted); }
+.tool-edit:hover { color: var(--accent); text-decoration: underline; }
+.management-control { min-width: 121px; justify-content: flex-end; gap: 10px; font-size: 11.5px; color: var(--muted); }
+.management-switch { width: 38px; height: 22px; padding: 2px; border: 1px solid var(--border); border-radius: 999px; background: color-mix(in srgb, var(--muted) 26%, transparent); cursor: pointer; flex-shrink: 0; transition: background-color 0.2s, border-color 0.2s; }
+.management-switch span { display: block; width: 16px; height: 16px; background: #fff; border-radius: 50%; box-shadow: 0 2px 5px rgba(0, 0, 0, 0.24); transition: transform 0.22s cubic-bezier(0.34, 1.56, 0.64, 1); }
+.management-switch.on { background: var(--grad); border-color: transparent; }
+.management-switch.on span { transform: translateX(16px); }
+.unavailable-label { font-size: 11px; color: var(--faint); min-width: 121px; text-align: right; }
 .manager-footer { margin-top:18px; color:var(--faint); font-size:11px; }.manager-error { color:var(--red); background:var(--red-soft); padding:12px; margin-bottom:12px; border-radius:7px; display:flex; justify-content:space-between; }.manager-warning { color:var(--amber); background:var(--amber-soft); border-radius:6px; padding:10px; font-size:12px; margin-bottom:10px; }
 .custom-agent-modal { max-width:560px; }.custom-help { color:var(--muted); font-size:12px; margin-bottom:18px; line-height:1.8; }.custom-agent-modal .modal-body > label { display:block; font-size:12px; margin-top:14px; }.custom-agent-modal .input { margin-top:6px; }.custom-agent-modal .custom-enable { display:flex !important; align-items:center; gap:8px; }.optional { margin-left:8px; color:var(--faint); font-size:10px; }
 @media(max-width:1150px) { .catalog-note { display:none; }.manager-heading { align-items:flex-start; }.manager-actions { flex-wrap:wrap; justify-content:flex-end; }.tool-actions { flex-direction:column-reverse; align-items:flex-end; gap:10px; }.management-control,.unavailable-label { min-width:auto; }.manager-search { width:220px; } }

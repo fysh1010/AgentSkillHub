@@ -3,6 +3,10 @@ import { computed, ref } from "vue";
 import { store, loadAll, toast } from "../store";
 import { clearAudit, formatTs } from "../api/tauri";
 import type { AuditEntry } from "../types";
+import ConfirmDialog from "../components/ConfirmDialog.vue";
+
+/** 嵌入设置页时不再渲染页面级标题。 */
+withDefaults(defineProps<{ embedded?: boolean }>(), { embedded: false });
 
 const expanded = ref<string | null>(null);
 const audit = computed<AuditEntry[]>(() => [...(store.config?.audit || [])].reverse());
@@ -14,6 +18,7 @@ function agentName(id: string) {
 
 function tone(e: AuditEntry) {
   if (e.action === "rollback") return "amber";
+  if (e.action === "relocate_skill" || e.action === "delete_skill") return "blue";
   return e.actions.every((a) => a.ok) ? "green" : "red";
 }
 
@@ -21,33 +26,56 @@ function actionLabel(kind: string) {
   const map: Record<string, string> = {
     create_link: "创建链接",
     remove_link: "移除链接",
+    copy_skill: "复制部署",
+    remove_copy: "移除副本",
     remove_parent_link: "迁移整目录",
     recycle_dir: "移入回收站",
   };
   return map[kind] || kind;
 }
 
+const confirmOpen = ref(false);
+const clearing = ref(false);
+
 async function doClear() {
-  if (!confirm("确定清空全部部署记录？此操作只删除日志，不影响已部署的链接。")) return;
+  if (clearing.value) return;
+  clearing.value = true;
   try {
     await clearAudit();
     await loadAll();
     toast("审计日志已清空", "success");
+    confirmOpen.value = false;
   } catch (e) {
     toast(String(e), "error");
+  } finally {
+    clearing.value = false;
   }
 }
 </script>
 
 <template>
   <div>
-    <header class="page-head">
+    <header v-if="!embedded" class="page-head">
       <div>
         <h1>部署记录</h1>
         <p class="sub">每次部署 / 回滚 / 删除的完整操作明细，可追溯到单条链接</p>
       </div>
-      <button class="btn danger" @click="doClear()">清空记录</button>
+      <button class="btn danger" @click="confirmOpen = true">清空记录</button>
     </header>
+    <div v-else class="audit-head">
+      <p class="audit-note">每次部署 / 回滚 / 删除的完整操作明细，可追溯到单条链接。</p>
+      <button class="btn danger" @click="confirmOpen = true">清空记录</button>
+    </div>
+    <ConfirmDialog
+      :open="confirmOpen"
+      title="清空部署记录"
+      message="确定清空全部部署记录？此操作只删除日志，不影响已部署的链接。"
+      confirm-text="清空记录"
+      danger
+      :busy="clearing"
+      @confirm="doClear()"
+      @cancel="confirmOpen = false"
+    />
 
     <div class="timeline">
       <div v-for="e in audit" :key="e.id" class="card entry">
@@ -97,13 +125,19 @@ h1 {
   margin-top: 2px;
 }
 
+.audit-head { display:flex; align-items:center; justify-content:space-between; gap:16px; margin-bottom:16px; }
+.audit-note { color:var(--muted); font-size:12.5px; }
 .timeline {
   display: flex;
   flex-direction: column;
   gap: 10px;
 }
 .entry {
-  padding: 12px 16px;
+  padding: 14px 18px;
+}
+.entry:hover {
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--border));
+  background: var(--panel-hover);
 }
 .entry-head {
   display: flex;

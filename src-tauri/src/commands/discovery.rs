@@ -586,6 +586,7 @@ fn inspect_agent(
         management_enabled: false,
         executable_path,
         custom: false,
+        deploy_mode: String::new(),
     }
 }
 

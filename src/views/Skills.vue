@@ -1,159 +1,425 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from "vue";
-import { marked } from "marked";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { renderMarkdown } from "../utils/markdown";
 import {
   store,
   ui,
-  openAgentSettings,
   loadAll,
-  isEnabled,
-  deleteSkill,
+  navigate,
+  deleteSkills,
   toast,
   ensureTranslate,
-  needsTranslation,
-  transMap,
   skillMeta,
   updateSkillMeta,
-  secLevels,
   loadSecuritySummary,
 } from "../store";
 import {
   formatBytes,
   formatTs,
   readSkillDetail,
-  listTrash,
-  restoreTrash,
-  purgeTrash,
   scanSkillSecurity,
+  createSkill,
+  createSkillCategory,
+  readSkillContent,
+  writeSkillContent,
+  relocateSkill,
+  revealPath,
+  savePreset,
+  restoreTrash,
 } from "../api/tauri";
-import type { SkillInfo, SkillDetail, TrashItem, SecurityReport } from "../types";
+import type { SkillInfo, SkillDetail, SecurityReport } from "../types";
 import { useEsc } from "../composables/useEsc";
+import { openBulkAssign } from "../composables/useSkillAssignments";
 import SkillIcon from "../components/SkillIcon.vue";
+import SkillRow from "../components/SkillRow.vue";
+import CategoryPicker from "../components/CategoryPicker.vue";
 import SkillAssignments from "../components/SkillAssignments.vue";
-import AgentOwnedSkills from "../components/AgentOwnedSkills.vue";
-import ResourceTabs from "../components/ResourceTabs.vue";
-import SkillAllocation from "../components/SkillAllocation.vue";
-import AgentConfig from "./AgentConfig.vue";
-import SkillCategories from "../components/SkillCategories.vue";
-import { categoryLabel, inSkillCategory, ROOT_CATEGORY, skillCategories } from "../utils/skillCategories";
-const resourceTab = ref("library");
+import { categoryLabel, ROOT_CATEGORY } from "../utils/skillCategories";
 
-// Esc 按弹窗层级关闭：全文预览 > 删除确认 > 技能详情
+function stored(key: string, fallback: string): string {
+  try { return localStorage.getItem(key) ?? fallback; } catch { return fallback; }
+}
+
+// Esc 按弹窗层级关闭：编辑 > 新建/移动 > 全文预览 > 删除确认 > 详情抽屉
 useEsc(() => {
-  if (detail.value) detail.value = null;
-  else if (confirming.value && !deleting.value) confirming.value = null;
+  if (presetOpen.value) {
+    if (!presetSaving.value) presetOpen.value = false;
+  }
+  else if (editing.value) editing.value = null;
+  else if (relocating.value) relocating.value = null;
+  else if (newOpen.value) { if (!creating.value) newOpen.value = false; }
+  else if (categoryOpen.value) categoryOpen.value = false;
+  else if (detail.value) detail.value = null;
+  else if (confirming.value.length) { if (!deleting.value) confirming.value = []; }
   else if (selected.value) selected.value = null;
 });
 
-const keyword = ref("");
-const activeCat = ref("");
-const activeTag = ref("");
-try { activeCat.value = localStorage.getItem("ash.skillCategory") || ""; } catch { /* 存储不可用时使用全部技能。 */ }
+const keyword = ref(stored("ash.skillKeyword", ""));
+const activeCat = ref(stored("ash.skillCategory", ""));
+const filterAgent = ref("");
+const onlyAssigned = ref(false);
+const categoriesExpanded = ref(false);
+const layoutOptions = [
+  { id: "list", label: "列表", icon: "M4 5h16M4 12h16M4 19h16" },
+  { id: "grid3", label: "三列", icon: "M3 4h4v16H3zM10 4h4v16h-4zM17 4h4v16h-4z" },
+  { id: "grid4", label: "四列", icon: "M2 4h3v16H2zM8 4h3v16H8zM14 4h3v16h-3zM20 4h2v16h-2z" },
+] as const;
+type SkillLayout = typeof layoutOptions[number]["id"];
+const savedLayout = stored("ash.skillLayout", "grid3");
+const layout = ref<SkillLayout>(layoutOptions.some(option => option.id === savedLayout) ? savedLayout as SkillLayout : "grid3");
+watch(layout, value => {
+  try { localStorage.setItem("ash.skillLayout", value); } catch { /* 不影响本次布局切换。 */ }
+});
+const selecting = ref(false);
+const checkedKeys = ref(new Set<string>());
+const currentPage = ref(1);
+const PAGE_SIZE = 48;
+
+watch(filterAgent, id => { onlyAssigned.value = !!id; });
+watch(() => store.agents.map(agent => agent.agent.id), ids => {
+  if (filterAgent.value && !ids.includes(filterAgent.value)) filterAgent.value = "";
+});
+
 watch(activeCat, category => {
   try { localStorage.setItem("ash.skillCategory", category); } catch { /* 不影响本次筛选。 */ }
 });
+watch(keyword, () => {
+  try {
+    localStorage.setItem("ash.skillKeyword", keyword.value);
+  } catch { /* 本地存储不可用时忽略。 */ }
+});
+
+/** 顶部只展示一级目录；更深层目录在下方最多投影成二级分组。 */
+function topCategory(category: string): string {
+  if (!category || category === ROOT_CATEGORY) return ROOT_CATEGORY;
+  return category.split("/")[0];
+}
+
+const extraCats = ref<string[]>([]);
+try {
+  const raw = localStorage.getItem("ash.extraCategories");
+  if (raw) extraCats.value = JSON.parse(raw) as string[];
+} catch { /* 忽略损坏的本地分类缓存。 */ }
+
+const topCategories = computed(() => {
+  const map = new Map<string, number>();
+  let uncategorized = 0;
+  for (const skill of store.skills) {
+    const top = topCategory(skill.category);
+    if (top === ROOT_CATEGORY) { uncategorized++; continue; }
+    map.set(top, (map.get(top) || 0) + 1);
+  }
+  return {
+    items: [...map.entries()]
+      .sort((a, b) => a[0].localeCompare(b[0], "zh", { numeric: true }))
+      .map(([id, count]) => ({ id, name: categoryLabel(id), count })),
+    uncategorized,
+  };
+});
+
+const categories = computed(() => {
+  const items = [...topCategories.value.items];
+  for (const id of extraCats.value) {
+    if (!items.some(item => item.id === id)) items.push({ id, name: categoryLabel(id), count: 0 });
+  }
+  return items.sort((a, b) => a.id.localeCompare(b.id, "zh", { numeric: true }));
+});
+const visibleCategories = computed(() => {
+  if (categoriesExpanded.value) return categories.value;
+  const items = categories.value.slice(0, 6);
+  const selectedCategory = categories.value.find(item => item.id === activeCat.value);
+  if (selectedCategory && !items.includes(selectedCategory)) items.push(selectedCategory);
+  return items;
+});
+const hiddenCategoryCount = computed(() => categories.value.length - visibleCategories.value.length);
+
 watch(() => [store.config?.skills_root, store.skills] as const, () => {
   if (store.loading) return;
-  if (activeCat.value && activeCat.value !== ROOT_CATEGORY && !skillCategories(store.skills).includes(activeCat.value)) activeCat.value = "";
+  if (activeCat.value && activeCat.value !== ROOT_CATEGORY && !topCategories.value.items.some(c => c.id === activeCat.value) && !extraCats.value.includes(activeCat.value)) activeCat.value = "";
 });
+
+function rememberCategory(category: string) {
+  const top = topCategory(category);
+  if (!top || top === ROOT_CATEGORY || extraCats.value.includes(top) || topCategories.value.items.some(c => c.id === top)) return;
+  extraCats.value = [...extraCats.value, top];
+  try { localStorage.setItem("ash.extraCategories", JSON.stringify(extraCats.value)); } catch { /* 忽略。 */ }
+}
+
+
+const filterAgentKeys = computed(() => new Set(store.agents.find(a => a.agent.id === filterAgent.value)?.assigned_skills || []));
+const configuredKeys = computed(() => {
+  const keys = new Set(Object.values(store.config?.agent_configs || {}).flatMap(config => config.enabled_skills));
+  for (const project of store.config?.projects || []) {
+    for (const agent of project.agents) for (const key of agent.enabled_skills) keys.add(key);
+  }
+  return keys;
+});
+
+const filtered = computed(() => {
+  const kw = keyword.value.trim().toLowerCase();
+  return store.skills.filter((s) => {
+    if (ui.skillsUnassigned && configuredKeys.value.has(s.key)) return false;
+    if (activeCat.value && topCategory(s.category) !== activeCat.value) return false;
+    if (filterAgent.value && onlyAssigned.value && !filterAgentKeys.value.has(s.key)) return false;
+    if (!kw) return true;
+    return (
+      s.name.toLowerCase().includes(kw) ||
+      s.description.toLowerCase().includes(kw) ||
+      s.key.toLowerCase().includes(kw) ||
+      s.category.toLowerCase().includes(kw)
+    );
+  });
+});
+
+const pageCount = computed(() => Math.max(1, Math.ceil(filtered.value.length / PAGE_SIZE)));
+const pageSkills = computed(() => filtered.value.slice((currentPage.value - 1) * PAGE_SIZE, currentPage.value * PAGE_SIZE));
+const allChecked = computed(() => !!filtered.value.length && filtered.value.every(skill => checkedKeys.value.has(skill.key)));
+watch([keyword, activeCat, filterAgent, onlyAssigned, () => ui.skillsUnassigned], () => {
+  currentPage.value = 1;
+  checkedKeys.value = new Set();
+});
+watch(filtered, skills => {
+  currentPage.value = Math.min(currentPage.value, pageCount.value);
+  const available = new Set(skills.map(skill => skill.key));
+  checkedKeys.value = new Set([...checkedKeys.value].filter(key => available.has(key)));
+});
+function toggleChecked(key: string) {
+  if (deleting.value) return;
+  const next = new Set(checkedKeys.value);
+  if (next.has(key)) next.delete(key); else next.add(key);
+  checkedKeys.value = next;
+}
+function toggleAllChecked() {
+  checkedKeys.value = allChecked.value ? new Set() : new Set(filtered.value.map(skill => skill.key));
+}
+function finishSelection() { selecting.value = false; checkedKeys.value = new Set(); }
+function requestBulkDelete() { requestDelete(filtered.value.filter(skill => checkedKeys.value.has(skill.key))); }
+function changePage(page: number) {
+  currentPage.value = Math.max(1, Math.min(pageCount.value, page));
+  void nextTick(() => document.querySelector('.result-toolbar')?.scrollIntoView({ block: 'start' }));
+}
+
+function categoryDirectory(category: string): string {
+  const root = store.config?.skills_root;
+  if (!root) return "";
+  if (category === ROOT_CATEGORY) return root;
+  const separator = root.includes("\\") ? "\\" : "/";
+  return `${root.replace(/[\\/]+$/, "")}${separator}${category.split("/").join(separator)}`;
+}
+
+// 最多两层目录，组内始终直接放技能；真实 key 和详情路径保持完整。
+const skillGroups = computed(() => {
+  const groups = new Map<string, { category: string; top: string; name: string; path: string; skills: SkillInfo[] }>();
+  for (const skill of pageSkills.value) {
+    const parts = skill.category && skill.category !== ROOT_CATEGORY ? skill.category.split("/").slice(0, 2) : [];
+    const category = parts.join("/") || ROOT_CATEGORY;
+    if (!groups.has(category)) {
+      groups.set(category, {
+        category,
+        top: parts[0] || ROOT_CATEGORY,
+        name: parts.length > 1 ? categoryLabel(parts[1]) : parts.length ? "直属技能" : "未分类",
+        path: categoryDirectory(category),
+        skills: [],
+      });
+    }
+    groups.get(category)!.skills.push(skill);
+  }
+  return [...groups.values()].sort((a, b) => {
+    if (a.category === ROOT_CATEGORY) return -1;
+    if (b.category === ROOT_CATEGORY) return 1;
+    return a.category.localeCompare(b.category, "zh", { numeric: true });
+  });
+});
+
+async function openCategoryDirectory(path: string) {
+  if (!path) return;
+  try { await revealPath(path); }
+  catch (error) { toast(String(error), "error"); }
+}
+
+async function copyCategoryDirectory(path: string) {
+  if (!path) return;
+  try { await navigator.clipboard.writeText(path); toast("分类路径已复制", "success"); }
+  catch { toast("复制失败，请手动选择分类路径", "error"); }
+}
+
+function withinTwoCategoryLevels(category: string): boolean {
+  if (category.trim().split(/[\\/]/).filter(Boolean).length <= 2) return true;
+  toast("分类最多两级，例如「01-软件开发/01-编码与工程流程」，下面直接放技能。", "error");
+  return false;
+}
+
+function resetFilters() {
+  filterAgent.value = "";
+  onlyAssigned.value = false;
+  activeCat.value = "";
+  keyword.value = "";
+  ui.skillsUnassigned = false;
+}
+
+const activeFilters = computed(() => {
+  const filters: { id: string; label: string; clear: () => void }[] = [];
+  if (keyword.value.trim()) filters.push({ id: "keyword", label: `搜索：${keyword.value.trim()}`, clear: () => { keyword.value = ""; } });
+  if (activeCat.value) filters.push({ id: "category", label: `分类：${categoryLabel(activeCat.value)}`, clear: () => { activeCat.value = ""; } });
+  if (filterAgent.value) filters.push({ id: "agent", label: `${filterAgentName.value}${onlyAssigned.value ? " · 已部署" : " · 全部技能"}`, clear: () => { filterAgent.value = ""; } });
+  if (ui.skillsUnassigned) filters.push({ id: "unassigned", label: "未分配", clear: () => { ui.skillsUnassigned = false; } });
+  return filters;
+});
+
+function assignFiltered() {
+  openBulkAssign(`批量分配 ${filtered.value.length} 个技能`, filtered.value.map(skill => skill.key));
+}
+
+// 按当前列表保存具体技能，避免分类之外的标签、收藏等筛选条件被忽略。
+const presetOpen = ref(false);
+const presetName = ref("");
+const presetKeys = ref<string[]>([]);
+const presetSaving = ref(false);
+function openSavePreset() {
+  if (!filtered.value.length) return;
+  presetKeys.value = filtered.value.map(skill => skill.key);
+  presetName.value = activeCat.value && activeCat.value !== ROOT_CATEGORY ? `${categoryLabel(activeCat.value)}场景包` : "";
+  presetOpen.value = true;
+}
+async function saveCurrentPreset() {
+  if (presetSaving.value || !presetKeys.value.length) return;
+  const name = presetName.value.trim();
+  if (!name) { toast("请填写场景包名称", "error"); return; }
+  presetSaving.value = true;
+  try {
+    store.config = await savePreset("", name, presetKeys.value, []);
+    presetOpen.value = false;
+    toast(`已保存场景包「${name}」，包含 ${presetKeys.value.length} 个技能`, "success");
+  } catch (e) { toast(String(e), "error"); }
+  finally { presetSaving.value = false; }
+}
+
+// ---------- 详情抽屉 ----------
 const selected = ref<SkillInfo | null>(null);
 watch(() => store.skills, skills => {
   if (selected.value) selected.value = skills.find(s => s.key === selected.value!.key) || null;
 });
 
-// ---------- 删除技能（移入 Windows 回收站）----------
-
-/** 待确认删除的技能 */
-const confirming = ref<SkillInfo | null>(null);
-const deleting = ref(false);
-
-/** 该技能当前分配给了几个 Agent */
-function assignedCount(key: string): number {
-  return store.agents.filter((a) => isEnabled(a.agent.id, key)).length;
-}
-
-function askDelete(s: SkillInfo) {
-  confirming.value = s;
-}
-
-async function doDelete() {
-  if (!confirming.value || deleting.value) return;
-  deleting.value = true;
-  const r = await deleteSkill(confirming.value.key);
-  deleting.value = false;
-  if (r) {
-    toast(r.message, "success");
-    confirming.value = null;
-    selected.value = null;
-  }
-}
-
-const tags = computed(() => [...new Set(store.skills.flatMap(s => skillMeta(s.key).tags))].sort((a, b) => a.localeCompare(b, "zh")));
-watch(tags, available => { if (activeTag.value && !available.includes(activeTag.value)) activeTag.value = ""; });
-const filterKey = computed(() => JSON.stringify([activeCat.value, keyword.value, activeTag.value, showStarred.value]));
-
-const filtered = computed(() => {
-  const kw = keyword.value.trim().toLowerCase();
-  return store.skills.filter((s) => {
-    if (showStarred.value && !isStarred(s.key)) return false;
-    if (!inSkillCategory(s.category, activeCat.value)) return false;
-    if (activeTag.value && !skillMeta(s.key).tags.includes(activeTag.value)) return false;
-    if (!kw) return true;
-    return (
-      s.name.toLowerCase().includes(kw) ||
-      s.description.toLowerCase().includes(kw) ||
-      s.key.toLowerCase().includes(kw)
-    );
-  });
-});
-
-// ---------- 英文描述翻译 ----------
-
 function showDesc(d: string): string {
-  if (!needsTranslation(d)) return d || "（无描述）";
-  return transMap[d] || d;
+  return ensureTranslate(d) || "（无描述）";
 }
-
 function openDetail(s: SkillInfo) {
   selected.value = s;
   ensureTranslate(s.description);
   tagInput.value = "";
 }
 
+// 命令面板跳转：定位分类或直接打开技能详情。
+watch(() => ui.skillCategory, category => {
+  if (!category) return;
+  ui.skillsResource = "library";
+  activeCat.value = topCategory(category) === ROOT_CATEGORY ? "" : topCategory(category);
+  keyword.value = "";
+  ui.skillCategory = "";
+}, { immediate: true });
+
 // ---------- 收藏 / 标签 ----------
-
-const showStarred = ref(false);
-
 function isStarred(key: string): boolean {
   return skillMeta(key).starred;
 }
-
-async function toggleStar(s: SkillInfo) {
-  const m = skillMeta(s.key);
-  await updateSkillMeta(s.key, !m.starred, m.tags);
-  if (!m.starred) toast(`已收藏「${s.name}」`, "success");
-}
-
 const tagInput = ref("");
+
+watch(() => ui.skillKey, key => {
+  if (!key) return;
+  const skill = store.skills.find(s => s.key === key);
+  if (skill) {
+    ui.skillsResource = "library";
+    openDetail(skill);
+  }
+  ui.skillKey = "";
+}, { immediate: true });
 
 function addTag() {
   if (!selected.value || !tagInput.value.trim()) return;
   const m = skillMeta(selected.value.key);
   const t = tagInput.value.trim();
-  if (!m.tags.includes(t)) {
-    updateSkillMeta(selected.value.key, m.starred, [...m.tags, t]);
-  }
+  if (!m.tags.includes(t)) updateSkillMeta(selected.value.key, m.starred, [...m.tags, t]);
   tagInput.value = "";
 }
-
 function removeTag(t: string) {
   if (!selected.value) return;
   const m = skillMeta(selected.value.key);
   updateSkillMeta(selected.value.key, m.starred, m.tags.filter((x) => x !== t));
 }
+function toggleStar(skill: SkillInfo) {
+  const m = skillMeta(skill.key);
+  updateSkillMeta(skill.key, !m.starred, m.tags);
+}
 
-// ---------- 查看全文（SKILL.md 渲染 + 文件清单） ----------
+// ---------- 删除 ----------
+const confirming = ref<SkillInfo[]>([]);
+const deleting = ref(false);
+const deleteProgress = ref(0);
+const deleteFailures = ref<string[]>([]);
+const deleteDialog = ref<HTMLElement | null>(null);
+let deleteOpener: HTMLElement | null = null;
+function requestDelete(skill: SkillInfo | SkillInfo[]) {
+  if (deleting.value || store.assigning) return;
+  deleteOpener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  deleteFailures.value = [];
+  confirming.value = Array.isArray(skill) ? skill : [skill];
+}
+watch(confirming, async value => {
+  await nextTick();
+  if (value.length) deleteDialog.value?.querySelector<HTMLElement>('[data-delete-cancel]')?.focus();
+  else if (deleteOpener?.isConnected) deleteOpener.focus();
+  else document.querySelector<HTMLInputElement>('.library-toolbar .search')?.focus();
+});
+function trapDeleteFocus(event: KeyboardEvent) {
+  const items = [...(deleteDialog.value?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? [])];
+  const first = items[0], last = items[items.length - 1];
+  if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
+  else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
+}
+function assignedCount(key: string): number {
+  return new Set([
+    ...store.agents.filter(a => a.assigned_skills.includes(key)).map(a => a.agent.id),
+    ...Object.entries(store.config?.agent_configs || {}).filter(([, config]) => config.enabled_skills.includes(key)).map(([id]) => id),
+  ]).size;
+}
+function projectAssignedCount(key: string): number {
+  return (store.config?.projects || []).reduce((sum, project) => sum + project.agents.filter(agent => agent.enabled_skills.includes(key)).length, 0);
+}
+async function restoreDeletedSkills(names: string[]) {
+  if (store.assigning) { toast("其他操作正在进行，请稍后从回收站还原", "info"); return; }
+  let restored = 0;
+  store.assigning = true;
+  try {
+    for (const name of names) { await restoreTrash(name); restored++; }
+    toast(`已还原 ${restored} 个技能文件；需要时可重新分配给 Agent`, "success");
+  } catch (e) { toast(String(e), "error"); }
+  finally { await loadAll(true); store.assigning = false; }
+}
+async function doDelete() {
+  if (!confirming.value.length || deleting.value || store.assigning) return;
+  deleting.value = true;
+  deleteProgress.value = 0;
+  try {
+    const { results, failures } = await deleteSkills(confirming.value.map(skill => skill.key), done => { deleteProgress.value = done; });
+    const deleted = new Set(results.map(result => result.skill_key));
+    checkedKeys.value = new Set([...checkedKeys.value].filter(key => !deleted.has(key)));
+    if (selected.value && deleted.has(selected.value.key)) selected.value = null;
+    if (results.length) {
+      const names = results.map(result => result.trash_name).filter(Boolean);
+      toast(`已删除 ${results.length} 个技能${failures.length ? `，${failures.length} 个未完成` : ''}`, "success", names.length ? { label: "还原技能", run: () => { void restoreDeletedSkills(names); } } : undefined);
+      const warnings = results.flatMap(result => result.warnings);
+      if (warnings.length) toast(warnings.join("\n"), "error");
+    }
+    deleteFailures.value = failures.map(failure => `${failure.key}：${failure.error}`);
+    const failed = new Set(failures.map(failure => failure.key));
+    confirming.value = confirming.value.filter(skill => failed.has(skill.key));
+    if (!failures.length) finishSelection();
+  } finally {
+    deleting.value = false;
+  }
+}
 
+// ---------- 查看全文 ----------
 const detail = ref<SkillDetail | null>(null);
 const detailLoading = ref(false);
 const secReport = ref<SecurityReport | null>(null);
@@ -184,269 +450,506 @@ async function openFull() {
     detailLoading.value = false;
   }
 }
+const mdHtml = computed(() => (detail.value ? renderMarkdown(detail.value.content) : ""));
 
-const mdHtml = computed(() =>
-  detail.value ? (marked.parse(detail.value.content, { async: false }) as string) : ""
-);
+// ---------- 新建技能 ----------
+const newOpen = ref(false);
+const newNameInput = ref<HTMLInputElement | null>(null);
+const newName = ref("");
+const newCategory = ref("");
+const newDesc = ref("");
+const newContent = ref("");
+const newPreview = ref(false);
+const newHtml = computed(() => renderMarkdown(newContent.value));
+const creating = ref(false);
 
-// ---------- 应用内回收站 ----------
-
-const showTrash = ref(false);
-const trash = ref<TrashItem[]>([]);
-const trashLoading = ref(false);
-const trashBusy = ref("");
-
-function toggleTrash() {
-  showTrash.value = !showTrash.value;
-  if (showTrash.value) loadTrash();
+function openNew() {
+  newName.value = "";
+  newCategory.value = activeCat.value && activeCat.value !== ROOT_CATEGORY ? activeCat.value : "";
+  newDesc.value = "";
+  newContent.value = "";
+  newPreview.value = false;
+  newOpen.value = true;
+  void nextTick(() => newNameInput.value?.focus());
 }
 
-async function loadTrash() {
-  trashLoading.value = true;
+async function doCreate() {
+  if (creating.value) return;
+  if (!newName.value.trim()) { toast("请填写技能名称", "error"); return; }
+  if (!newContent.value.trim()) { toast("请填写技能正文", "error"); return; }
+  if (!withinTwoCategoryLevels(newCategory.value)) return;
+  creating.value = true;
   try {
-    trash.value = await listTrash();
-  } catch (e) {
-    toast(String(e), "error");
-  } finally {
-    trashLoading.value = false;
-  }
-}
-
-async function doRestore(item: TrashItem) {
-  if (trashBusy.value) return;
-  trashBusy.value = item.name;
-  try {
-    const key = await restoreTrash(item.name);
-    toast(`「${key}」已还原，重新部署后即可使用`, "success");
-    await loadTrash();
+    const key = await createSkill(newName.value, newCategory.value, newDesc.value, newContent.value);
+    rememberCategory(newCategory.value.trim());
+    newOpen.value = false;
     await loadAll();
+    toast(`已创建技能「${key}」`, "success");
+    const skill = store.skills.find(s => s.key === key);
+    if (skill) openDetail(skill);
   } catch (e) {
     toast(String(e), "error");
   } finally {
-    trashBusy.value = "";
+    creating.value = false;
   }
 }
 
-async function doPurge(item: TrashItem) {
-  if (trashBusy.value) return;
-  if (!confirm(`彻底删除「${item.key}」？将移入 Windows 回收站`)) return;
-  trashBusy.value = item.name;
+// ---------- 新建分类 ----------
+const categoryOpen = ref(false);
+const categoryName = ref("");
+
+function openCategory() {
+  categoryName.value = activeCat.value && activeCat.value !== ROOT_CATEGORY ? activeCat.value : "";
+  categoryOpen.value = true;
+}
+
+async function doCreateCategory() {
+  if (!categoryName.value.trim()) return;
+  if (!withinTwoCategoryLevels(categoryName.value)) return;
   try {
-    await purgeTrash(item.name);
-    await loadTrash();
+    const category = await createSkillCategory(categoryName.value);
+    rememberCategory(category);
+    categoryOpen.value = false;
+    activeCat.value = topCategory(category) === ROOT_CATEGORY ? "" : topCategory(category);
+    toast(`已创建分类「${categoryLabel(category)}」`, "success");
   } catch (e) {
     toast(String(e), "error");
-  } finally {
-    trashBusy.value = "";
   }
 }
 
-onMounted(() => {
-  loadSecuritySummary().catch(() => {});
+// ---------- 编辑 ----------
+const editing = ref<SkillInfo | null>(null);
+const editContent = ref("");
+const editLoading = ref(false);
+const editSaving = ref(false);
+const editPreview = ref(false);
+
+async function openEditor(skill: SkillInfo) {
+  if (editLoading.value) return;
+  editing.value = skill;
+  editContent.value = "";
+  editPreview.value = false;
+  editLoading.value = true;
+  try {
+    editContent.value = await readSkillContent(skill.key);
+  } catch (e) {
+    toast(String(e), "error");
+    editing.value = null;
+  } finally {
+    editLoading.value = false;
+  }
+}
+const editHtml = computed(() => renderMarkdown(editContent.value));
+
+async function saveEditor() {
+  if (!editing.value || editSaving.value) return;
+  if (!editContent.value.trim()) { toast("SKILL.md 不能为空", "error"); return; }
+  editSaving.value = true;
+  const key = editing.value.key;
+  try {
+    const backup = await writeSkillContent(key, editContent.value);
+    editing.value = null;
+    await loadAll();
+    toast(`已保存 ${key}，旧版本备份在 ${backup}`, "success");
+    if (detail.value?.key === key) {
+      try { detail.value = await readSkillDetail(key); } catch { /* 保留旧预览 */ }
+    }
+  } catch (e) {
+    toast(String(e), "error");
+  } finally {
+    editSaving.value = false;
+  }
+}
+
+// ---------- 重命名 / 移动 ----------
+const relocating = ref<SkillInfo | null>(null);
+const relocName = ref("");
+const relocCategory = ref("");
+const relocBusy = ref(false);
+
+function openRelocate(skill: SkillInfo) {
+  relocating.value = skill;
+  // 目录名取 key 的最后一段：skill.name 是 frontmatter 里的展示名，可能与目录名不同，
+  // 直接预填会在只改分类时把目录一起改名。
+  relocName.value = skill.key.split("/").pop() || skill.name;
+  relocCategory.value = skill.category === ROOT_CATEGORY ? "" : skill.category;
+}
+
+async function doRelocate() {
+  if (!relocating.value || relocBusy.value) return;
+  const originalCategory = relocating.value.category === ROOT_CATEGORY ? "" : relocating.value.category;
+  if (relocCategory.value.trim() !== originalCategory && !withinTwoCategoryLevels(relocCategory.value)) return;
+  const key = relocating.value.key;
+  // 只在用户确实改了目录名时才传 new_name，避免展示名与目录名不一致时被误改名。
+  const originalName = key.split("/").pop() || "";
+  const typedName = relocName.value.trim();
+  const newName = typedName && typedName !== originalName ? typedName : null;
+  relocBusy.value = true;
+  try {
+    const r = await relocateSkill(key, newName, relocCategory.value.trim());
+    rememberCategory(relocCategory.value.trim());
+    relocating.value = null;
+    selected.value = null;
+    if (detail.value?.key === key) detail.value = null;
+    await loadAll();
+    const notes = [`已移动为「${r.key}」`];
+    if (r.updated_agents) notes.push(`同步 ${r.updated_agents} 个 Agent 配置`);
+    if (r.updated_presets) notes.push(`${r.updated_presets} 个场景包`);
+    if (r.updated_projects) notes.push(`同步 ${r.updated_projects} 个项目配置`);
+    if (r.removed_links) notes.push(`清理 ${r.removed_links} 个旧链接，请重新部署`);
+    toast(notes.join("，"), r.warnings?.length ? "info" : "success");
+    if (r.warnings?.length) toast(`项目清理告警：${r.warnings.join("；")}`, "error");
+    if (r.key !== key) {
+      const skill = store.skills.find(s => s.key === r.key);
+      if (skill) openDetail(skill);
+    }
+  } catch (e) {
+    toast(String(e), "error");
+  } finally {
+    relocBusy.value = false;
+  }
+}
+
+// ---------- 其它 ----------
+function openInstall() { navigate("install"); }
+const libraryName = computed(() => store.config?.skills_root.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || "未设置目录");
+async function openLibrary() {
+  if (!store.config?.skills_root) { ui.librarySettingsOpen = true; return; }
+  try { await revealPath(store.config.skills_root); }
+  catch (e) { toast(String(e), "error"); }
+}
+const categoryOptions = computed(() => {
+  const options = new Set(extraCats.value);
+  for (const skill of store.skills) {
+    if (!skill.category || skill.category === ROOT_CATEGORY) continue;
+    const parts = skill.category.split("/").slice(0, 2);
+    for (let depth = 1; depth <= parts.length; depth++) options.add(parts.slice(0, depth).join("/"));
+  }
+  return [...options].sort((a, b) => a.localeCompare(b, "zh", { numeric: true }));
 });
+const filterAgentName = computed(() => store.agents.find(a => a.agent.id === filterAgent.value)?.agent.name || "Agent");
+const libraryMenu = ref<HTMLDetailsElement | null>(null);
+const libraryMenuOpen = ref(false);
+function collapseLibraryMenu(focus = false) {
+  if (libraryMenu.value) libraryMenu.value.open = false;
+  libraryMenuOpen.value = false;
+  if (focus) libraryMenu.value?.querySelector<HTMLElement>('summary')?.focus();
+}
+function closeLibraryMenu(event: PointerEvent) {
+  if (libraryMenu.value && !libraryMenu.value.contains(event.target as Node)) collapseLibraryMenu();
+}
+function handleLibraryMenuKey(event: KeyboardEvent) {
+  if (event.key === "Escape" && libraryMenu.value?.open) {
+    event.preventDefault(); event.stopPropagation(); collapseLibraryMenu(true); return;
+  }
+  if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+  event.preventDefault(); event.stopPropagation();
+  const menu = libraryMenu.value;
+  if (!menu) return;
+  const wasOpen = menu.open;
+  menu.open = true;
+  libraryMenuOpen.value = true;
+  const items = [...menu.querySelectorAll<HTMLButtonElement>('.library-menu-items button:not(:disabled)')];
+  const index = items.indexOf(document.activeElement as HTMLButtonElement);
+  const next = event.key === "Home" ? 0 : event.key === "End" ? items.length - 1
+    : event.key === "ArrowUp" ? index < 0 || !wasOpen ? items.length - 1 : (index - 1 + items.length) % items.length
+      : index < 0 || !wasOpen ? 0 : (index + 1) % items.length;
+  items[next]?.focus();
+}
+function handleLibraryMenuFocus(event: FocusEvent) {
+  if (!libraryMenu.value?.contains(event.relatedTarget as Node | null)) collapseLibraryMenu();
+}
+onMounted(() => document.addEventListener('pointerdown', closeLibraryMenu));
+onBeforeUnmount(() => document.removeEventListener('pointerdown', closeLibraryMenu));
+function runLibraryAction(action: () => void) {
+  collapseLibraryMenu(true);
+  action();
+}
 </script>
 
 <template>
-  <div>
+  <div class="skills-page">
     <header class="page-head">
-      <div>
-        <h1>技能库</h1>
-        <p class="sub">来源：{{ store.config?.skills_root }}</p>
+      <div class="page-heading">
+        <div class="title-line"><h1>技能库</h1><span class="total-count">{{ store.skills.length }}</span></div>
+        <div class="library-meta">
+          <span>中央仓库</span>
+          <button class="library-location" type="button" :title="store.config?.skills_root || '设置中央仓库目录'" @click="openLibrary">{{ libraryName }} <span aria-hidden="true">↗</span></button>
+        </div>
+      </div>
+      <div class="head-actions">
+        <button class="btn" type="button" @click="navigate('presets')">场景包</button>
+        <details ref="libraryMenu" class="library-menu" @toggle="libraryMenuOpen = !!libraryMenu?.open" @keydown="handleLibraryMenuKey" @focusout="handleLibraryMenuFocus">
+          <summary class="btn" aria-label="更多技能操作" aria-controls="library-actions" :aria-expanded="libraryMenuOpen">更多<svg class="library-menu-chevron" :class="{ expanded: libraryMenuOpen }" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg></summary>
+          <div id="library-actions" class="library-menu-items" aria-label="技能库操作">
+            <span class="library-menu-heading">技能管理</span>
+            <button type="button" @click="runLibraryAction(openNew)"><span class="library-menu-icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M12 12v6M9 15h6" /></svg></span><span class="library-menu-copy"><b>新建技能</b><small>编写 Markdown 技能正文</small></span></button>
+            <button type="button" @click="runLibraryAction(openCategory)"><span class="library-menu-icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7V5a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7zM12 10v6M9 13h6" /></svg></span><span class="library-menu-copy"><b>新建分类</b><small>添加一级或二级目录</small></span></button>
+          </div>
+        </details>
+        <button class="btn primary" type="button" @click="openInstall">安装技能</button>
       </div>
     </header>
-    <ResourceTabs v-model="resourceTab" label="技能库来源视图" :items="[{id:'library',name:'技能库',count:store.skills.length},{id:'owned',name:'Agent 自有技能',count:store.ownedSkills.length}]" />
-    <template v-if="resourceTab === 'library'">
-    <div class="library-toolbar"><div class="library-view-switch" role="group" aria-label="技能库视图"><button :class="{active:ui.skillsView === 'list'}" @click="ui.skillsView = 'list'">列表</button><button :class="{active:ui.skillsView === 'cards'}" @click="ui.skillsView = 'cards'">卡片</button><button :class="{active:ui.skillsView === 'agents'}" @click="ui.skillsView = 'agents'">按 Agent</button></div><button class="btn" @click="openAgentSettings()">管理 Agent</button></div>
-    <div class="library-layout">
-    <SkillCategories v-model="activeCat" :skills="store.skills" />
-    <section class="library-content" aria-label="分类技能列表">
-    <div class="library-filters">
-      <input v-model="keyword" class="input library-search" aria-label="搜索技能" placeholder="搜索名称 / 描述 / 文件夹…" />
-      <select v-model="activeTag" class="input tag-filter" aria-label="筛选技能标签"><option value="">全部标签</option><option v-for="tag in tags" :key="tag" :value="tag">{{ tag }}</option></select>
-      <button class="btn" :class="{ 'starred-only': showStarred }" :aria-pressed="showStarred" @click="showStarred = !showStarred">★ 仅收藏</button>
+
+    <div v-if="!store.skills.length" class="empty-guide">
+      <div class="guide-card">
+        <b>中央仓库还没有技能</b>
+        <p>先设置中央仓库目录，安装或创建技能后会显示在这里。</p>
+      </div>
+      <button class="guide-card" @click="ui.librarySettingsOpen = true"><b>设置中央仓库</b><span>默认 C:\Users\&lt;用户&gt;\.agents\skills</span></button>
+      <button class="guide-card" @click="openInstall"><b>安装技能</b><span>腾讯 SkillHub / ClawHub / GitHub 多来源</span></button>
+      <button class="guide-card" @click="openNew"><b>新建技能</b><span>在中央仓库创建目录与 SKILL.md</span></button>
     </div>
-    <div class="library-result"><span>{{ activeCat ? categoryLabel(activeCat) : '全部技能' }}</span><small>{{ filtered.length }} 个技能</small></div>
-    <SkillAllocation v-if="ui.skillsView === 'list'" :skills="filtered" :filter-key="filterKey" @detail="openDetail" />
-    <AgentConfig v-else-if="ui.skillsView === 'agents'" :skills="filtered" />
+
     <template v-else>
-
-    <div class="grid">
-      <div
-        v-for="s in filtered"
-        :key="s.key"
-        class="card skill"
-        @click="openDetail(s)"
-      >
-        <div class="skill-top">
-          <SkillIcon :name="s.name" :identity="s.key" :description="s.description" :src="s.icon_b64" />
-          <span class="skill-name-wrap">
-            <span class="skill-name">{{ s.name }}</span>
-            <span class="skill-slug" v-if="s.key !== s.name" :title="s.key">{{ s.key }}</span>
-          </span>
-          <span v-if="!s.healthy" class="badge red">异常</span>
-          <button
-            class="star-btn"
-            :class="{ on: isStarred(s.key) }"
-            :title="isStarred(s.key) ? '取消收藏' : '收藏'"
-            @click.stop="toggleStar(s)"
-          >★</button>
-        </div>
-        <div class="skill-desc">
-          {{ showDesc(s.description) }}
-          <button
-            v-if="needsTranslation(s.description) && !transMap[s.description]"
-            class="trans-btn"
-            title="翻译成中文"
-            @click.stop="ensureTranslate(s.description)"
-          >译</button>
-        </div>
-        <div class="skill-meta">
-          <span class="badge gray">{{ categoryLabel(s.category) }}</span>
-          <span class="meta-text">{{ formatBytes(s.size_bytes) }}</span>
-          <span class="meta-text" v-if="s.has_scripts">scripts/</span>
-          <span
-            v-if="secLevels[s.key] && secLevels[s.key] !== 'none'"
-            class="badge"
-            :class="{
-              red: secLevels[s.key] === 'high',
-              amber: secLevels[s.key] === 'medium',
-              blue: secLevels[s.key] === 'low'
-            }"
-          >
-            风险·{{ secLevels[s.key] === 'high' ? '高' : secLevels[s.key] === 'medium' ? '中' : '低' }}
-          </span>
-          <button
-            class="skill-del"
-            title="删除技能（移入回收站）"
-            aria-label="删除技能"
-            @click.stop="askDelete(s)"
-          >
-            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
-              <path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 11v6M14 11v6" />
-            </svg>
-          </button>
-        </div>
-        <SkillAssignments :skill-key="s.key" />
+      <div class="library-toolbar" role="search" aria-label="搜索和筛选技能">
+        <label class="search-field">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" /><path d="m16 16 4 4" /></svg>
+          <input v-model="keyword" class="input search" aria-label="搜索技能" placeholder="搜索名称、描述或分类" />
+          <button v-if="keyword" class="search-clear" type="button" aria-label="清除搜索" @click="keyword = ''">×</button>
+        </label>
+        <select v-model="filterAgent" class="input agent-filter" aria-label="按 Agent 筛选">
+          <option value="">全部 Agent</option>
+          <option v-for="agent in store.agents" :key="agent.agent.id" :value="agent.agent.id">{{ agent.agent.name }}</option>
+        </select>
+        <button v-if="filterAgent" class="btn" :class="{ active: onlyAssigned }" :aria-pressed="onlyAssigned" @click="onlyAssigned = !onlyAssigned">只看已部署</button>
+        <button class="btn" :class="{ active: ui.skillsUnassigned }" type="button" :aria-pressed="ui.skillsUnassigned" title="未在任何全局或项目 Agent 配置中启用的技能" @click="ui.skillsUnassigned = !ui.skillsUnassigned">未分配</button>
       </div>
-      <div v-if="!filtered.length" class="card empty" style="grid-column: 1/-1">
-        <div class="icon">⌕</div>
-        没有匹配的技能，换个关键词试试。
+
+      <div class="category-chips" role="group" aria-label="按分类筛选">
+        <span class="category-label">一级分类</span>
+        <button type="button" :aria-pressed="!activeCat" :class="{ on: !activeCat }" @click="activeCat = ''">全部<span>{{ store.skills.length }}</span></button>
+        <button v-for="cat in visibleCategories" :key="cat.id" type="button" :aria-pressed="activeCat === cat.id" :class="{ on: activeCat === cat.id }" @click="activeCat = cat.id">{{ cat.name }}<span>{{ cat.count }}</span></button>
+        <button v-if="topCategories.uncategorized" type="button" :aria-pressed="activeCat === ROOT_CATEGORY" :class="{ on: activeCat === ROOT_CATEGORY }" @click="activeCat = ROOT_CATEGORY">未分类<span>{{ topCategories.uncategorized }}</span></button>
+        <button v-if="hiddenCategoryCount || categoriesExpanded" class="category-more" type="button" :aria-expanded="categoriesExpanded" @click="categoriesExpanded = !categoriesExpanded">{{ categoriesExpanded ? '收起' : `更多 ${hiddenCategoryCount}` }} <span aria-hidden="true">{{ categoriesExpanded ? '−' : '+' }}</span></button>
       </div>
-    </div>
 
-    </template>
-    </section>
-    </div>
-    </template>
-    <AgentOwnedSkills v-else />
+      <div v-if="activeFilters.length" class="active-filters" aria-label="当前筛选条件">
+        <span class="active-filter-label">当前筛选</span>
+        <button v-for="filter in activeFilters" :key="filter.id" type="button" class="active-filter" :title="`移除${filter.label}`" @click="filter.clear()"><span>{{ filter.label }}</span><span aria-hidden="true">×</span></button>
+        <button class="link-btn clear-filters" type="button" @click="resetFilters">清除全部</button>
+      </div>
 
-    <!-- 详情弹窗 -->
-    <div v-if="selected" class="modal-mask" @click.self="selected = null">
-      <div class="modal">
-        <div class="modal-head">
-          <span class="detail-head">
-            <SkillIcon :name="selected!.name" :identity="selected!.key" :description="selected!.description" :src="selected!.icon_b64" />
-            <span class="detail-head-txt">
-              <b style="font-size: 15px">{{ selected!.name }}</b>
-              <code class="detail-key">{{ selected!.key }}</code>
-            </span>
-          </span>
-          <button class="btn ghost" @click="selected = null">✕</button>
+      <div v-if="filterAgent" class="agent-banner">
+        <span>{{ onlyAssigned ? '正在查看' : '正在为' }} <b>{{ filterAgentName }}</b>{{ onlyAssigned ? ' 已部署的技能' : ' 选择技能，点击右侧开关即可分配' }}</span>
+        <button v-if="onlyAssigned" class="btn" type="button" @click="onlyAssigned = false">＋ 添加技能</button>
+      </div>
+
+      <div class="skill-list">
+      <div class="result-toolbar list-head">
+        <div class="result-line"><span>技能 / 描述</span><b>{{ filtered.length }}</b><small v-if="filtered.length !== store.skills.length">/ 共 {{ store.skills.length }} 个</small></div>
+        <div class="result-actions">
+          <div class="layout-switch" role="group" aria-label="技能布局">
+            <button v-for="option in layoutOptions" :key="option.id" type="button" :title="`${option.label}布局`" :aria-label="`${option.label}布局`" :aria-pressed="layout === option.id" :class="{ active: layout === option.id }" @click="layout = option.id"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path :d="option.icon" /></svg><span>{{ option.label }}</span></button>
+          </div>
+          <button class="btn" type="button" :disabled="!filtered.length || presetSaving" @click="openSavePreset">存为场景包</button>
+          <button class="btn" type="button" :disabled="!filtered.length || store.assigning" @click="assignFiltered">批量分配<span class="action-count">{{ filtered.length }}</span></button>
+          <button class="btn" type="button" :class="{ active: selecting }" :aria-pressed="selecting" :disabled="deleting" @click="selecting ? finishSelection() : selecting = true">{{ selecting ? '完成选择' : '批量管理' }}</button>
         </div>
-        <div class="modal-body">
-          <div class="detail-row">
-            <span class="lbl">描述</span>
-            <span>{{ showDesc(selected!.description) }}</span>
-          </div>
-          <div class="detail-row">
-            <span class="lbl">路径</span>
-            <code class="path">{{ selected!.path }}</code>
-          </div>
-          <div class="detail-row">
-            <span class="lbl">大小 / 修改</span>
-            <span>{{ formatBytes(selected!.size_bytes) }} · {{ formatTs(selected!.modified_ts) }}</span>
-          </div>
-          <div class="detail-row">
-            <span class="lbl">健康</span>
-            <span :style="{ color: selected!.healthy ? 'var(--green)' : 'var(--red)' }">
-              {{ selected!.healthy ? "SKILL.md 合法" : "SKILL.md 缺失或 frontmatter 不合法" }}
-            </span>
-          </div>
-          <div class="detail-row" v-if="selected!.version">
-            <span class="lbl">版本</span>
-            <span>{{ selected!.version }}</span>
-          </div>
-          <div class="detail-row">
-            <span class="lbl">标签</span>
-            <span class="tag-editor">
-              <span v-for="t in skillMeta(selected!.key).tags" :key="t" class="tag-chip">
-                {{ t }}
-                <button class="tag-del" @click="removeTag(t)">✕</button>
+      </div>
+
+      <div v-if="selecting" class="selection-bar" role="region" aria-label="批量管理技能">
+        <label class="select-all"><input type="checkbox" :checked="allChecked" :indeterminate="checkedKeys.size > 0 && !allChecked" :disabled="deleting" @change="toggleAllChecked" /><span>全选当前筛选结果</span></label>
+        <span class="selection-count" role="status">已选 {{ checkedKeys.size }} / {{ filtered.length }} 个</span>
+        <button class="btn danger" type="button" :disabled="!checkedKeys.size || deleting || store.assigning" @click="requestBulkDelete">删除所选 {{ checkedKeys.size || '' }}</button>
+      </div>
+
+        <div class="skill-groups" :data-layout="layout">
+          <section v-for="group in skillGroups" :key="group.category" class="card skill-group" :data-category="group.category" :aria-label="`${categoryLabel(group.category)} 下的技能`">
+            <header class="skill-group-head">
+              <div class="group-heading">
+                <span class="group-folder" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7V5h6l2 2h10v13H3V7Z" /></svg></span>
+                <span v-if="!activeCat && group.top !== ROOT_CATEGORY" class="group-top">{{ categoryLabel(group.top) }}</span>
+                <h2>{{ group.name }}</h2>
+                <span class="group-count">{{ group.skills.length }} 个技能{{ pageCount > 1 ? ' · 本页' : '' }}</span>
+              </div>
+              <div v-if="group.path" class="group-directory">
+                <div class="group-path"><span>目录</span><code :title="group.path">{{ group.path }}</code></div>
+                <div class="group-actions"><button class="btn" type="button" :aria-label="`复制 ${categoryLabel(group.category)} 目录`" @click="copyCategoryDirectory(group.path)">复制路径</button><button class="btn" type="button" :aria-label="`打开 ${categoryLabel(group.category)} 目录`" @click="openCategoryDirectory(group.path)">打开目录 <span aria-hidden="true">↗</span></button></div>
+              </div>
+            </header>
+            <div class="skill-group-rows" :class="{ 'skill-grid': layout !== 'list' }" :style="{ '--skill-columns': layout === 'grid4' ? 4 : 3 }">
+              <SkillRow v-for="s in group.skills" :key="s.key" :skill="s" scope="global" :filter-agent="filterAgent" :card="layout !== 'list'" :selectable="selecting" :checked="checkedKeys.has(s.key)" @check="toggleChecked(s.key)" @detail="openDetail" @remove="requestDelete" />
+            </div>
+          </section>
+        </div>
+        <nav v-if="pageCount > 1" class="skill-pagination" aria-label="技能分页">
+          <span>第 {{ (currentPage - 1) * PAGE_SIZE + 1 }}–{{ Math.min(currentPage * PAGE_SIZE, filtered.length) }} 项，共 {{ filtered.length }} 个</span>
+          <button class="btn" type="button" :disabled="currentPage <= 1" @click="changePage(currentPage - 1)">上一页</button>
+          <span aria-live="polite">{{ currentPage }} / {{ pageCount }}</span>
+          <button class="btn" type="button" :disabled="currentPage >= pageCount" @click="changePage(currentPage + 1)">下一页</button>
+        </nav>
+      </div>
+      <p v-if="!filtered.length" class="empty-hint">没有匹配的技能。<button class="link-btn" @click="resetFilters">清除全部筛选</button></p>
+    </template>
+
+    <!-- 详情抽屉 -->
+    <Transition name="drawer">
+      <div v-if="selected" class="drawer-mask" @click.self="selected = null">
+        <aside class="drawer" role="dialog" aria-label="技能详情">
+          <header class="drawer-head">
+            <SkillIcon :name="selected.name" :identity="selected.key" :description="selected.description" :src="selected.icon_b64" />
+            <div class="drawer-title">
+              <b>{{ selected.name }}</b>
+              <code>{{ selected.key }}</code>
+            </div>
+            <button class="icon-btn" type="button" :title="isStarred(selected.key) ? '取消收藏' : '收藏'" :aria-pressed="isStarred(selected.key)" @click="toggleStar(selected)">{{ isStarred(selected.key) ? "★" : "☆" }}</button>
+            <button class="btn ghost" aria-label="关闭" @click="selected = null">✕</button>
+          </header>
+          <div class="drawer-body">
+            <div class="detail-row"><span class="lbl">描述</span><span>{{ showDesc(selected.description) }}</span></div>
+            <div class="detail-row"><span class="lbl">分类</span><span>{{ selected.category === ROOT_CATEGORY ? "未分类" : categoryLabel(selected.category) }}</span></div>
+            <div class="detail-row"><span class="lbl">路径</span><code class="path">{{ selected.path }}</code></div>
+            <div class="detail-row"><span class="lbl">大小 / 修改</span><span>{{ formatBytes(selected.size_bytes) }} · {{ formatTs(selected.modified_ts) }}</span></div>
+            <div class="detail-row"><span class="lbl">健康</span><span :style="{ color: selected.healthy ? 'var(--green)' : 'var(--red)' }">{{ selected.healthy ? "SKILL.md 合法" : "SKILL.md 缺失或 frontmatter 不合法" }}</span></div>
+            <div class="detail-row" v-if="selected.version"><span class="lbl">版本</span><span>{{ selected.version }}</span></div>
+            <div class="detail-row">
+              <span class="lbl">标签</span>
+              <span class="tag-editor">
+                <span v-for="t in skillMeta(selected.key).tags" :key="t" class="tag-chip">{{ t }}<button class="tag-del" @click="removeTag(t)">✕</button></span>
+                <input v-model="tagInput" class="tag-input" placeholder="加标签，回车确认" @keyup.enter="addTag()" />
               </span>
-              <input
-                v-model="tagInput"
-                class="tag-input"
-                placeholder="加标签，回车确认"
-                @keyup.enter="addTag()"
-              />
-            </span>
+            </div>
+
+            <h3 class="section-title">部署到 Agent · 点击图标启停</h3>
+            <div v-if="!store.agents.length" class="empty-hint">请先在 Agents 页开启本机工具。</div>
+            <SkillAssignments :skill-key="selected.key" />
           </div>
-
-          <h3 style="margin: 16px 0 10px; font-size: 13.5px; color: var(--muted)">分配到 Agent · 点击图标启停</h3>
-          <div v-if="!store.agents.length" class="empty" style="padding:12px">请先在设置中允许配置本机工具。<button class="btn" @click="selected = null; openAgentSettings()">管理工具 →</button></div>
-          <SkillAssignments :skill-key="selected.key" />
-        </div>
-        <div class="modal-foot">
-          <button class="btn" style="margin-right: auto" :disabled="detailLoading" @click="openFull()">
-            {{ detailLoading ? "读取中…" : "📄 查看全文" }}
-          </button>
-          <button class="btn danger" @click="confirming = selected">移入回收站</button>
-          <button class="btn" @click="selected = null">关闭</button>
-        </div>
+          <footer class="drawer-foot">
+            <button class="btn" :disabled="detailLoading" @click="openFull()">{{ detailLoading ? "读取中…" : "查看全文" }}</button>
+            <button class="btn" @click="openEditor(selected)">编辑</button>
+            <button class="btn" @click="openRelocate(selected)">重命名 / 移动</button>
+            <button class="btn danger" :disabled="store.assigning" @click="requestDelete(selected)">删除</button>
+          </footer>
+        </aside>
       </div>
-    </div>
+    </Transition>
 
-    <!-- 删除确认弹窗 -->
-    <div v-if="confirming" class="modal-mask" @click.self="deleting ? undefined : (confirming = null)">
-      <div class="modal" style="max-width: 440px">
+    <!-- 新建技能 -->
+    <div v-if="newOpen" class="modal-mask" @click.self="!creating && (newOpen = false)">
+      <div class="modal create-skill-modal" role="dialog" aria-modal="true" aria-label="新建技能">
         <div class="modal-head">
-          <b style="font-size: 15px">删除技能</b>
-          <button class="btn ghost" :disabled="deleting" @click="confirming = null">✕</button>
+          <b style="font-size: 15px">新建技能</b>
+          <button class="btn ghost" :disabled="creating" aria-label="关闭" @click="newOpen = false">✕</button>
         </div>
         <div class="modal-body">
-          <p class="del-title">即将把「{{ confirming.name }}」移入 Windows 回收站</p>
-          <code class="path">{{ confirming.path }}</code>
-          <ul class="del-list">
-            <li>清理已部署到各 Agent 的目录链接</li>
-            <li>从 {{ assignedCount(confirming.key) }} 个 Agent 的配置中摘除</li>
-            <li>移入回收站后可随时还原</li>
-          </ul>
+          <label class="field"><span>技能名称</span><input ref="newNameInput" v-model="newName" class="input" aria-label="新技能名称" placeholder="例如：frontend-design" :disabled="creating" /></label>
+          <div class="field"><span>分类（最多两级）</span><CategoryPicker v-model="newCategory" :categories="categoryOptions" :disabled="creating" label="新技能分类" /></div>
+          <label class="field"><span>一句话描述</span><input v-model="newDesc" class="input" aria-label="新技能描述" placeholder="说明这个技能何时使用" :disabled="creating" /></label>
+          <div class="create-content-heading"><label for="new-skill-content">技能正文 <small>Markdown</small></label><button class="btn" type="button" :aria-pressed="newPreview" @click="newPreview = !newPreview">{{ newPreview ? '继续编辑' : '预览正文' }}</button></div>
+          <div v-if="newPreview" class="md-view create-preview" v-html="newHtml || '<p>填写正文后可在这里预览。</p>'"></div>
+          <textarea v-else id="new-skill-content" v-model="newContent" class="input create-content" aria-label="新技能正文" :disabled="creating" placeholder="写下这个技能的使用场景、执行步骤和要求，支持 Markdown。" spellcheck="false"></textarea>
+          <p class="field-hint">名称和描述会自动生成元数据，正文将原样保存到 SKILL.md。</p>
         </div>
         <div class="modal-foot">
-          <button class="btn danger" :disabled="deleting" @click="doDelete()">
-            {{ deleting ? "正在删除…" : "确认删除" }}
-          </button>
-          <button class="btn" :disabled="deleting" @click="confirming = null">取消</button>
+          <button class="btn" :disabled="creating" @click="newOpen = false">取消</button>
+          <button class="btn primary" :disabled="creating || !newName.trim() || !newContent.trim()" @click="doCreate()">{{ creating ? "创建中…" : "创建" }}</button>
         </div>
       </div>
     </div>
-    <!-- 全文预览弹窗 -->
+
+    <!-- 新建分类 -->
+    <div v-if="categoryOpen" class="modal-mask" @click.self="categoryOpen = false">
+      <div class="modal" style="max-width: 480px">
+        <div class="modal-head">
+          <b style="font-size: 15px">新建分类</b>
+          <button class="btn ghost" aria-label="关闭" @click="categoryOpen = false">✕</button>
+        </div>
+        <div class="modal-body">
+          <label class="field"><span>分类名称（最多两级）</span><input v-model="categoryName" class="input" placeholder="例如：01-软件开发/01-编码与工程流程" @keyup.enter="doCreateCategory()" /></label>
+          <p class="field-hint">用 / 分隔一级和二级目录，分类下直接放技能。</p>
+        </div>
+        <div class="modal-foot">
+          <button class="btn" @click="categoryOpen = false">取消</button>
+          <button class="btn primary" @click="doCreateCategory()">创建</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 编辑 -->
+    <div v-if="editing" class="modal-mask" @click.self="!editSaving && (editing = null)">
+      <div class="modal editor-modal">
+        <div class="modal-head">
+          <span class="detail-head-txt">
+            <b style="font-size: 15px">编辑 SKILL.md</b>
+            <code class="detail-key">{{ editing.key }}</code>
+          </span>
+          <div class="editor-head-actions">
+            <button class="btn ghost" :class="{ active: !editPreview }" @click="editPreview = false">编辑</button>
+            <button class="btn ghost" :class="{ active: editPreview }" @click="editPreview = true">预览</button>
+            <button class="btn ghost" :disabled="editSaving" aria-label="关闭" @click="editing = null">✕</button>
+          </div>
+        </div>
+        <div class="modal-body editor-body">
+          <div v-if="editLoading" class="empty" style="padding:40px">读取中…</div>
+          <textarea v-else-if="!editPreview" v-model="editContent" class="skill-editor" spellcheck="false" aria-label="SKILL.md 正文"></textarea>
+          <div v-else class="md-view editor-preview" v-html="editHtml"></div>
+        </div>
+        <div class="modal-foot">
+          <span class="editor-note">保存前会把旧版本备份到 _archive/skill-edits</span>
+          <button class="btn" :disabled="editSaving" @click="editing = null">取消</button>
+          <button class="btn primary" :disabled="editSaving || editLoading" @click="saveEditor()">{{ editSaving ? "保存中…" : "保存" }}</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 重命名 / 移动 -->
+    <div v-if="relocating" class="modal-mask" @click.self="!relocBusy && (relocating = null)">
+      <div class="modal" style="max-width: 520px">
+        <div class="modal-head">
+          <b style="font-size: 15px">重命名 / 移动技能</b>
+          <button class="btn ghost" :disabled="relocBusy" aria-label="关闭" @click="relocating = null">✕</button>
+        </div>
+        <div class="modal-body">
+          <label class="field"><span>目录名（展示名取自 SKILL.md，不会随此处修改）</span><input v-model="relocName" class="input" @keyup.enter="doRelocate()" /></label>
+          <div class="field"><span>分类（最多两级）</span><CategoryPicker v-model="relocCategory" :categories="categoryOptions" :disabled="relocBusy" label="移动技能分类" /></div>
+          <p class="field-hint">会同步更新 Agent 分配与场景包引用，并清理本工具创建的旧链接；已部署的 Agent 需要重新部署。</p>
+        </div>
+        <div class="modal-foot">
+          <button class="btn" :disabled="relocBusy" @click="relocating = null">取消</button>
+          <button class="btn primary" :disabled="relocBusy" @click="doRelocate()">{{ relocBusy ? "移动中…" : "保存" }}</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 删除确认 -->
+    <div v-if="confirming.length" class="modal-mask" @click.self="deleting ? undefined : (confirming = [])">
+      <div ref="deleteDialog" class="modal delete-skill-modal" style="max-width: 540px" role="dialog" aria-modal="true" aria-labelledby="delete-skill-title" @keydown.tab="trapDeleteFocus">
+        <div class="modal-head">
+          <b id="delete-skill-title" style="font-size: 15px">{{ confirming.length > 1 ? '批量删除技能' : '删除技能' }}</b>
+          <button class="btn ghost" aria-label="关闭删除确认" :disabled="deleting" @click="confirming = []">✕</button>
+        </div>
+        <div class="modal-body">
+          <p class="del-title">{{ confirming.length === 1 ? `即将删除「${confirming[0].name}」` : `即将删除 ${confirming.length} 个技能` }}，请核对以下目录：</p>
+          <ul class="delete-targets"><li v-for="skill in confirming" :key="skill.key"><b>{{ skill.name }}</b><code class="path">{{ skill.path }}</code><small>{{ assignedCount(skill.key) }} 个全局 Agent · {{ projectAssignedCount(skill.key) }} 项项目分配</small></li></ul>
+          <ul class="del-list">
+            <li>清理所选技能的托管链接与副本，并取消关联的全局和项目分配</li>
+            <li>技能移入应用内回收站，删除后可点击「还原技能」；若当前条目是链接，仅移除链接</li>
+          </ul>
+          <p v-if="deleting" role="status">正在处理 {{ deleteProgress }} / {{ confirming.length }}…</p>
+          <div v-if="deleteFailures.length" class="delete-failures" role="alert"><b>以下技能未完成，可核查后重试：</b><p v-for="failure in deleteFailures" :key="failure">{{ failure }}</p></div>
+        </div>
+        <div class="modal-foot">
+          <button class="btn danger" :disabled="deleting" @click="doDelete()">{{ deleting ? "正在删除…" : "确认删除" }}</button>
+          <button class="btn" data-delete-cancel :disabled="deleting" @click="confirming = []">取消</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 全文预览 -->
     <div v-if="detail" class="modal-mask" @click.self="detail = null">
       <div class="modal" style="max-width: 820px">
         <div class="modal-head">
-          <b>📄 {{ detail.key }}</b>
+          <b>{{ detail.key }}</b>
           <button class="btn ghost" @click="detail = null">✕</button>
         </div>
         <div class="modal-body full-body">
           <div v-if="detail.risks.length" class="risk-box">
             <b>⚠ 安全提示（{{ detail.risks.length }}）</b>
-            <ul>
-              <li v-for="r in detail.risks" :key="r">{{ r }}</li>
-            </ul>
+            <ul><li v-for="r in detail.risks" :key="r">{{ r }}</li></ul>
           </div>
-          <!-- 内容级安全扫描 -->
           <div v-if="secReport && secReport.level !== 'none'" class="risk-box">
-            <b>🛡 内容安全扫描（{{ secReport.findings.length }} 条命中）</b>
+            <b>内容安全扫描（{{ secReport.findings.length }} 条命中）</b>
             <div style="margin-top: 6px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap">
               <span class="badge" :class="{ red: secReport.level === 'high', amber: secReport.level === 'medium', blue: secReport.level === 'low' }">
                 {{ secReport.level === 'high' ? '高风险' : secReport.level === 'medium' ? '中风险' : '低风险' }}
@@ -468,459 +971,185 @@ onMounted(() => {
             </div>
           </div>
         </div>
-        <div class="modal-foot">
-          <button class="btn" @click="detail = null">关闭</button>
-        </div>
+        <div class="modal-foot"><button class="btn" @click="detail = null">关闭</button></div>
       </div>
     </div>
 
-    <!-- 应用内回收站 -->
-    <div v-if="resourceTab === 'library'" class="trash-section">
-      <button class="trash-toggle" @click="toggleTrash">
-        🗑 应用内回收站
-        <span v-if="trash.length" class="cat-count">{{ trash.length }}</span>
-        <span class="trash-arrow">{{ showTrash ? "▲" : "▼" }}</span>
-      </button>
-      <div v-if="showTrash" class="card trash-list">
-        <div v-if="trashLoading" class="empty" style="padding: 18px">读取中…</div>
-        <div v-else-if="!trash.length" class="empty" style="padding: 18px">
-          回收站是空的，删除的技能会先放在这里，可随时还原。
+    <div v-if="presetOpen" class="modal-mask" @click.self="!presetSaving && (presetOpen = false)">
+      <section class="modal preset-modal" role="dialog" aria-modal="true" aria-labelledby="save-preset-title">
+        <div class="modal-head"><b id="save-preset-title">保存为场景包</b><button class="btn ghost" :disabled="presetSaving" aria-label="关闭" @click="presetOpen = false">✕</button></div>
+        <div class="modal-body">
+          <label class="field"><span>场景包名称</span><input v-model="presetName" class="input" placeholder="例如：日常开发" :disabled="presetSaving" @keyup.enter="saveCurrentPreset" /></label>
+          <p class="field-hint">保存当前列表中的 {{ presetKeys.length }} 个技能，之后可在「场景包」中重复分配。不会改变当前 Agent 配置。</p>
         </div>
-        <div v-else class="trash-items">
-          <div class="trash-row" v-for="t in trash" :key="t.name">
-            <span class="trash-key">{{ t.key }}</span>
-            <span class="trash-meta">{{ formatBytes(t.size_bytes) }} · 删除于 {{ formatTs(t.deleted_ts) }}</span>
-            <span class="trash-actions">
-              <button class="btn primary" :disabled="trashBusy === t.name" @click="doRestore(t)">
-                {{ trashBusy === t.name ? "还原中…" : "还原" }}
-              </button>
-              <button class="btn danger" :disabled="trashBusy === t.name" @click="doPurge(t)">彻底删除</button>
-            </span>
-          </div>
-        </div>
-      </div>
+        <div class="modal-foot"><button class="btn" :disabled="presetSaving" @click="presetOpen = false">取消</button><button class="btn primary" :disabled="presetSaving || !presetName.trim()" @click="saveCurrentPreset">{{ presetSaving ? '保存中…' : '保存场景包' }}</button></div>
+      </section>
     </div>
+
   </div>
 </template>
 
 <style scoped>
-.library-layout { display:grid; grid-template-columns:180px minmax(0,1fr); align-items:start; gap:22px; }
-.library-content { min-width:0; }
-.library-filters { display:flex; align-items:center; gap:9px; flex-wrap:wrap; margin-bottom:14px; }
-.library-search { flex:1; min-width:180px; }
-.tag-filter { width:140px; }
-.starred-only { color:var(--amber); background:var(--amber-soft); border-color:var(--amber); }
-.library-result { display:flex; align-items:baseline; gap:10px; margin-bottom:22px; }
-.library-result > span { font-size:15px; font-weight:600; }
-.library-result small { color:var(--faint); font-size:11px; }
-@media (max-width:1000px) { .library-layout { grid-template-columns:minmax(0,1fr); gap:18px; } }
-.library-toolbar { display:flex; align-items:center; justify-content:space-between; gap:16px; margin-bottom:20px; }
-.library-view-switch { display:flex; padding:3px; gap:3px; background:var(--panel-2); border:1px solid var(--border-soft); border-radius:8px; }
-.library-view-switch button { padding:6px 16px; border:1px solid transparent; border-radius:5px; color:var(--muted); background:none; font:inherit; cursor:pointer; font-size:12px; }
-.library-view-switch button.active { background:var(--panel); border-color:var(--border); color:var(--text); box-shadow:var(--shadow-sm); }
-.page-head {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  margin-bottom: 16px;
-  gap: 16px;
-}
-h1 {
-  font-size: 26px;
-  font-weight: 650;
-}
-.sub {
-  color: var(--muted);
-  font-size: 12.5px;
-  margin-top: 2px;
-}
-.grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
-  gap: 16px;
-}
-.skill {
-  cursor: pointer;
-  transition: all 0.15s;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-.skill:hover {
-  border-color: var(--accent);
-  box-shadow: var(--shadow);
-}
-.skill-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-.skill-name-wrap {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-}
-.skill-name {
-  font-weight: 600;
-  font-size: 14px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-/* 中文名下的英文 slug 小字副标题 */
-.skill-slug {
-  font-size: 10px;
-  color: var(--faint);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.skill-desc {
-  color: var(--muted);
-  font-size: 12.5px;
-  min-height: 38px;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-.skill-meta {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-top: auto;
-}
-.meta-text {
-  color: var(--faint);
-  font-size: 11.5px;
-}
+.agent-banner { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:7px 10px; margin:8px 0; border-left:2px solid var(--accent); background:var(--accent-soft); color:var(--muted); font-size:11.5px; }
+.agent-banner b { color:var(--text); font-weight:600; }
+.agent-banner .btn { padding:3px 8px; font-size:11px; }
+.skills-page { width: 100%; min-width: 0; }
+.page-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 16px; }
+.page-heading { min-width: 0; }
+.title-line { display: flex; align-items: center; gap: 9px; }
+h1 { font-size: 24px; font-weight: 650; line-height: 1.3; letter-spacing: -0.35px; }
+.total-count { padding: 1px 7px; border: 1px solid var(--border-soft); border-radius: 6px; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.library-meta { display: flex; align-items: center; gap: 8px; margin-top: 5px; color: var(--faint); font-size: 11px; }
+.library-location { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0; border: 0; background: none; color: var(--muted); font: inherit; cursor: pointer; }
+.library-location:hover { color: var(--accent); }
+.library-location > span { margin-left: 3px; color: var(--faint); }
+.head-actions { display: flex; gap: 7px; flex-shrink: 0; }
+.library-menu { position: relative; }
+.library-menu summary { gap: 8px; list-style: none; cursor: pointer; }
+.library-menu summary::-webkit-details-marker { display: none; }
+.library-menu > summary::before { display: none; }
+.library-menu[open] > summary { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); background: var(--accent-soft); }
+.library-menu-chevron { flex-shrink: 0; color: var(--muted); transition: transform .16s ease; }
+.library-menu-chevron.expanded { transform: rotate(180deg); }
+.library-menu-items { position: absolute; top: calc(100% + 8px); right: 0; z-index: 12; display: grid; width: 248px; max-width: calc(100vw - 36px); padding: 6px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel-solid); box-shadow: var(--shadow-lg), var(--glass-highlight); animation: library-menu-in .14s ease-out; }
+.library-menu-heading { padding: 5px 9px 7px; color: var(--faint); font-size: 10.5px; }
+.library-menu-items button { display: flex; align-items: center; gap: 10px; padding: 10px 9px; border: 0; border-radius: 7px; background: none; color: var(--text); font: inherit; font-size: 12px; text-align: left; cursor: pointer; transition: background-color .12s; }
+.library-menu-items button:hover, .library-menu-items button:focus-visible { background: var(--accent-soft); }
+.library-menu-icon { display: grid; place-items: center; width: 31px; height: 31px; flex-shrink: 0; border: 1px solid var(--border-soft); border-radius: 7px; color: var(--accent); background: var(--panel); }
+.library-menu-copy { display: grid; gap: 3px; min-width: 0; }
+.library-menu-copy b { font-size: 12px; font-weight: 600; }
+.library-menu-copy small { color: var(--muted); font-size: 10.5px; }
+@keyframes library-menu-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: translateY(0); } }
+@media (prefers-reduced-motion: reduce) { .library-menu-items { animation: none; } .library-menu-chevron { transition: none; } }
+.skills-page .btn { border-radius: 6px; box-shadow: none; }
+.create-skill-modal { max-width: 760px; }
+.create-skill-modal .modal-head, .create-skill-modal .modal-foot { flex-shrink: 0; }
+.create-content-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 14px 0 8px; font-size: 12px; }
+.create-content-heading small { margin-left: 8px; color: var(--muted); font-size: 11px; }
+.create-content { min-height: 200px; height: 28vh; resize: vertical; line-height: 1.7; font-family: var(--font-mono); }
+.create-preview { min-height: 200px; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--input-bg); overflow-wrap: anywhere; }
 
-/* 卡片上的删除按钮：图标化，默认隐藏，悬浮显示 */
-.skill-del {
-  margin-left: auto;
-  width: 24px;
-  height: 24px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 7px;
-  border: 1px solid transparent;
-  background: transparent;
-  color: var(--red);
-  cursor: pointer;
-  opacity: 0.35;
-  transition: all 0.15s;
-}
-.skill:hover .skill-del,
-.skill-del:focus-visible {
-  opacity: 1;
-}
-.skill-del:hover {
-  background: rgba(239, 68, 68, 0.1);
-  border-color: var(--red);
-}
+.library-toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; }
+.search-field { display: flex; align-items: center; flex: 1; gap: 8px; min-width: 220px; min-height: 34px; padding: 0 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--input-bg); color: var(--faint); }
+.search-field:focus-within { border-color: var(--accent); outline: 2px solid var(--accent-ring); outline-offset: 0; }
+.search-field .search { flex: 1; min-width: 0; padding: 7px 0; border: 0; background: none; box-shadow: none; outline: none; }
+.search-clear { display: grid; place-items: center; width: 20px; height: 20px; border: 0; border-radius: 4px; background: none; color: var(--faint); font-size: 17px; cursor: pointer; }
+.search-clear:hover { background: var(--bg-soft); color: var(--text); }
+.agent-filter { width: 150px; border-radius: 6px; }
+.btn.active { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
 
-/* 删除确认弹窗 */
-.del-title {
-  font-size: 13.5px;
-  margin-bottom: 10px;
-}
-.del-list {
-  margin: 12px 0 0 0;
-  padding-left: 18px;
-  color: var(--muted);
-  font-size: 12.5px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
+.category-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 2px 0 12px; border-bottom: 1px solid var(--border-soft); }
+.category-label { margin-right: 5px; color: var(--faint); font-size: 11px; }
+.category-chips button { display: inline-flex; align-items: center; gap: 5px; max-width: 230px; padding: 4px 8px; border: 1px solid transparent; border-radius: 5px; background: none; color: var(--muted); font: inherit; font-size: 11.5px; cursor: pointer; overflow-wrap: anywhere; }
+.category-chips button:hover { background: var(--bg-soft); color: var(--text); }
+.category-chips button.on { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.category-chips button span { color: var(--faint); font-size: 10px; font-weight: 400; font-variant-numeric: tabular-nums; }
+.category-chips button.on span { color: var(--accent); opacity: 0.75; }
+.category-chips .category-more { color: var(--faint); border-color: var(--border-soft); }
+.active-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 10px 0 2px; }
+.active-filter-label { margin-right: 3px; color: var(--faint); font-size: 10.5px; }
+.active-filter { display: inline-flex; align-items: center; gap: 7px; max-width: 240px; padding: 3px 7px; border: 1px solid var(--border-soft); border-radius: 5px; background: var(--panel-2); color: var(--muted); font: inherit; font-size: 10.5px; cursor: pointer; }
+.active-filter > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.active-filter:hover { border-color: var(--border); color: var(--text); }
+.clear-filters { margin-left: 3px; font-size: 10.5px; }
+.result-toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin: 14px 0 10px; }
+.result-line { display: flex; align-items: baseline; gap: 5px; color: var(--muted); font-size: 12px; }
+.result-line b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+.result-line small { margin-left: 4px; color: var(--faint); font-size: 11px; }
+.result-actions { display: flex; align-items: center; gap: 7px; }
+.result-actions .btn { display: inline-flex; align-items: center; gap: 7px; padding: 5px 10px; font-size: 11.5px; }
+.action-count { min-width: 17px; padding-left: 7px; border-left: 1px solid var(--border); color: var(--faint); font-size: 10.5px; font-variant-numeric: tabular-nums; }
+.skills-page .skill-list { margin-top: 12px; border: 0; border-radius: 0; background: none; overflow: visible; box-shadow: none; }
+.list-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 0 11px; color: var(--muted); font-size: 10.5px; }
+.list-head.result-toolbar { margin: 0; }
+.list-head .result-line { font-size: 11px; }
+.list-head .result-line b { margin-left: 5px; color: var(--muted); }
+.skill-groups { display: grid; gap: 16px; min-width: 0; }
+.skill-group { container-type: inline-size; min-width: 0; padding: 0; overflow: hidden; }
+.skill-group-head { display: grid; gap: 10px; padding: 13px 16px; border-bottom: 1px solid var(--border); background: var(--bg-soft); }
+.group-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; }
+.group-folder { display: grid; place-items: center; width: 27px; height: 27px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--panel); color: var(--accent); }
+.group-folder svg { width: 16px; height: 16px; }
+.group-heading h2 { font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
+.group-top { padding-right: 8px; border-right: 1px solid var(--border); color: var(--muted); font-size: 11px; }
+.group-count { color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.group-directory { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.group-path { display: flex; align-items: baseline; flex: 1; gap: 8px; min-width: 0; }
+.group-path > span { flex-shrink: 0; font-size: 10.5px; color: var(--muted); }
+.group-path code { min-width: 0; color: var(--text); font: 10.5px/1.7 "Consolas", "Microsoft YaHei UI", monospace; overflow-wrap: anywhere; user-select: text; }
+.group-actions { display: flex; align-items: center; gap: 7px; flex-shrink: 0; }
+.group-actions .btn { font-size: 11px; padding: 4px 9px; }
+.skill-group-rows { min-width: 0; }
+.layout-switch { display: inline-flex; gap: 2px; padding: 3px; border: 1px solid var(--border-soft); border-radius: var(--radius-sm); background: var(--panel-2); }
+.layout-switch button { display: inline-flex; align-items: center; gap: 5px; padding: 4px 7px; border: 0; border-radius: 4px; color: var(--muted); background: transparent; font: inherit; font-size: 11px; cursor: pointer; }
+.layout-switch button.active { color: var(--accent); background: var(--panel-solid); box-shadow: var(--control-shadow); }
+.layout-switch svg { width: 14px; height: 14px; }
+.selection-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; padding: 10px 14px; margin-bottom: 12px; border: 1px solid var(--accent-ring); border-radius: var(--radius); background: var(--accent-soft); font-size: 12px; }
+.select-all { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
+.select-all input { accent-color: var(--accent); width: 15px; height: 15px; }
+.selection-count { flex: 1; color: var(--muted); font-variant-numeric: tabular-nums; }
+.skill-grid { display: grid; grid-template-columns: repeat(var(--skill-columns), minmax(0, 1fr)); gap: 12px; padding: 14px; background: var(--bg-soft); }
+.skill-pagination { display: flex; align-items: center; justify-content: flex-end; gap: 12px; padding: 18px 0 4px; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.skill-pagination > span:first-child { margin-right: auto; }
+.delete-targets { display: grid; gap: 10px; max-height: 240px; overflow: auto; list-style: none; padding: 12px; margin: 12px 0; border: 1px solid var(--border-soft); border-radius: var(--radius-sm); background: var(--bg-soft); }
+.delete-targets li { display: grid; gap: 3px; font-size: 12px; }
+.delete-targets small { color: var(--muted); font-size: 11px; }
+.delete-failures { margin-top: 12px; padding: 10px; border-radius: var(--radius-sm); background: var(--red-soft); color: var(--red); font-size: 12px; overflow-wrap: anywhere; }
+.delete-failures p { margin-top: 5px; }
+@container (max-width: 920px) { [data-layout="grid4"] .skill-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@container (max-width: 740px) { .skill-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@container (max-width: 440px) { .skill-grid { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 1100px) { .list-head { flex-wrap: wrap; } .result-actions { flex-wrap: wrap; } }
+@container (max-width: 620px) { .group-directory { flex-wrap: wrap; gap: 9px; } .group-path { flex-basis: 100%; } .group-actions { margin-left: auto; } }
+.empty-hint { margin: 12px 4px; color: var(--faint); font-size: 12px; }
+.link-btn { border: 0; background: none; color: var(--accent); font: inherit; font-size: inherit; cursor: pointer; padding: 0; }
+.link-btn:hover { text-decoration: underline; }
 
-.detail-head {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-}
-.detail-head-txt {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-.detail-key {
-  font-size: 11px;
-  color: var(--faint);
-  background: var(--bg-soft);
-  padding: 1px 7px;
-  border-radius: 5px;
-  align-self: flex-start;
-  word-break: break-all;
-}
-.detail-row {
-  display: flex;
-  gap: 12px;
-  padding: 7px 0;
-  font-size: 13px;
-  border-bottom: 1px dashed var(--border-soft);
-}
-.detail-row .lbl {
-  color: var(--faint);
-  flex-shrink: 0;
-  width: 52px;
-}
-.path {
-  font-size: 12px;
-  background: var(--bg-soft);
-  padding: 2px 8px;
-  border-radius: 5px;
-  color: var(--accent);
-  word-break: break-all;
-}
+.empty-guide { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; }
+.guide-card { display: flex; flex-direction: column; gap: 6px; padding: 18px; border: 1px solid var(--border); border-radius: 7px; background: var(--panel); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.guide-card b { font-size: 14px; }
+.guide-card p, .guide-card span { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.7; }
+.guide-card:not(:first-child):hover { border-color: var(--accent); }
 
-.assign-list {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
+/* 抽屉 */
+.drawer-mask { position: fixed; inset: 0; z-index: 60; display: flex; justify-content: flex-end; background: rgba(15, 23, 42, 0.26); }
+.drawer { width: min(520px, 100%); height: 100%; display: flex; flex-direction: column; background: var(--panel-solid); border-left: 1px solid var(--border); box-shadow: var(--shadow-lg); }
+.drawer-head { display: flex; align-items: center; gap: 10px; padding: 16px 18px; border-bottom: 1px solid var(--border-soft); }
+.drawer-title { display: grid; gap: 2px; min-width: 0; flex: 1; }
+.drawer-title b { font-size: 15px; }
+.drawer-title code { color: var(--faint); font: 10.5px "Consolas", monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.icon-btn { width: 30px; height: 30px; padding: 0; border: 1px solid var(--border-soft); border-radius: 6px; background: var(--panel-2); color: var(--muted); font-size: 14px; cursor: pointer; }
+.icon-btn[aria-pressed="true"] { color: var(--accent); }
+.drawer-body { flex: 1; overflow-y: auto; padding: 16px 18px; }
+.drawer-foot { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 18px; border-top: 1px solid var(--border-soft); background: var(--panel); }
+.drawer-foot .btn { padding: 5px 10px; font-size: 11.5px; }
+.detail-row { display: grid; grid-template-columns: 78px minmax(0, 1fr); gap: 10px; padding: 6px 0; font-size: 12.5px; }
+.detail-row .lbl { color: var(--faint); }
+.path { color: var(--muted); font: 10.5px "Consolas", monospace; overflow-wrap: anywhere; }
+.section-title { margin: 16px 0 10px; font-size: 12.5px; color: var(--muted); }
+.tag-editor { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+.tag-chip { display: inline-flex; align-items: center; gap: 3px; padding: 1px 7px; border-radius: 4px; background: var(--bg-soft); font-size: 11px; }
+.tag-del { border: 0; background: none; color: var(--faint); cursor: pointer; font-size: 9px; padding: 0; }
+.tag-input { width: 130px; padding: 2px 6px; border: 1px dashed var(--border); border-radius: 6px; background: none; color: var(--text); font: inherit; font-size: 11px; outline: none; }
+.drawer-enter-active, .drawer-leave-active { transition: opacity 0.18s ease; }
+.drawer-enter-active .drawer, .drawer-leave-active .drawer { transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1); }
+.drawer-enter-from, .drawer-leave-to { opacity: 0; }
+.drawer-enter-from .drawer, .drawer-leave-to .drawer { transform: translateX(100%); }
 
-/* 收藏星标 */
-.star-btn {
-  width: 22px;
-  height: 22px;
-  border: none;
-  background: transparent;
-  color: var(--border);
-  font-size: 14px;
-  cursor: pointer;
-  flex-shrink: 0;
-  padding: 0;
-  transition: all 0.15s;
-}
-.star-btn:hover {
-  color: #facc15;
-  transform: scale(1.15);
-}
-.star-btn.on {
-  color: #facc15;
-}
-
-/* 标签编辑 */
-.tag-editor {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  align-items: center;
-}
-.tag-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 1px 8px;
-  border-radius: 10px;
-  background: rgba(124, 92, 252, 0.1);
-  border: 1px solid rgba(124, 92, 252, 0.22);
-  color: #a78bfa;
-  font-size: 11px;
-}
-.tag-del {
-  border: none;
-  background: transparent;
-  color: inherit;
-  font-size: 10px;
-  cursor: pointer;
-  padding: 0;
-}
-.tag-input {
-  width: 110px;
-  padding: 2px 8px;
-  border-radius: 10px;
-  border: 1px solid var(--border);
-  background: var(--bg-soft);
-  font-size: 11px;
-  font-family: inherit;
-  color: var(--text);
-  outline: none;
-}
-.tag-input:focus {
-  border-color: var(--accent);
-}
-
-/* 全文预览 */
-.full-body {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-.risk-box {
-  background: rgba(245, 158, 11, 0.08);
-  border: 1px solid rgba(245, 158, 11, 0.35);
-  border-radius: var(--radius-sm);
-  padding: 10px 14px;
-  font-size: 12.5px;
-  color: #d97706;
-}
-.risk-box ul {
-  margin: 6px 0 0 0;
-  padding-left: 18px;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-.md-view {
-  font-size: 13px;
-  line-height: 1.75;
-  color: var(--text);
-  word-break: break-word;
-}
-.md-view :deep(h1),
-.md-view :deep(h2),
-.md-view :deep(h3) {
-  margin: 14px 0 8px;
-  font-size: 15px;
-  border-bottom: 1px solid var(--border-soft);
-  padding-bottom: 4px;
-}
-.md-view :deep(p) {
-  margin: 8px 0;
-}
-.md-view :deep(code) {
-  background: var(--bg-soft);
-  padding: 1px 6px;
-  border-radius: 4px;
-  font-size: 12px;
-}
-.md-view :deep(pre) {
-  background: var(--bg-soft);
-  padding: 10px 12px;
-  border-radius: 8px;
-  overflow-x: auto;
-}
-.md-view :deep(pre code) {
-  background: transparent;
-  padding: 0;
-}
-.md-view :deep(ul),
-.md-view :deep(ol) {
-  padding-left: 20px;
-  margin: 8px 0;
-}
-.md-view :deep(table) {
-  border-collapse: collapse;
-  margin: 8px 0;
-}
-.md-view :deep(th),
-.md-view :deep(td) {
-  border: 1px solid var(--border);
-  padding: 4px 10px;
-  font-size: 12px;
-}
-.files-title {
-  font-size: 13.5px;
-  color: var(--muted);
-}
-.files-list {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.file-row {
-  display: flex;
-  justify-content: space-between;
-  gap: 10px;
-  font-size: 12px;
-  padding: 4px 10px;
-  border-radius: 6px;
-  background: var(--bg-soft);
-}
-.file-row.risky {
-  background: rgba(245, 158, 11, 0.1);
-  color: #d97706;
-}
-.file-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.file-size {
-  color: var(--faint);
-  flex-shrink: 0;
-}
-
-/* 应用内回收站 */
-.trash-section {
-  margin-top: 26px;
-}
-.trash-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 7px 14px;
-  border-radius: 10px;
-  border: 1px dashed var(--border);
-  background: transparent;
-  color: var(--muted);
-  font-size: 12.5px;
-  font-family: inherit;
-  cursor: pointer;
-  transition: all 0.15s;
-}
-.trash-toggle:hover {
-  color: var(--text);
-  border-color: var(--accent);
-}
-.trash-arrow {
-  font-size: 10px;
-}
-.trash-list {
-  margin-top: 10px;
-  padding: 10px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.trash-row {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 8px 10px;
-  border-radius: var(--radius-sm);
-  background: var(--bg-soft);
-}
-.trash-key {
-  font-weight: 600;
-  font-size: 13px;
-}
-.trash-meta {
-  flex: 1;
-  color: var(--faint);
-  font-size: 11.5px;
-}
-.trash-actions {
-  display: flex;
-  gap: 8px;
-}
-
-/* 全文预览安全扫描命中行 */
-.finding-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12.5px;
-  padding: 3px 0;
-  border-bottom: 1px solid var(--border-soft);
-}
-.finding-row code {
-  font-size: 11px;
-  color: var(--faint);
-  background: var(--bg-soft);
-  padding: 0 5px;
-  border-radius: 4px;
-  flex: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
+.field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 14px; font-size: 12px; color: var(--muted); }
+.field-hint { color: var(--faint); font-size: 11.5px; line-height: 1.7; }
+.editor-modal { max-width: 920px; }
+.editor-body { padding: 0 18px 18px; min-height: 420px; display: flex; }
+.skill-editor { width: 100%; min-height: 420px; resize: vertical; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--input-bg); color: var(--text); padding: 14px; font: 12.5px/1.7 "Consolas","Microsoft YaHei UI",monospace; outline: none; }
+.skill-editor:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-ring); }
+.editor-preview { width: 100%; max-height: 60vh; overflow: auto; padding: 4px 8px; }
+.editor-head-actions { display: flex; align-items: center; gap: 6px; }
+.editor-head-actions .btn.active { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+.editor-note { margin-right: auto; color: var(--faint); font-size: 11px; }
+.del-title { font-size: 13.5px; font-weight: 600; margin-bottom: 6px; }
+.del-list { margin: 10px 0 0; padding-left: 18px; color: var(--muted); font-size: 12px; line-height: 1.8; }
+.preset-modal { max-width: 460px; }
+.skills-page button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (max-width: 900px) { .deep-hit { grid-template-columns: 1fr; gap: 2px; } .list-legend { display: none; } }
+@media (max-width: 680px) { .page-head { align-items: flex-start; flex-direction: column; gap: 12px; } .head-actions { flex-wrap: wrap; } .search-field { flex-basis: 100%; } .agent-filter { flex: 1; min-width: 130px; } .list-head > span:first-child { padding-left: 0; } }
 </style>

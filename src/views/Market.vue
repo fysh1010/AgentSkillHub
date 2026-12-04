@@ -6,8 +6,12 @@ import {
   marketList,
   marketSkillDetail,
   marketInstall,
-  marketAddSource,
+  marketSaveSource,
   marketRemoveSource,
+  openMarketLink,
+  skillsmpSearch,
+  skillsmpAccess,
+  setSkillsmpKey,
   ensureSkillIcon,
   deployAgent,
   scanSkillSecurity,
@@ -16,7 +20,12 @@ import {
 import type { MarketSource, MarketSkill, MarketSkillDetail, SecurityReport } from "../types";
 import { useEsc } from "../composables/useEsc";
 import SkillIcon from "../components/SkillIcon.vue";
+import ConfirmDialog from "../components/ConfirmDialog.vue";
 import { categoryLabel, skillCategories } from "../utils/skillCategories";
+
+/** 抽屉内嵌模式：去掉页面级标题，仅保留市场浏览与安装。 */
+withDefaults(defineProps<{ embedded?: boolean }>(), { embedded: false });
+defineEmits<{ close: [] }>();
 
 // Esc 关闭「安装后启用」弹窗（部署进行中不响应，避免误关）
 useEsc(() => {
@@ -25,18 +34,61 @@ useEsc(() => {
 });
 
 const sources = ref<MarketSource[]>([]);
+type MarketResult = MarketSkill & { sourceId: string };
+let browseRequest = 0;
+function identify(skill: MarketResult) {
+  return `${skill.sourceId}\0${skill.owner.toLowerCase()}\0${skill.reference || skill.name}`;
+}
+function fromSource(rows: MarketSkill[], sourceId: string): MarketResult[] {
+  return rows.map(skill => ({ ...skill, sourceId }));
+}
 const activeSource = ref("");
 const query = ref("");
 const searchInput = ref("");
-const skills = ref<MarketSkill[]>([]);
+const skills = ref<MarketResult[]>([]);
 const loading = ref(false);
 const error = ref("");
 const installing = ref("");
 const installCategory = ref("");
 const installCategories = computed(() => skillCategories(store.skills));
 const showAddSource = ref(false);
-const newSource = ref({ name: "", repo: "", subpath: "" });
-const selected = ref<MarketSkill | null>(null);
+const newSource = ref<MarketSource>({ id: "", kind: "github", name: "", repo: "", subpath: "" });
+const sourceBusy = ref(false);
+const skillsmpHasMore = ref(false);
+const skillsmpKeySet = ref(false);
+const showSkillsmpKey = ref(false);
+const skillsmpKey = ref("");
+async function saveSkillsmpKey(clear = false) {
+  if (sourceBusy.value) return;
+  sourceBusy.value = true;
+  try {
+    skillsmpKeySet.value = await setSkillsmpKey(clear ? '' : skillsmpKey.value);
+    skillsmpKey.value = '';
+    showSkillsmpKey.value = false;
+    toast(clear ? '已切换为匿名访问' : 'SkillsMP API Key 已保存', 'success');
+  } catch (e) {
+    toast(String(e), 'error');
+  } finally {
+    sourceBusy.value = false;
+  }
+}
+const activeSourceInfo = computed(() => sources.value.find(s => s.id === activeSource.value));
+const customSource = computed(() => !!activeSourceInfo.value && !["clawhub", "tencent-skillhub", "skills-sh", "skillsmp"].includes(activeSource.value));
+function startSourceEdit(source?: MarketSource) {
+  newSource.value = source ? { ...source } : { id: "", kind: "github", name: "", repo: "", subpath: "" };
+  showAddSource.value = true;
+}
+function sourceUrl(source: MarketSource) {
+  if(source.kind === "skillhub") return "https://skillhub.cn";
+  if(source.kind === "clawhub") return "https://clawhub.ai";
+  if(source.kind === "github") return `https://github.com/${source.repo}${source.subpath ? '/tree/HEAD/'+source.subpath : ''}`;
+  return source.repo;
+}
+async function openSource(source = activeSourceInfo.value) {
+  if(!source)return;
+  try { await openMarketLink(sourceUrl(source)); } catch(e) { toast(String(e), "error"); }
+}
+const selected = ref<MarketResult | null>(null);
 const detail = ref<MarketSkillDetail | null>(null);
 const detailLoading = ref(false);
 const detailError = ref("");
@@ -51,7 +103,7 @@ function closeDetail() {
   detailLoading.value = false;
 }
 
-async function openDetail(skill: MarketSkill) {
+async function openDetail(skill: MarketResult) {
   selected.value = skill;
   detail.value = null;
   detailError.value = "";
@@ -173,7 +225,7 @@ const filteredSkills = computed(() => {
 
 /// 分类分组的推荐区：每个分类一个区块，区内按下载量降序（推荐 = 各分类热门优先）
 const grouped = computed(() => {
-  const map = new Map<string, MarketSkill[]>();
+  const map = new Map<string, MarketResult[]>();
   for (const s of filteredSkills.value) {
     const c = s.category || "";
     if (!map.has(c)) map.set(c, []);
@@ -190,6 +242,8 @@ const grouped = computed(() => {
 async function loadSources() {
   try {
     sources.value = await marketSources();
+    // A damaged optional credential file must not block other market sources.
+    skillsmpKeySet.value = await skillsmpAccess().catch(() => false);
     const cfgSources = store.config?.market_sources || [];
     if (cfgSources.length) sources.value = cfgSources;
     if (!sources.value.find((s) => s.id === activeSource.value)) {
@@ -205,21 +259,47 @@ async function loadSources() {
 
 async function browse() {
   if (!activeSource.value) return;
+  const request = ++browseRequest;
+  const sourceId = activeSource.value;
+  const kind = activeKind.value;
+  const keyword = searchInput.value.trim();
+  closeDetail();
+  skills.value = [];
+  loadingMore.value = false;
+  skillsmpHasMore.value = false;
   loading.value = true;
   error.value = "";
-  query.value = searchInput.value.trim();
+  query.value = keyword;
   activeCat.value = "全部";
   page.value = 1;
   noMore.value = false;
+  if (activeKind.value === "directory") { skills.value = []; loading.value = false; return; }
+  if (activeKind.value === "skillsmp" && !query.value) {
+    skills.value = [];
+    skillsmpHasMore.value = false;
+    loading.value = false;
+    return;
+  }
   try {
-    skills.value = await marketList(activeSource.value, query.value, 1);
+    if (kind === 'skillsmp') {
+      const result = await skillsmpSearch(keyword);
+      if (request !== browseRequest) return;
+      skills.value = fromSource(result.skills, sourceId);
+      skillsmpHasMore.value = result.has_more;
+      page.value = result.page;
+    } else {
+      const result = await marketList(sourceId, keyword, 1);
+      if (request !== browseRequest) return;
+      skills.value = fromSource(result, sourceId);
+    }
     // 已安装但缺本地图标的技能，后台补官方图标（落盘后刷新技能库展示）
     backfillIcons();
   } catch (e) {
+    if (request !== browseRequest) return;
     skills.value = [];
     error.value = String(e);
   } finally {
-    loading.value = false;
+    if (request === browseRequest) loading.value = false;
   }
 }
 
@@ -255,31 +335,51 @@ const noMore = ref(false);
 /// 腾讯公开接口不支持翻页（page/offset 均被忽略），固定返回 60 条精选。
 const canLoadMore = computed(() => {
   if (loading.value || noMore.value) return false;
+  if (activeKind.value === 'skillsmp') return !!query.value && skillsmpHasMore.value;
   return activeKind.value === "clawhub" && !query.value && page.value < CLAWHUB_MAX_PAGES;
 });
 
 /** 跨页去重（ClawHub 两个排序维度的流可能重复出现同一技能） */
-function appendDeduped(more: MarketSkill[]) {
-  const seen = new Set(skills.value.map((s) => s.name));
-  skills.value = [...skills.value, ...more.filter((s) => !seen.has(s.name))];
+function appendDeduped(more: MarketResult[]) {
+  const seen = new Set(skills.value.map(identify));
+  skills.value = [...skills.value, ...more.filter(skill => {
+    const key = identify(skill);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  })];
 }
 
 async function loadMore() {
   if (loadingMore.value || !activeSource.value || !canLoadMore.value) return;
+  const request = browseRequest;
+  const sourceId = activeSource.value;
+  const kind = activeKind.value;
+  const keyword = query.value;
   loadingMore.value = true;
   try {
     const next = page.value + 1;
-    const more = await marketList(activeSource.value, query.value, next);
-    page.value = next;
+    let more: MarketSkill[];
+    if (kind === 'skillsmp') {
+      const result = await skillsmpSearch(keyword, next);
+      if (request !== browseRequest) return;
+      more = result.skills;
+      skillsmpHasMore.value = result.has_more;
+      page.value = result.page;
+    } else {
+      more = await marketList(sourceId, keyword, next);
+      if (request !== browseRequest) return;
+      page.value = next;
+    }
     if (!more.length) {
       noMore.value = true;
       return;
     }
-    appendDeduped(more);
+    appendDeduped(fromSource(more, sourceId));
   } catch (e) {
-    toast(String(e), "error");
+    if (request === browseRequest) toast(String(e), "error");
   } finally {
-    loadingMore.value = false;
+    if (request === browseRequest) loadingMore.value = false;
   }
 }
 
@@ -298,14 +398,17 @@ onMounted(() => {
 });
 onUnmounted(() => {
   observer?.disconnect();
+  browseRequest++;
   detailRequest++;
+  detailCache.clear();
+  skills.value = [];
 });
 
-async function install(s: MarketSkill) {
-  if (installing.value) return;
-  installing.value = s.name;
+async function install(s: MarketResult) {
+  if (installing.value || updating.value) return;
+  installing.value = identify(s);
   try {
-    const key = await marketInstall(activeSource.value, s.reference, s.owner, officialImg(s), false, installCategory.value);
+    const key = await marketInstall(s.sourceId, s.reference, s.owner, officialImg(s), false, installCategory.value);
     toast(
         s.name === s.display_name
           ? `「${s.display_name}」已安装到技能库`
@@ -333,7 +436,7 @@ async function install(s: MarketSkill) {
 // ---------- 安装后一键启用到 Agent ----------
 
 const showEnable = ref(false);
-const pendingSkill = ref<MarketSkill | null>(null);
+const pendingSkill = ref<MarketResult | null>(null);
 const pendingKey = ref("");
 const enableAgents = ref<string[]>([]);
 const enabling = ref(false);
@@ -371,28 +474,48 @@ async function confirmEnable() {
 }
 
 async function addSource() {
+  if(sourceBusy.value)return;
+  sourceBusy.value=true;
   try {
-    await marketAddSource(newSource.value.name, newSource.value.repo, newSource.value.subpath);
+    const source = { ...newSource.value, id: newSource.value.id || `custom-${Date.now()}-${Math.random().toString(36).slice(2,7)}` };
+    await marketSaveSource(source);
     await loadAll();
-    newSource.value = { name: "", repo: "", subpath: "" };
+    activeSource.value = source.id;
     showAddSource.value = false;
-    toast("市场源已添加", "success");
+    toast("市场源已保存", "success");
     await loadSources();
   } catch (e) {
     toast(String(e), "error");
+  } finally { sourceBusy.value=false; }
+}
+
+const confirmAction = ref<{ title: string; message: string; run: () => Promise<void> } | null>(null);
+const confirmBusy = ref(false);
+
+async function runConfirm() {
+  if (!confirmAction.value || confirmBusy.value) return;
+  confirmBusy.value = true;
+  try {
+    await confirmAction.value.run();
+    confirmAction.value = null;
+  } catch (e) {
+    toast(String(e), "error");
+  } finally {
+    confirmBusy.value = false;
   }
 }
 
-async function removeSource(s: MarketSource) {
-  if (!confirm(`删除市场源「${s.name}」？`)) return;
-  try {
-    await marketRemoveSource(s.id);
-    await loadAll();
-    toast("已删除", "success");
-    await loadSources();
-  } catch (e) {
-    toast(String(e), "error");
-  }
+function removeSource(s: MarketSource) {
+  confirmAction.value = {
+    title: "删除市场源",
+    message: `删除市场源「${s.name}」？已安装的技能不受影响。`,
+    run: async () => {
+      await marketRemoveSource(s.id);
+      await loadAll();
+      toast("已删除", "success");
+      await loadSources();
+    },
+  };
 }
 
 function fmtDownloads(n: number): string {
@@ -403,8 +526,7 @@ function fmtDownloads(n: number): string {
 // ---------- 英文描述翻译 ----------
 
 function showDesc(d: string): string {
-  if (!needsTranslation(d)) return d || "（无描述）";
-  return transMap[d] || d;
+  return ensureTranslate(d) || "（无描述）";
 }
 
 function fmtDate(ts: number): string {
@@ -461,19 +583,22 @@ function hasUpdate(s: MarketSkill): boolean {
 
 const updating = ref("");
 
-async function doUpdate(s: MarketSkill) {
-  if (updating.value) return;
-  if (!confirm(`更新「${s.display_name}」到 ${s.version}？\n下载完成后替换当前版本，保留原分类，旧版本保存在回收站。`)) return;
-  updating.value = s.name;
-  try {
-    await marketInstall(activeSource.value, s.reference, s.owner, officialImg(s), true);
-    toast(`「${s.display_name}」已更新到 ${s.version}`, "success");
-    await loadAll();
-  } catch (e) {
-    toast(String(e), "error");
-  } finally {
-    updating.value = "";
-  }
+function doUpdate(s: MarketResult) {
+  if (updating.value || installing.value) return;
+  confirmAction.value = {
+    title: "更新技能",
+    message: `更新「${s.display_name}」到 ${s.version}？\n下载完成后替换当前版本，保留原分类，旧版本保存在回收站。`,
+    run: async () => {
+      updating.value = identify(s);
+      try {
+        await marketInstall(s.sourceId, s.reference, s.owner, officialImg(s), true);
+        toast(`「${s.display_name}」已更新到 ${s.version}`, "success");
+        await loadAll();
+      } finally {
+        updating.value = "";
+      }
+    },
+  };
 }
 
 /** 待启用技能的风险提示 */
@@ -489,6 +614,8 @@ function sourceLabel(s: MarketSkill): string {
   if (s.source_kind === "skillhub") return "腾讯";
   if (s.source_kind === "clawhub") return "ClawHub";
   if (s.source_kind === "github") return "GitHub";
+  if (s.source_kind === "skills-sh") return "skills.sh";
+  if (s.source_kind === "skillsmp") return "SkillsMP";
   return s.source_kind || "市场";
 }
 
@@ -496,6 +623,9 @@ function sourcePillMark(s: MarketSource): string {
   if (s.kind === "skillhub") return "🎯";
   if (s.kind === "clawhub") return "🐙";
   if (s.kind === "github") return "📦";
+  if (s.kind === "skills-sh") return "↗";
+  if (s.kind === "skillsmp") return "⌕";
+  if (s.kind === "directory") return "◈";
   return "";
 }
 
@@ -503,28 +633,35 @@ onMounted(loadSources);
 </script>
 
 <template>
-  <div>
-    <header class="page-head">
+  <div :class="{ embedded }">
+    <header v-if="!embedded" class="page-head">
       <div>
-        <h1>技能市场</h1>
+        <h1>安装技能</h1>
         <p class="sub">
-          从社区市场 / 腾讯 SkillHub / GitHub 仓库一键安装技能到技能库（{{
-            store.config?.skills_root
+          从腾讯 SkillHub / ClawHub / skills.sh / 自定义源安装到中央仓库（{{
+            store.config?.skills_root || '未设置'
           }}）
         </p>
       </div>
-      <button class="btn" @click="showAddSource = !showAddSource">
-        {{ showAddSource ? "取消" : "+ 添加 GitHub 源" }}
+      <button class="btn" @click="showAddSource ? showAddSource=false : startSourceEdit()">
+        {{ showAddSource ? "取消" : "+ 添加技能源" }}
       </button>
     </header>
+    <div v-else class="embedded-bar">
+      <button class="btn" @click="showAddSource ? showAddSource=false : startSourceEdit()">
+        {{ showAddSource ? "取消" : "+ 添加技能源" }}
+      </button>
+    </div>
 
     <!-- 新增源 -->
-    <div v-if="showAddSource" class="card add-source">
-      <input v-model="newSource.name" class="input" placeholder="显示名（如 Awesome Skills）" />
-      <input v-model="newSource.repo" class="input" placeholder="GitHub 仓库（owner/repo）" />
-      <input v-model="newSource.subpath" class="input" placeholder="技能子路径（可选，如 skills）" />
-      <button class="btn primary" @click="addSource()">添加</button>
-    </div>
+    <form v-if="showAddSource" class="card add-source" @submit.prevent="addSource()">
+      <select v-model="newSource.kind" class="input" aria-label="技能源类型" :disabled="sourceBusy"><option value="github">GitHub 技能仓库</option><option value="directory">网站目录</option></select>
+      <input v-model="newSource.name" class="input" placeholder="显示名（如 团队技能）" aria-label="技能源名称" required :disabled="sourceBusy" maxlength="80" />
+      <input v-model="newSource.repo" class="input" :placeholder="newSource.kind==='github'?'GitHub 仓库（owner/repo）':'完整目录网址（https://…）'" aria-label="技能源地址" required :disabled="sourceBusy" />
+      <input v-if="newSource.kind==='github'" v-model="newSource.subpath" class="input" placeholder="技能子路径（可选，如 skills）" aria-label="技能源子路径" :disabled="sourceBusy" />
+      <button class="btn primary" :disabled="sourceBusy">{{sourceBusy?'正在保存…':'保存来源'}}</button>
+      <p class="source-explain">{{newSource.kind==='github'?'列出指定目录中的技能并安装到中央仓库。':'在浏览器打开目录网站；取得技能仓库地址后可添加 GitHub 源安装。'}}</p>
+    </form>
 
     <!-- 源切换 -->
     <div class="sources">
@@ -538,22 +675,34 @@ onMounted(loadSources);
         <span class="pill-mark">{{ sourcePillMark(s) }}</span>
         {{ s.name }}
         <span v-if="s.kind === 'skillhub'" class="pill-official">官方</span>
-        <span
-          v-if="s.kind === 'github' && s.id !== 'clawhub'"
-          class="src-del"
-          title="删除此源"
-          @click.stop="removeSource(s)"
-        >✕</span>
+        <small v-if="s.kind==='directory'">网站目录</small>
       </button>
     </div>
+    <div v-if="activeSourceInfo" class="source-actions"><button class="text-btn" @click="openSource()">查看来源 ↗</button><template v-if="customSource"><button class="text-btn" @click="startSourceEdit(activeSourceInfo)">编辑此源</button><button class="text-btn" @click="removeSource(activeSourceInfo)">移除此源</button></template><span v-if="activeKind==='skills-sh'">本周趋势榜 · 按名称或仓库筛选；安装量为榜单统计</span></div>
+    <div v-if="activeKind === 'skillsmp'" class="skillsmp-access">
+      <span>SkillsMP 官方 API · {{ skillsmpKeySet ? '已配置 API Key' : '匿名访问' }}</span>
+      <button class="btn" @click="showSkillsmpKey = !showSkillsmpKey">
+        {{ showSkillsmpKey ? '收起' : 'API Key 设置' }}
+      </button>
+      <form v-if="showSkillsmpKey" @submit.prevent="saveSkillsmpKey()">
+        <input v-model="skillsmpKey" class="input" type="password" autocomplete="off"
+          aria-label="SkillsMP API Key" placeholder="可选：输入你自己的 SkillsMP API Key" />
+        <button class="btn primary" :disabled="sourceBusy || !skillsmpKey.trim()">保存</button>
+        <button type="button" class="btn" :disabled="sourceBusy || !skillsmpKeySet" @click="saveSkillsmpKey(true)">
+          使用匿名访问
+        </button>
+        <p>密钥只保存在本机应用配置中，用于 SkillsMP 请求。匿名和认证访问均受来源额度限制。</p>
+      </form>
+    </div>
+    <div v-if="activeKind==='directory' && activeSourceInfo" class="card directory-source"><SkillIcon :name="activeSourceInfo.name" :identity="activeSourceInfo.id"/><div><h3>{{activeSourceInfo.name}}</h3><p>打开目录查看技能，复制 GitHub 仓库地址后添加为技能源。网站目录提供浏览入口。</p><code>{{activeSourceInfo.repo}}</code></div><button class="btn primary" @click="openSource()">打开目录 ↗</button></div>
 
     <!-- 搜索（clawhub / skillhub 支持关键词；github 留空列全部） -->
-    <div class="search-bar">
+    <div v-if="activeKind!=='directory'" class="search-bar">
       <input
         v-model="searchInput"
         class="input"
         :placeholder="
-          activeKind === 'github'
+          activeKind === 'skillsmp' ? '搜索 SkillsMP 技能，例如 pdf、browser、react…' : activeKind === 'skills-sh' ? '筛选本周趋势中的名称或 GitHub 仓库…' : activeKind === 'github'
             ? 'GitHub 源直接列出仓库内全部技能，无需搜索'
             : activeKind === 'clawhub'
               ? '搜索 ClawHub 技能（留空浏览社区推荐 feed）'
@@ -566,7 +715,7 @@ onMounted(loadSources);
       </button>
     </div>
 
-    <div class="install-target">
+    <div v-if="activeKind!=='directory'" class="install-target">
       <label for="install-category">新技能保存到</label>
       <select id="install-category" v-model="installCategory" class="input" :disabled="!!installing">
         <option value="">未分类（根目录）</option>
@@ -603,7 +752,7 @@ onMounted(loadSources);
       <div class="grid">
       <div
         v-for="s in g.skills"
-        :key="s.reference + s.name"
+        :key="identify(s)"
         class="card mk"
         :class="{ featured: s.featured }"
         tabindex="0"
@@ -670,20 +819,20 @@ onMounted(loadSources);
               <button
                 v-if="hasUpdate(s)"
                 class="btn primary mk-install"
-                :disabled="updating === s.name"
+                :disabled="!!updating || !!installing"
                 @click.stop="doUpdate(s)"
               >
-                {{ updating === s.name ? "更新中…" : `更新到 ${s.version}` }}
+                {{ updating === identify(s) ? "更新中…" : `更新到 ${s.version}` }}
               </button>
               <span v-else class="badge green">✓ 已安装</span>
             </template>
             <button
               v-else
               class="btn primary mk-install"
-              :disabled="installing === s.name"
+              :disabled="!!installing || !!updating"
               @click.stop="install(s)"
             >
-              {{ installing === s.name ? "安装中…" : "安装" }}
+              {{ installing === identify(s) ? "安装中…" : "安装" }}
             </button>
           </span>
         </div>
@@ -709,7 +858,7 @@ onMounted(loadSources);
 
     <!-- 空状态 -->
     <div
-      v-if="!loading && !filteredSkills.length && !error"
+      v-if="activeKind!=='directory' && !loading && !filteredSkills.length && !error"
       class="card empty"
       style="margin-top: 8px"
     >
@@ -719,6 +868,7 @@ onMounted(loadSources);
         ClawHub 暂无推荐内容，试试关键词 screenshot、pdf、browser。
       </template>
       <template v-else-if="activeKind === 'github'">该仓库下没有技能目录。</template>
+      <template v-else-if="activeKind==='skillsmp' && !query">输入关键词后搜索 SkillsMP，查看说明和图标，选择技能即可安装到中央仓库。</template>
       <template v-else>没有找到技能，换个关键词试试。</template>
     </div>
 
@@ -736,7 +886,7 @@ onMounted(loadSources);
         </div>
         <div class="modal-body market-detail-body">
           <div class="market-detail-stats">
-            <div><b>{{ fmtDownloads(detail?.downloads ?? selected.downloads) }}</b><span>下载量</span></div>
+            <div><b>{{ fmtDownloads(detail?.downloads ?? selected.downloads) }}</b><span>{{selected.source_kind==='skills-sh'?'榜单安装量':'下载量'}}</span></div>
             <div><b>{{ fmtDownloads(detail?.stars ?? selected.stars) }}</b><span>收藏</span></div>
             <div><b>{{ detail?.version || selected.version || '未标注' }}</b><span>最新版本</span></div>
           </div>
@@ -773,12 +923,12 @@ onMounted(loadSources);
               <p v-if="!detail.files.length" class="market-detail-notice">暂无公开文件清单。</p>
             </div>
           </template>
-          <p v-else-if="selected.source_kind !== 'skillhub'" class="market-detail-notice">该市场源暂未提供在线文件预览。安装后可在技能库查看完整 SKILL.md。</p>
+          <p v-else-if="selected.source_kind !== 'skillhub'" class="market-detail-notice">该市场源暂未提供在线文件预览。安装后可在技能库查看完整 SKILL.md。<button v-if="['skills-sh','skillsmp'].includes(selected.source_kind)" @click="openMarketLink(selected.source_kind==='skillsmp'?selected.owner:`https://github.com/${selected.owner}`).catch(e=>toast(String(e),'error'))">查看原仓库 ↗</button></p>
         </div>
         <div class="modal-foot">
           <span v-if="selected.installed && !hasUpdate(selected)" class="badge green">✓ 已安装</span>
           <button v-if="selected.installed && hasUpdate(selected)" class="btn primary" :disabled="!!updating" @click="updateFromDetail">更新到 {{ selected.version }}</button>
-          <button v-if="!selected.installed" class="btn primary" :disabled="!!installing" @click="installFromDetail">{{ installing === selected.name ? '安装中…' : '安装技能' }}</button>
+          <button v-if="!selected.installed" class="btn primary" :disabled="!!installing || !!updating" @click="installFromDetail">{{ installing === identify(selected) ? '安装中…' : '安装技能' }}</button>
           <button class="btn" @click="closeDetail">关闭</button>
         </div>
       </section>
@@ -821,20 +971,53 @@ onMounted(loadSources);
         </div>
       </div>
     </div>
+    <ConfirmDialog
+      :open="!!confirmAction"
+      :title="confirmAction?.title || '确认操作'"
+      :message="confirmAction?.message || ''"
+      confirm-text="确认"
+      :busy="confirmBusy"
+      danger
+      @confirm="runConfirm()"
+      @cancel="confirmAction = null"
+    />
   </div>
 </template>
 
 <style scoped>
+.skillsmp-access {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  margin-bottom: 16px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.skillsmp-access form {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  width: 100%;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel);
+}
+.skillsmp-access input { flex: 1; min-width: 220px; }
+.skillsmp-access p { width: 100%; margin: 0; font-size: 11px; }
 .install-target { display:flex; align-items:center; flex-wrap:wrap; gap:10px; margin:0 0 18px; font-size:12px; color:var(--muted); }
 .install-target .input { width:190px; padding:7px 10px; font-size:12px; }
 .install-target > span { color:var(--faint); font-size:11px; }
+.embedded-bar { display:flex; justify-content:flex-end; margin-bottom:14px; }
 .add-source {
   display: grid;
-  grid-template-columns: 1fr 1.4fr 1fr auto;
+  grid-template-columns: 180px 1fr 1.4fr 1fr auto;
   gap: 8px;
   padding: 12px;
   margin-bottom: 14px;
 }
+.source-explain{grid-column:1/-1;margin:0;font-size:11px;color:var(--muted)}.source-actions{display:flex;align-items:center;flex-wrap:wrap;gap:14px;margin:-3px 0 16px;font-size:11px;color:var(--muted)}.source-actions .text-btn{border:0;background:none;color:var(--accent);font:inherit;cursor:pointer;padding:0}.source-pill small{font-size:10px;opacity:.7}.directory-source{display:flex;align-items:flex-start;gap:14px;padding:24px}.directory-source>div{flex:1;min-width:0}.directory-source h3{font-size:15px;margin:0}.directory-source p{font-size:12px;color:var(--muted);line-height:1.8}.directory-source code{font-size:11px;color:var(--faint);overflow-wrap:anywhere}@media(max-width:1000px){.add-source{grid-template-columns:1fr 1fr}.source-explain{grid-column:1/-1}}@media(max-width:620px){.add-source{grid-template-columns:1fr}.directory-source{flex-wrap:wrap}}
 
 .sources {
   display: flex;
@@ -846,25 +1029,28 @@ onMounted(loadSources);
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 6px 14px;
-  border-radius: 6px;
+  padding: 7px 14px;
+  border-radius: 999px;
   border: 1px solid var(--border);
   background: var(--panel);
   color: var(--muted);
   font-size: 12.5px;
   font-weight: 500;
   cursor: pointer;
-  transition: all 0.15s;
+  box-shadow: var(--glass-highlight);
+  transition: all 0.16s ease;
 }
 .source-pill:hover {
-  border-color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 46%, var(--border));
   color: var(--accent);
+  background: var(--panel-hover);
 }
 .source-pill.active {
   background: var(--grad);
   border-color: transparent;
-  color: #fff;
+  color: var(--accent-contrast);
   font-weight: 600;
+  box-shadow: var(--btn-primary-shadow);
 }
 .pill-mark {
   font-size: 13px;
@@ -977,11 +1163,14 @@ onMounted(loadSources);
   flex-direction: column;
   gap: 10px;
   cursor: pointer;
-  transition: all 0.15s;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 215px;
 }
 .mk:hover {
-  box-shadow: var(--shadow);
-  border-color: var(--accent);
+  box-shadow: var(--shadow), var(--glass-highlight);
+  border-color: color-mix(in srgb, var(--accent) 46%, var(--border));
+  background: var(--panel-hover);
+  transform: translateY(-2px);
 }
 .mk:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .mk-detail-link { align-self: flex-end; padding: 0; border: 0; background: none; color: var(--accent); font: inherit; font-size: 11px; cursor: pointer; }

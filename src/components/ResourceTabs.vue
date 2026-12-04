@@ -12,10 +12,12 @@ defineEmits<{ 'update:modelValue': [value: string] }>();
 </template>
 
 <style scoped>
-.resource-tabs { display:flex; align-items:center; gap:24px; border-bottom:1px solid var(--border); margin-bottom:22px; }
-.resource-tabs button { display:flex; align-items:center; gap:8px; position:relative; padding:0 2px 12px; border:0; background:none; font:inherit; font-size:12px; color:var(--muted); cursor:pointer; }
-.resource-tabs button.active { color:var(--text); font-weight:600; }
-.resource-tabs button.active::after { content:''; position:absolute; height:2px; bottom:-1px; left:0; right:0; background:var(--accent); border-radius:2px; }
-.resource-tabs button > span { padding:0 6px; background:var(--panel-2); color:var(--muted); border-radius:4px; font-size:10px; font-weight:400; }
-.resource-tabs button:focus-visible { outline:2px solid var(--accent); outline-offset:4px; }
+.resource-tabs { display: flex; align-items: center; gap: 24px; border-bottom: 1px solid var(--border); margin-bottom: 22px; }
+.resource-tabs button { display: flex; align-items: center; gap: 8px; position: relative; padding: 0 2px 12px; border: 0; background: none; font: inherit; font-size: 13px; color: var(--muted); cursor: pointer; transition: color 0.15s; }
+.resource-tabs button:hover { color: var(--text); }
+.resource-tabs button.active { color: var(--text); font-weight: 650; }
+.resource-tabs button.active::after { content: ''; position: absolute; height: 2.5px; bottom: -1px; left: 0; right: 0; background: var(--grad); border-radius: 999px; box-shadow: 0 0 10px color-mix(in srgb, var(--accent) 55%, transparent); }
+.resource-tabs button > span { padding: 1px 7px; background: var(--panel); border: 1px solid var(--border-soft); color: var(--muted); border-radius: 999px; font-size: 10.5px; font-weight: 500; }
+.resource-tabs button.active > span { background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 26%, transparent); color: var(--accent); }
+.resource-tabs button:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
 </style>

@@ -2,6 +2,7 @@
 use super::{hidden_command, scan, AppState};
 use serde::{Deserialize, Serialize};
 use std::{
+    cell::RefCell,
     collections::BTreeSet,
     fs,
     io::Read,
@@ -10,7 +11,10 @@ use std::{
     sync::Mutex,
     time::{Duration, Instant},
 };
-use tauri::{ipc::Channel, Manager, State};
+use tauri::{
+    ipc::{Channel, JavaScriptChannelId},
+    Manager, State, Webview,
+};
 
 pub(super) static SYNC: Mutex<()> = Mutex::new(());
 
@@ -27,6 +31,166 @@ pub struct SyncProgress {
     step: u8,
     total: u8,
     label: &'static str,
+}
+
+#[derive(Clone, Serialize)]
+pub struct SyncLog {
+    level: &'static str,
+    message: String,
+}
+
+thread_local! {
+    static LOG_CHANNEL: RefCell<Option<Channel<SyncLog>>> = const { RefCell::new(None) };
+}
+
+struct LogSession;
+impl LogSession {
+    fn start(channel: Option<Channel<SyncLog>>) -> Self {
+        LOG_CHANNEL.with(|slot| *slot.borrow_mut() = channel);
+        Self
+    }
+}
+impl Drop for LogSession {
+    fn drop(&mut self) {
+        LOG_CHANNEL.with(|slot| *slot.borrow_mut() = None);
+    }
+}
+
+fn log_git(level: &'static str, message: &str) {
+    LOG_CHANNEL.with(|slot| {
+        if let Some(channel) = slot.borrow().as_ref() {
+            let _ = channel.send(SyncLog {
+                level,
+                message: redact_git_output(message).chars().take(4000).collect(),
+            });
+        }
+    });
+}
+
+fn redact_git_output(message: &str) -> String {
+    let mut output = message.to_string();
+    // Git may echo URLs from existing remotes or credential-helper failures.
+    // Never send userinfo, query values or common access-token forms to the UI.
+    for scheme in ["https://", "http://", "ssh://"] {
+        let mut cursor = 0;
+        while let Some(found) = output[cursor..].find(scheme) {
+            let start = cursor + found;
+            let end = output[start..]
+                .find(|c: char| c.is_whitespace() || matches!(c, '\'' | '"' | '<' | '>'))
+                .map(|n| start + n)
+                .unwrap_or(output.len());
+            let mut url = output[start..end].to_string();
+            let authority_end = url[scheme.len()..]
+                .find('/')
+                .map(|n| scheme.len() + n)
+                .unwrap_or(url.len());
+            if let Some(at) = url[..authority_end].rfind('@') {
+                url.replace_range(scheme.len()..at + 1, "[REDACTED]@");
+            }
+            if let Some(query) = url.find(['?', '#']) {
+                url.replace_range(query.., "?[REDACTED]");
+            }
+            output.replace_range(start..end, &url);
+            cursor = start + url.len();
+        }
+    }
+    for prefix in [
+        "github_pat_",
+        "ghp_",
+        "gho_",
+        "ghu_",
+        "ghs_",
+        "ghr_",
+        "glpat-",
+    ] {
+        let mut cursor = 0;
+        while let Some(found) = output[cursor..].find(prefix) {
+            let start = cursor + found;
+            let end = output[start..]
+                .find(|c: char| !c.is_ascii_alphanumeric() && !matches!(c, '_' | '-'))
+                .map(|n| start + n)
+                .unwrap_or(output.len());
+            output.replace_range(start..end, "[REDACTED]");
+            cursor = start + "[REDACTED]".len();
+        }
+    }
+    for prefix in [
+        "authorization:",
+        "password=",
+        "token=",
+        "access_token=",
+        "oauth_token=",
+    ] {
+        let mut cursor = 0;
+        loop {
+            let lower = output.to_ascii_lowercase();
+            let Some(found) = lower[cursor..].find(prefix) else {
+                break;
+            };
+            let start = cursor + found + prefix.len();
+            let end = if prefix == "authorization:" {
+                output[start..]
+                    .find(['\r', '\n'])
+                    .map(|n| start + n)
+                    .unwrap_or(output.len())
+            } else {
+                output[start..]
+                    .find(|c: char| c.is_whitespace() || matches!(c, '&' | '\'' | '"'))
+                    .map(|n| start + n)
+                    .unwrap_or(output.len())
+            };
+            output.replace_range(start..end, "[REDACTED]");
+            cursor = start + "[REDACTED]".len();
+        }
+    }
+    output
+}
+
+fn git_failure_hint(message: &str) -> &'static str {
+    let lower = message.to_ascii_lowercase();
+    if [
+        "authentication failed",
+        "permission denied",
+        "repository not found",
+        "could not read username",
+    ]
+    .iter()
+    .any(|p| lower.contains(p))
+    {
+        "检查仓库地址和访问权限；HTTPS 请点「连接 / 登录」，SSH 请确认本机密钥已添加到 GitHub。"
+    } else if [
+        "timed out",
+        "timeout",
+        "could not resolve",
+        "unable to access",
+        "connection",
+        "operation too slow",
+    ]
+    .iter()
+    .any(|p| lower.contains(p))
+    {
+        "检查网络与仓库连接。可点「读取本地仓库」确认实际远端；HTTPS 与 SSH 的网络及登录方式不同。"
+    } else if [
+        "non-fast-forward",
+        "not possible to fast-forward",
+        "divergent",
+        "unrelated histories",
+    ]
+    .iter()
+    .any(|p| lower.contains(p))
+    {
+        "本地和远端历史不一致；请先备份，再用 Git 工具检查分支并手动合并，软件不会强制覆盖。"
+    } else if lower.contains("would be overwritten") {
+        "远端更新会覆盖本地文件；先创建本地备份并处理冲突文件，再重试拉取。"
+    } else if lower.contains("index.lock") {
+        "另一个 Git 操作可能占用仓库；关闭其他 Git 任务后重试。"
+    } else if lower.contains("unable to auto-detect email")
+        || lower.contains("author identity unknown")
+    {
+        "请先在本机 Git 中配置提交用户名与邮箱，再重试。"
+    } else {
+        "请根据下方 Git 原始错误处理后重试；本工具不会强推或自动解决冲突。"
+    }
 }
 
 fn validate(settings: &SyncSettings) -> Result<String, String> {
@@ -231,6 +395,7 @@ fn run_git(
     login: bool,
     allow_no_match: bool,
 ) -> Result<Option<String>, String> {
+    log_git("command", &format!("git {}", args.join(" ")));
     let mut command = hidden_command("git");
     command.args(["-c", "core.hooksPath=", "-c", "core.quotepath=false"]);
     #[cfg(not(test))]
@@ -278,6 +443,10 @@ fn run_git(
         // Git 退出后，其子进程仍可能持有输出管道，读取也必须受同一个时限约束。
         if start.elapsed() >= Duration::from_secs(90) {
             let _ = child.kill();
+            log_git(
+                "error",
+                "Git 命令超过 90 秒，已停止等待；请检查网络、Git 登录窗口或后台进程。",
+            );
             return Err("这条 Git 命令等待超过 90 秒；请检查网络和本机 Git 登录状态后重试".into());
         }
         std::thread::sleep(Duration::from_millis(40));
@@ -290,6 +459,12 @@ fn run_git(
         .join()
         .map_err(|_| "Git 错误读取失败")?
         .map_err(|e| e.to_string())?;
+    if !stderr.is_empty() {
+        log_git(
+            if status.success() { "info" } else { "error" },
+            &String::from_utf8_lossy(&stderr),
+        );
+    }
     if stdout.len() > 16 * 1024 * 1024 {
         return Err("Git 返回的文件列表过大，已停止同步".into());
     }
@@ -297,8 +472,12 @@ fn run_git(
         return Ok(None);
     }
     if !status.success() {
-        let message = String::from_utf8_lossy(&stderr);
-        return Err(format!("Git 操作失败：{}。认证失败请先在本机 Git 中登录；分支分叉需手动合并，本工具不会强制覆盖。", message.chars().take(1800).collect::<String>()));
+        let message = redact_git_output(&String::from_utf8_lossy(&stderr));
+        return Err(format!(
+            "Git 操作失败：{}\n{}",
+            message.chars().take(1800).collect::<String>(),
+            git_failure_hint(&message)
+        ));
     }
     String::from_utf8(stdout)
         .map(Some)
@@ -405,7 +584,11 @@ pub(super) fn local_files(path: &Path, root: &Path, paths: &mut Vec<String>) -> 
     if path != root {
         let parent = path.parent().ok_or("同步路径无父目录")?;
         let mut wrapper = root.to_path_buf();
-        for part in parent.strip_prefix(root).map_err(|_| "同步路径不在技能库内")?.components() {
+        for part in parent
+            .strip_prefix(root)
+            .map_err(|_| "同步路径不在技能库内")?
+            .components()
+        {
             wrapper.push(part);
             if super::deploy::is_junction(&wrapper) {
                 return Err(format!("同步不跟随分类目录链接：{}", wrapper.display()));
@@ -513,6 +696,118 @@ fn fast_forward(root: &Path, reference: &str, whole_repository: bool) -> Result<
             reference,
         ],
     )?;
+    Ok(())
+}
+
+const GITHUB_MAX_BLOB: u64 = 100 * 1024 * 1024;
+
+fn github_large_file_error(files: &[(String, u64)], historical: bool) -> String {
+    let listed = files
+        .iter()
+        .take(10)
+        .map(|(path, bytes)| {
+            format!(
+                "• {} — {:.1} MiB",
+                redact_git_output(path),
+                *bytes as f64 / (1024.0 * 1024.0)
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let extra = if files.len() > 10 {
+        format!("\n另有 {} 个大文件。", files.len() - 10)
+    } else {
+        String::new()
+    };
+    let action = if historical {
+        "这些文件已进入待推送的提交历史；仅删除当前文件仍无法推送。请先备份，再选择清理未推送历史，或使用 Git LFS 迁移这些对象；也可改用本地加密备份。软件未修改提交历史。"
+    } else {
+        "这些改动尚未创建同步提交。请先将大文件移出待同步范围，或配置 Git LFS，再重试；也可使用本地加密备份保存完整文件。"
+    };
+    format!("GitHub 拒绝超过 100 MiB 的普通 Git 文件，已停止推送。\n{listed}{extra}\n{action}\n说明：https://docs.github.com/en/repositories/working-with-files/managing-large-files/about-large-files-on-github")
+}
+
+fn check_github_large_files(
+    root: &Path,
+    remote: &str,
+    base: Option<&str>,
+    whole_repository: bool,
+    roots: &BTreeSet<String>,
+) -> Result<(), String> {
+    if github_slug(remote).is_none() {
+        return Ok(());
+    }
+    log_git(
+        "info",
+        "检查 GitHub 待推送对象与本地改动的 100 MiB 单文件限制。",
+    );
+    // Examine every reachable pending commit, including blobs deleted from the
+    // current tree. Filtering avoids spawning cat-file once per ordinary blob.
+    if git(root, &["rev-parse", "--verify", "HEAD"]).is_ok() {
+        let excluded = base.map(|reference| format!("^{reference}"));
+        let mut args = vec!["rev-list", "--objects", "HEAD"];
+        if let Some(reference) = excluded.as_deref() {
+            args.push(reference);
+        }
+        let objects = git(root, &args)?;
+        let paths = objects
+            .lines()
+            .filter_map(|line| line.split_once(' '))
+            .collect::<std::collections::HashMap<_, _>>();
+        let limit = format!("--filter=blob:limit={}", GITHUB_MAX_BLOB + 1);
+        args.insert(1, "--filter-print-omitted");
+        args.insert(1, &limit);
+        let omitted = git(root, &args)?;
+        let mut large = Vec::new();
+        for oid in omitted.lines().filter_map(|line| line.strip_prefix('~')) {
+            if !oid.bytes().all(|c| c.is_ascii_hexdigit()) {
+                return Err("无法解析 Git 待推送对象".into());
+            }
+            let size = git(root, &["cat-file", "-s", oid])?
+                .trim()
+                .parse::<u64>()
+                .map_err(|_| "无法读取 Git 对象大小")?;
+            if size > GITHUB_MAX_BLOB {
+                large.push((paths.get(oid).copied().unwrap_or(oid).to_string(), size));
+            }
+        }
+        if !large.is_empty() {
+            return Err(github_large_file_error(&large, true));
+        }
+    }
+    // Reject new/modified large files before git add/commit so a failed backup
+    // does not create an additional commit which already exceeds GitHub limits.
+    let changed = git(root, &["diff", "--name-only", "-z"])?;
+    let untracked = git(root, &["ls-files", "--others", "--exclude-standard", "-z"])?;
+    let mut large = Vec::new();
+    let mut seen = BTreeSet::new();
+    for path in changed
+        .split('\0')
+        .chain(untracked.split('\0'))
+        .filter(|path| !path.is_empty())
+    {
+        if !seen.insert(path)
+            || (!whole_repository
+                && !repo_metadata(path)
+                && !roots
+                    .iter()
+                    .any(|skill| path.starts_with(&format!("{skill}/"))))
+        {
+            continue;
+        }
+        if let Ok(metadata) = fs::symlink_metadata(root.join(path)) {
+            if metadata.is_file() && metadata.len() > GITHUB_MAX_BLOB {
+                let attributes = git(root, &["check-attr", "-z", "filter", "--", path])?;
+                if attributes.split('\0').nth(2) == Some("lfs") {
+                    continue;
+                }
+                large.push((path.into(), metadata.len()));
+            }
+        }
+    }
+    if !large.is_empty() {
+        return Err(github_large_file_error(&large, false));
+    }
     Ok(())
 }
 
@@ -668,7 +963,14 @@ fn sync_repository(
             }
         }
     }
-    phase(5, "整理本地改动并创建提交");
+    phase(5, "检查文件限制并准备同步提交");
+    check_github_large_files(
+        root,
+        remote,
+        exists.then_some(remote_ref.as_str()),
+        whole_repository,
+        &roots,
+    )?;
     let commit_result = (|| {
         if whole_repository {
             git(root, &["add", "-A", "--", "."])?;
@@ -769,13 +1071,17 @@ fn stage_skills(
 
 #[tauri::command]
 pub async fn skill_sync_run(
+    webview: Webview,
     state: State<'_, AppState>,
     operation: String,
     on_progress: Channel<SyncProgress>,
+    on_log: Option<JavaScriptChannelId>,
 ) -> Result<String, String> {
     let settings = skill_sync_settings(state.clone())?;
     let root = state.config.lock().unwrap().skills_root.clone();
+    let on_log = on_log.map(|id| id.channel_on(webview));
     tauri::async_runtime::spawn_blocking(move || {
+        let _logging = LogSession::start(on_log);
         let _guard = SYNC
             .try_lock()
             .map_err(|_| "已有技能同步正在进行，请稍候")?;
@@ -790,6 +1096,108 @@ pub async fn skill_sync_run(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn git_diagnostics_redact_credentials_and_offer_relevant_actions() {
+        let input = "fatal: unable to access 'https://alice:fixture-password@github.com/team/skills.git?token=fixture-query': timeout\nAuthorization: Bearer fixture-header\npassword=fixture-password token=fixture-token\nghp_fixture1234567890 github_pat_fixture1234567890 glpat-fixture1234567890";
+        let sanitized = redact_git_output(input);
+        for secret in [
+            "alice",
+            "fixture-password",
+            "fixture-query",
+            "fixture-header",
+            "fixture-token",
+            "fixture1234567890",
+        ] {
+            assert!(
+                !sanitized.contains(secret),
+                "sensitive text remained in diagnostics"
+            );
+        }
+        assert!(sanitized.contains("github.com/team/skills.git"));
+        assert!(sanitized.contains("timeout"));
+        assert!(git_failure_hint("Permission denied (publickey)").contains("密钥"));
+        assert!(git_failure_hint("unable to access: Operation too slow").contains("网络"));
+        assert!(git_failure_hint("Not possible to fast-forward").contains("手动合并"));
+        assert!(git_failure_hint("local changes would be overwritten").contains("本地备份"));
+    }
+
+    #[test]
+    fn failed_git_commands_return_redacted_stderr_without_changing_repository() {
+        let root = super::super::test_scratch("sync_redacted_error");
+        fs::create_dir_all(&root).unwrap();
+        git(&root, &["init", "-b", "main"]).unwrap();
+        let before = fs::read(root.join(".git/config")).unwrap();
+        let error = git(&root, &["rev-parse", "ghp_fixture_secret1234567890"]).unwrap_err();
+        assert!(error.contains("Git 操作失败"));
+        assert!(error.contains("[REDACTED]"));
+        assert!(!error.contains("fixture_secret1234567890"));
+        assert_eq!(fs::read(root.join(".git/config")).unwrap(), before);
+        assert!(git(&root, &["diff", "--cached", "--name-only"])
+            .unwrap()
+            .is_empty());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn github_preflight_checks_pending_history_and_worktree_without_rewriting_commits() {
+        let root = super::super::test_scratch("sync_github_large_objects");
+        fs::create_dir_all(&root).unwrap();
+        git(&root, &["init", "-b", "main"]).unwrap();
+        fixture_identity(&root);
+        fixture_skill(&root, "example");
+        git(&root, &["add", "--", "."]).unwrap();
+        git(&root, &["commit", "-m", "fixture baseline"]).unwrap();
+        let base = git(&root, &["rev-parse", "HEAD"]).unwrap();
+        let zip = root.join("大文件.zip");
+        fs::File::create(&zip)
+            .unwrap()
+            .set_len(GITHUB_MAX_BLOB + 1)
+            .unwrap();
+        let remote = "https://github.com/fixture/skills.git";
+        let roots = BTreeSet::new();
+        let error =
+            check_github_large_files(&root, remote, Some(base.trim()), true, &roots).unwrap_err();
+        assert!(error.contains("大文件.zip") && error.contains("100.0 MiB"));
+        assert!(error.contains("尚未创建同步提交"));
+        assert_eq!(git(&root, &["rev-parse", "HEAD"]).unwrap(), base);
+        assert!(git(&root, &["diff", "--cached", "--name-only"])
+            .unwrap()
+            .is_empty());
+        assert!(check_github_large_files(
+            &root,
+            "https://gitlab.example/team/skills.git",
+            None,
+            true,
+            &roots
+        )
+        .is_ok());
+        fs::write(
+            root.join(".gitattributes"),
+            "*.zip filter=lfs diff=lfs merge=lfs -text\n",
+        )
+        .unwrap();
+        assert!(
+            check_github_large_files(&root, remote, Some(base.trim()), true, &roots).is_ok(),
+            "LFS-managed worktree files become small Git pointers"
+        );
+        fs::remove_file(root.join(".gitattributes")).unwrap();
+        git(&root, &["add", "--", "."]).unwrap();
+        git(&root, &["commit", "-m", "fixture large object"]).unwrap();
+        fs::remove_file(&zip).unwrap();
+        git(&root, &["add", "-A", "--", "."]).unwrap();
+        git(&root, &["commit", "-m", "fixture delete current file"]).unwrap();
+        let head = git(&root, &["rev-parse", "HEAD"]).unwrap();
+        let error =
+            check_github_large_files(&root, remote, Some(base.trim()), true, &roots).unwrap_err();
+        assert!(error.contains("大文件.zip") && error.contains("仅删除当前文件仍无法推送"));
+        assert_eq!(git(&root, &["rev-parse", "HEAD"]).unwrap(), head);
+        assert!(
+            check_github_large_files(&root, remote, Some(head.trim()), true, &roots).is_ok(),
+            "objects already present remotely should not block another push"
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
 
     fn sync_repository(
         root: &Path,

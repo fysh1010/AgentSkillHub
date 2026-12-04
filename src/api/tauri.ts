@@ -5,6 +5,8 @@ import type {
   DeleteResult,
   DeployResult,
   DiffItem,
+  RelocateResult,
+  SkillSearchHit,
   SkillDetail,
   SyncResult,
   AgentStatus,
@@ -20,6 +22,8 @@ import type {
   MachineInventory,
   CustomBuiltinSource,
   SkillAssignment,
+  Project,
+  ProjectAgent,
 } from "../types";
 
 export function getSyncData(): Promise<SyncResult> {
@@ -42,10 +46,71 @@ export function setSkillsRoot(root: string): Promise<AppConfig> {
   return invoke("set_skills_root", { root });
 }
 
+export function defaultSkillsRoot(): Promise<string> {
+  return invoke("default_skills_root");
+}
+
+export function setTrayEnabled(enabled: boolean): Promise<AppConfig> {
+  return invoke("set_tray_enabled", { enabled });
+}
+
+export function saveProject(project: Project): Promise<AppConfig> {
+  return invoke("save_project", { project });
+}
+
+export function pickFolder(): Promise<string> {
+  return invoke("pick_folder");
+}
+
+export function removeProject(id: string): Promise<AppConfig> {
+  return invoke("remove_project", { id });
+}
+
+export function saveProjectAgent(projectId: string, agent: ProjectAgent): Promise<AppConfig> {
+  return invoke("save_project_agent", { projectId, agent });
+}
+
+export function removeProjectAgent(projectId: string, agentId: string): Promise<AppConfig> {
+  return invoke("remove_project_agent", { projectId, agentId });
+}
+
+export function applyProjectAssignments(
+  projectId: string,
+  agentId: string,
+  changes: SkillAssignment[],
+  dryRun = false
+): Promise<DeployResult> {
+  return invoke("apply_project_assignments", { projectId, agentId, changes, dryRun });
+}
+
+export function projectAssignments(projectId: string, agentId: string): Promise<string[]> {
+  return invoke("project_assignments", { projectId, agentId });
+}
+
 
 
 export function setAgentManagement(agentId: string, enabled: boolean): Promise<AppConfig> {
   return invoke("set_agent_management", { agentId, enabled });
+}
+
+export function setAgentDeployMode(agentId: string, mode: "" | "junction" | "copy"): Promise<AppConfig> {
+  return invoke("set_agent_deploy_mode", { agentId, mode });
+}
+
+export function setDefaultDeployMode(mode: "junction" | "copy"): Promise<AppConfig> {
+  return invoke("set_default_deploy_mode", { mode });
+}
+
+export function convertAgentDeployMode(
+  agentId: string,
+  mode: "junction" | "copy",
+  skillKey?: string
+): Promise<DeployResult> {
+  return invoke("convert_agent_deploy_mode", {
+    agentId,
+    mode,
+    skillKey: skillKey || null,
+  });
 }
 
 export function saveCustomAgent(agent: AgentDef, executablePath: string, enabled: boolean): Promise<AppConfig> {
@@ -77,6 +142,32 @@ export function deleteSkill(key: string): Promise<DeleteResult> {
   return invoke("delete_skill", { key });
 }
 
+// ===== 技能新建 / 编辑 / 移动 / 正文搜索 =====
+
+export function createSkill(name: string, category: string, description: string, content?: string): Promise<string> {
+  return invoke("create_skill", { name, category, description, content });
+}
+
+export function createSkillCategory(category: string): Promise<string> {
+  return invoke("create_skill_category", { category });
+}
+
+export function readSkillContent(key: string): Promise<string> {
+  return invoke("read_skill_content", { key });
+}
+
+export function writeSkillContent(key: string, content: string): Promise<string> {
+  return invoke("write_skill_content", { key, content });
+}
+
+export function relocateSkill(key: string, newName: string | null, category: string | null): Promise<RelocateResult> {
+  return invoke("relocate_skill", { key, newName, category });
+}
+
+export function searchSkillContent(query: string): Promise<SkillSearchHit[]> {
+  return invoke("search_skill_content", { query });
+}
+
 // ===== 详情 / 回收站 / 收藏标签 / Git 备份 =====
 
 export function readSkillDetail(key: string): Promise<SkillDetail> {
@@ -97,6 +188,19 @@ export function purgeTrash(name: string): Promise<void> {
 
 export function setSkillMeta(key: string, starred: boolean, tags: string[]): Promise<AppConfig> {
   return invoke("set_skill_meta", { key, starred, tags });
+}
+
+export function savePreset(
+  id: string,
+  name: string,
+  skills: string[],
+  categories: string[]
+): Promise<AppConfig> {
+  return invoke("save_preset", { id, name, skills, categories });
+}
+
+export function deletePreset(id: string): Promise<AppConfig> {
+  return invoke("delete_preset", { id });
 }
 
 export function gitBackup(message: string): Promise<string> {
@@ -120,6 +224,19 @@ export function refreshDiscovery(): Promise<MachineInventory> {
 export function marketSources(): Promise<MarketSource[]> {
   return invoke("market_sources");
 }
+
+export function marketSaveSource(source: MarketSource): Promise<AppConfig> {
+  return invoke("market_save_source", { source });
+}
+
+export function openMarketLink(url: string): Promise<void> {
+  return invoke("open_market_link", { url });
+}
+
+export interface SkillsmpPage { skills: MarketSkill[]; page: number; has_more: boolean }
+export const skillsmpSearch = (query: string, page = 1) => invoke<SkillsmpPage>("market_skillsmp_search", { query, page });
+export const skillsmpAccess = () => invoke<boolean>("market_skillsmp_access");
+export const setSkillsmpKey = (apiKey: string) => invoke<boolean>("market_set_skillsmp_key", { apiKey });
 
 export function marketAddSource(name: string, repo: string, subpath: string): Promise<AppConfig> {
   return invoke("market_add_source", { name, repo, subpath });

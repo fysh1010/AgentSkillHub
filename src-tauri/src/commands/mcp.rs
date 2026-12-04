@@ -36,6 +36,12 @@ pub fn mcp_market_sources(state: State<'_, AppState>) -> Result<Vec<market::Sour
 }
 
 #[tauri::command]
+pub async fn mcp_market_detail(source_id: String, slug: String) -> Result<Value,String> {
+    if source_id != "builtin:mcp-so" {return Err("此来源不支持读取网站配置详情".into());}
+    tauri::async_runtime::spawn_blocking(move||super::mcpso::detail(&slug)).await.map_err(|e|e.to_string())?
+}
+
+#[tauri::command]
 pub fn mcp_save_market_sources(state: State<'_, AppState>, sources: Vec<market::Source>) -> Result<Vec<market::Source>, String> {
     let _io = IO.lock().unwrap();
     let sources = market::validate_sources(sources)?;

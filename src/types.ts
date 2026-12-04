@@ -71,6 +71,7 @@ export interface MachineAgent {
   management_enabled: boolean;
   executable_path: string;
   custom: boolean;
+  deploy_mode?: string;
 }
 
 export interface CustomBuiltinSource {
@@ -105,12 +106,15 @@ export interface AgentPreference {
   enabled: boolean;
   executable_path: string;
   manual_confirmed: boolean;
+  deploy_mode?: "" | "junction" | "copy";
 }
 
 export interface MarketSource {
   id: string;
+  /** skillhub / clawhub / skills-sh / skillsmp / github / directory */
   kind: string;
   name: string;
+  /** GitHub owner/repo，或网站目录 URL。 */
   repo: string;
   subpath: string;
 }
@@ -169,6 +173,7 @@ export interface ExternalSkill {
 
 export interface AgentStatus {
   assigned_skills: string[];
+  assigned_modes?: Record<string, "junction" | "copy">;
   agent: AgentDef;
   dir_ok: boolean;
   is_parent_link: boolean;
@@ -178,6 +183,9 @@ export interface AgentStatus {
   external_count: number;
   drift: boolean;
   message: string;
+  deploy_mode?: "junction" | "copy";
+  link_count?: number;
+  copy_count?: number;
 }
 
 export interface DiffItem {
@@ -212,6 +220,40 @@ export interface AgentConfig {
 
 export interface SkillLinkBackup { id: string; agent_id: string; skill_key: string; original_path: string; link_path: string; backup_path: string; target: string; fingerprint: string }
 export interface SkillLinkPreview { agent_id: string; skill_key: string; source_key: string; original_path: string; link_path: string; target: string; fingerprint: string }
+/** 技能包：一组常用技能，可一键应用到多个 Agent */
+export interface SkillPreset {
+  id: string;
+  name: string;
+  skills: string[];
+  categories: string[];
+  updated_ts: number;
+}
+
+export interface ProjectAgent {
+  agent_id: string;
+  /** 相对项目根目录的技能目录，如 .claude/skills */
+  skills_subdir: string;
+  /** "" 跟随全局默认 | junction | copy */
+  deploy_mode: "" | "junction" | "copy";
+  enabled_skills: string[];
+}
+
+export interface Project {
+  id: string;
+  name: string;
+  path: string;
+  agents: ProjectAgent[];
+}
+
+/** 技能库多级文件夹的渲染节点 */
+export interface FolderNode {
+  id: string;
+  name: string;
+  count: number;
+  skills: SkillInfo[];
+  children: FolderNode[];
+}
+
 export interface AppConfig {
   skill_link_backups?: SkillLinkBackup[];
   builtin_sources?: CustomBuiltinSource[];
@@ -225,6 +267,14 @@ export interface AppConfig {
   skill_meta?: Record<string, SkillUserMeta>;
   /** 每个 Agent 启用技能的常驻上下文预算（token 数） */
   token_budget?: number;
+  /** 全局默认技能部署方式：junction（软连接）或 copy（直接复制） */
+  default_deploy_mode?: "junction" | "copy";
+  /** 技能包 */
+  presets?: SkillPreset[];
+  /** 项目级技能配置 */
+  projects?: Project[];
+  /** 是否启用系统托盘图标 */
+  tray_enabled?: boolean;
 }
 
 export interface SyncResult {
@@ -238,6 +288,7 @@ export interface SkillAssignment {
   agent_id: string;
   skill_key: string;
   enabled: boolean;
+  deploy_mode?: "" | "junction" | "copy";
 }
 
 export interface AgentOwnedSkill {
@@ -246,6 +297,8 @@ export interface AgentOwnedSkill {
   skill: SkillInfo;
   linked: boolean;
   library_key: string | null;
+  /** 与技能库同名条目的 SKILL.md 内容是否一致 */
+  same_content: boolean;
 }
 
 export interface DeployResult {
@@ -262,6 +315,29 @@ export interface DeleteResult {
   unassigned_agents: string[];
   warnings: string[];
   message: string;
+  /** 应用内回收站条目名；可据此撤销删除 */
+  trash_name: string;
+}
+
+/** 重命名 / 移动技能后的结果 */
+export interface RelocateResult {
+  key: string;
+  updated_agents: number;
+  updated_presets: number;
+  /** 同步更新的项目级分配数量 */
+  updated_projects: number;
+  removed_links: number;
+  /** 无法安全清理的项目链接等告警 */
+  warnings: string[];
+}
+
+/** 技能正文搜索命中 */
+export interface SkillSearchHit {
+  skill_key: string;
+  name: string;
+  file: string;
+  line: number;
+  snippet: string;
 }
 
 // ================= 安全扫描 =================
@@ -323,4 +399,6 @@ export interface ManifestImportResult {
   ok: boolean;
   message: string;
   missing_skills: number;
+  /** 因项目路径在本机不存在而被跳过的项目数量 */
+  skipped_projects?: number;
 }

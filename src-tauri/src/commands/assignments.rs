@@ -31,6 +31,25 @@ pub(super) fn skill_target(root: &str, key: &str) -> Result<std::path::PathBuf, 
     Ok(target)
 }
 
+/// 源技能缺失时用于「取消分配」的期望路径：只做同样的 key 合法性校验，
+/// 不要求目录存在。仅用于识别遗留在 Agent 目录里的链接 / 托管副本。
+fn missing_skill_target(root: &str, key: &str) -> Result<std::path::PathBuf, String> {
+    if !Path::new(root).is_absolute() {
+        return Err("技能库必须使用绝对路径".into());
+    }
+    let valid = !key.is_empty()
+        && !key.contains('\\')
+        && !key.contains(':')
+        && !key.split('/').any(|s| s.is_empty() || s.starts_with(['.', '_']))
+        && Path::new(key)
+            .components()
+            .all(|c| matches!(c, Component::Normal(_)));
+    if !valid {
+        return Err("非法技能标识".into());
+    }
+    Ok(Path::new(root).join(key))
+}
+
 /// 先检查完整批次，遇到冲突时整个请求都不落盘。
 pub fn preview(cfg: &AppConfig, changes: &[SkillAssignment]) -> Result<Vec<DeployAction>, String> {
     if changes.is_empty() || changes.len() > 4096 {
@@ -44,7 +63,16 @@ pub fn preview(cfg: &AppConfig, changes: &[SkillAssignment]) -> Result<Vec<Deplo
             .iter()
             .find(|a| a.id == change.agent_id)
             .ok_or("Agent 不存在")?;
-        let target = skill_target(&cfg.skills_root, &change.skill_key)?;
+        let target = match skill_target(&cfg.skills_root, &change.skill_key) {
+            Ok(t) => t,
+            Err(err) if !change.enabled => {
+                // 源技能已被删除 / 移动时仍要允许「取消分配」，否则项目或 Agent 里会留下
+                // 永远无法清理的配置与坏链接。这里只按 key 推导目标路径，用于识别遗留链接，
+                // 不会读取或创建任何技能目录。
+                missing_skill_target(&cfg.skills_root, &change.skill_key).map_err(|_| err)?
+            }
+            Err(err) => return Err(err),
+        };
         let dir = Path::new(&agent.skills_dir);
         if !dir.is_absolute() {
             return Err("Agent 技能目录必须是绝对路径".into());
@@ -70,15 +98,24 @@ pub fn preview(cfg: &AppConfig, changes: &[SkillAssignment]) -> Result<Vec<Deplo
             }
             continue;
         }
+        let mode = match change.deploy_mode.as_str() {
+            "copy" => "copy",
+            "junction" => "junction",
+            _ => deploy::effective_deploy_mode(cfg, &agent.id),
+        };
         let metadata = match fs::symlink_metadata(&link) {
             Ok(md) => Some(md),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
             Err(e) => return Err(format!("无法检查 {}：{e}", link.display())),
         };
-        let ours = metadata
+        let is_our_link = metadata
             .as_ref()
             .is_some_and(|md| md.file_type().is_symlink())
             && deploy::junction_target(&link).is_some_and(|t| deploy::same_target(&t, &target));
+        let is_our_copy = metadata.is_some()
+            && !is_our_link
+            && deploy::is_managed_copy_of(&link, &target);
+        let ours = is_our_link || is_our_copy;
         if metadata.is_some() && !ours {
             return Err(format!(
                 "{} 中「{}」由其他工具或用户管理，请先查看 Agent 自有技能；不会覆盖或删除",
@@ -88,13 +125,15 @@ pub fn preview(cfg: &AppConfig, changes: &[SkillAssignment]) -> Result<Vec<Deplo
         if change.enabled == ours {
             continue;
         }
+        let kind = if change.enabled {
+            if mode == "copy" { "copy_skill" } else { "create_link" }
+        } else if is_our_copy {
+            "remove_copy"
+        } else {
+            "remove_link"
+        };
         actions.push(DeployAction {
-            kind: if change.enabled {
-                "create_link"
-            } else {
-                "remove_link"
-            }
-            .into(),
+            kind: kind.into(),
             skill_key: change.skill_key.clone(),
             link_path: link.to_string_lossy().into_owned(),
             target: target.to_string_lossy().into_owned(),
@@ -102,7 +141,13 @@ pub fn preview(cfg: &AppConfig, changes: &[SkillAssignment]) -> Result<Vec<Deplo
             message: format!(
                 "{} · {}",
                 agent.name,
-                if change.enabled { "启用" } else { "停用" }
+                if change.enabled {
+                    if mode == "copy" { "启用（直接复制）" } else { "启用（软连接）" }
+                } else if is_our_copy {
+                    "停用（移除副本）"
+                } else {
+                    "停用（移除链接）"
+                }
             ),
         });
     }
@@ -110,10 +155,17 @@ pub fn preview(cfg: &AppConfig, changes: &[SkillAssignment]) -> Result<Vec<Deplo
 }
 
 fn run_action(action: &DeployAction, reverse: bool) -> Result<(), String> {
-    let create = (action.kind == "create_link") != reverse;
     let link = Path::new(&action.link_path);
     let target = Path::new(&action.target);
-    if create {
+    let is_copy = matches!(action.kind.as_str(), "copy_skill" | "remove_copy");
+    let create = matches!(action.kind.as_str(), "create_link" | "copy_skill") != reverse;
+    if is_copy {
+        if create {
+            deploy::copy_skill_dir(link, target, &action.skill_key)
+        } else {
+            deploy::remove_managed_copy(link, Some(target), None)
+        }
+    } else if create {
         deploy::create_junction(link, target)
     } else {
         if !deploy::junction_target(link).is_some_and(|t| deploy::same_target(&t, target)) {
@@ -178,16 +230,29 @@ pub fn owned_skills(cfg: &AppConfig, library: &[SkillInfo]) -> Vec<AgentOwnedSki
         .iter()
         .map(|s| (s.key.rsplit('/').next().unwrap_or(&s.key), &s.key))
         .collect();
+    let library_entries: HashMap<_, _> = library
+        .iter()
+        .map(|s| (s.key.rsplit('/').next().unwrap_or(&s.key), s))
+        .collect();
     let mut result = Vec::new();
     for agent in &cfg.agents {
         scan::visit_skills(&agent.skills_dir, |path, name, category, key| {
-            // 先按实际路径排除已部署技能，避免每个 Agent 重读整份库的图标和详情。
-            if library_paths.contains(&identity(&path)) {
+            // 先按实际路径或托管副本标记排除已部署技能，避免把复制部署的技能误判为 Agent 自有技能。
+            if library_paths.contains(&identity(&path))
+                || deploy::read_copy_marker(&path)
+                    .is_some_and(|m| library_paths.contains(&identity(Path::new(&m.target))))
+            {
                 return;
             }
-            let library_key = library_names
-                .get(key.rsplit('/').next().unwrap_or(&key))
-                .map(|key| (*key).clone());
+            let basename = key.rsplit('/').next().unwrap_or(&key).to_string();
+            let library_key = library_names.get(basename.as_str()).map(|key| (*key).clone());
+            let same_content = library_entries
+                .get(basename.as_str())
+                .is_some_and(|entry| {
+                    let a = fs::read_to_string(path.join("SKILL.md"));
+                    let b = fs::read_to_string(Path::new(&entry.path).join("SKILL.md"));
+                    matches!((a, b), (Ok(a), Ok(b)) if a == b)
+                });
             let skill = scan::make_skill(path, name, category, key);
             result.push(AgentOwnedSkill {
                 agent_id: agent.id.clone(),
@@ -195,6 +260,7 @@ pub fn owned_skills(cfg: &AppConfig, library: &[SkillInfo]) -> Vec<AgentOwnedSki
                 linked: deploy::is_junction(Path::new(&skill.path)),
                 skill,
                 library_key,
+                same_content,
             });
         });
     }
@@ -226,9 +292,27 @@ mod tests {
             agent_id: "fixture".into(),
             skill_key: "demo".into(),
             enabled: true,
+            deploy_mode: String::new(),
         };
         (tmp, cfg, change)
     }
+    #[test]
+    fn unassign_succeeds_after_source_skill_disappears() {
+        let (tmp, cfg, change) = fixture("assign_missing_source");
+        // 正常启用后，源技能被删除，但 Agent 目录里遗留指向它的坏链接。
+        assert!(apply(&cfg, &[change.clone()]).unwrap().len() == 1);
+        let link = tmp.join("agent/demo");
+        assert!(crate::commands::deploy::is_junction(&link));
+        fs::remove_dir_all(tmp.join("library/demo")).unwrap();
+        // 取消分配必须成功并清理坏链接，而不是报「技能已不存在」。
+        let actions = preview(&cfg, &[SkillAssignment { enabled: false, ..change.clone() }])
+            .expect("源技能缺失时应允许取消分配");
+        assert_eq!(actions.len(), 1);
+        apply(&cfg, &[SkillAssignment { enabled: false, ..change }]).unwrap();
+        assert!(!crate::commands::deploy::is_junction(&link), "坏链接应被清理");
+        fs::remove_dir_all(tmp).unwrap();
+    }
+
     #[test]
     fn preview_is_read_only_and_external_folders_are_preserved() {
         let (tmp, cfg, change) = fixture("assign_external");
@@ -398,6 +482,27 @@ mod tests {
         deploy::create_junction(Path::new(&forward_link), Path::new(&forward_target)).unwrap();
         assert!(deploy::same_target(&link, &target));
         deploy::remove_junction(&link).unwrap();
+        fs::remove_dir_all(tmp).unwrap();
+    }
+
+    #[test]
+    fn copy_mode_instant_assignment_excludes_from_owned_and_undoes() {
+        let (tmp, cfg, mut change) = fixture("assign_copy_mode");
+        // 默认配置为 junction，验证单次分配显式指定 deploy_mode = "copy" 能生效
+        change.deploy_mode = "copy".into();
+        let actions = apply(&cfg, &[change.clone()]).unwrap();
+        assert_eq!(actions.len(), 1);
+        assert_eq!(actions[0].kind, "copy_skill");
+        let dest = tmp.join("agent/demo");
+        assert!(dest.join("SKILL.md").is_file() && !deploy::is_junction(&dest));
+        assert_eq!(deploy::assigned_skills(&cfg.agents[0], &cfg.skills_root), vec!["demo"]);
+        assert!(
+            owned_skills(&cfg, &scan::scan_skills(&cfg.skills_root)).is_empty(),
+            "托管复制副本不应被误报为 Agent 自有技能"
+        );
+        undo(&actions).unwrap();
+        assert!(!dest.exists(), "撤销应清理托管副本");
+        assert!(tmp.join("library/demo/SKILL.md").is_file());
         fs::remove_dir_all(tmp).unwrap();
     }
 }

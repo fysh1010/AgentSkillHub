@@ -26,7 +26,7 @@ watch(src, () => { failed.value = false; });
 <template>
   <span class="agent-icon" :style="{ width: size + 'px', height: size + 'px' }" aria-hidden="true">
     <svg v-if="id==='agents-shared'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 7h7l2 2h9v11H3zM3 7V4h7l2 3"/><circle cx="9" cy="13" r="1.5"/><circle cx="16" cy="16" r="1.5"/><path d="m10.5 13.5 4 2"/></svg>
-    <img v-else-if="src && !failed" :src="src" alt="" @error="failed = true" />
+    <img v-else-if="src && !failed" :src="src" alt="" loading="lazy" decoding="async" @error="failed = true" />
     <span v-else class="agent-initial">{{ name.replace(/^OpenAI\s+/i, '').slice(0, 1).toUpperCase() }}</span>
   </span>
 </template>

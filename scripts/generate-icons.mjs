@@ -1,4 +1,4 @@
-import { copyFileSync } from "node:fs";
+import { rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
@@ -8,18 +8,26 @@ const source = join(root, "public", "app-icon.svg");
 const output = join(root, "src-tauri", "icons");
 const cli = join(root, "node_modules", "@tauri-apps", "cli", "tauri.js");
 
-// 所有平台图标均从界面使用的同一 SVG 生成，不维护第二套绘制代码。
+// 三个桌面平台共用同一 SVG；保留 macOS 的 ICNS 与桌面 PNG/ICO。
 execFileSync(process.execPath, [cli, "icon", source, "--output", output], {
   cwd: root,
   stdio: "inherit",
   windowsHide: true,
 });
 
-// 保留已有源图/预览文件名，避免旧工具入口继续拿到旧品牌图。
-for (const [from, to] of [
-  ["icon.png", "icon-source.png"],
-  ["128x128@2x.png", "icon-preview-256.png"],
-  ["128x128@2x.png", "icon-32-zoom.png"],
+for (const unused of [
+  "android",
+  "ios",
+  "StoreLogo.png",
+  "Square30x30Logo.png",
+  "Square44x44Logo.png",
+  "Square71x71Logo.png",
+  "Square89x89Logo.png",
+  "Square107x107Logo.png",
+  "Square142x142Logo.png",
+  "Square150x150Logo.png",
+  "Square284x284Logo.png",
+  "Square310x310Logo.png",
 ]) {
-  copyFileSync(join(output, from), join(output, to));
+  rmSync(join(output, unused), { recursive: true, force: true });
 }

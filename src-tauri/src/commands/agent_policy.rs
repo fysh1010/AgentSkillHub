@@ -36,6 +36,7 @@ pub fn annotate(cfg: &AppConfig, inventory: &mut MachineInventory) {
         }
         agent.management_enabled =
             agent.installed && !agent.shared && agent.registered && enabled(cfg, &agent.id);
+        agent.deploy_mode = super::deploy::effective_deploy_mode(cfg, &agent.id).to_string();
     }
 }
 
@@ -161,6 +162,7 @@ mod tests {
                 management_enabled: false,
                 executable_path: executable.to_string_lossy().into_owned(),
                 custom: false,
+                deploy_mode: String::new(),
             }],
         };
         (cfg, inventory)

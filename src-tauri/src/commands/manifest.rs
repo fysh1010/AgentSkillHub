@@ -44,6 +44,8 @@ pub fn write_manifest(cfg: &AppConfig, app_version: &str) -> Result<String, Stri
         agents: cfg.agents.clone(),
         agent_configs: cfg.agent_configs.clone(),
         skill_meta: cfg.skill_meta.clone(),
+        presets: cfg.presets.clone(),
+        projects: cfg.projects.clone(),
     };
     if cfg.skills_root.trim().is_empty() {
         return Err("技能库根目录未设置".into());
@@ -114,23 +116,86 @@ pub fn import_manifest(
     for (k, m) in &manifest.skill_meta {
         cfg.skill_meta.insert(k.clone(), m.clone());
     }
+    // 技能包并入（同 id 覆盖，保留本机其他包）
+    for p in &manifest.presets {
+        if p.id.trim().is_empty() { continue; }
+        match cfg.presets.iter_mut().find(|x| x.id == p.id) {
+            Some(existing) => *existing = p.clone(),
+            None => cfg.presets.push(p.clone()),
+        }
+    }
+    // 项目级分配：项目路径是绝对路径，跨机器可能不存在。
+    // 规则（明确、可预期）：
+    //   1. 本机已有同 id 的项目 → 覆盖其 Agent 分配，但保留本机路径（路径不跨机器迁移）；
+    //   2. 本机已有同路径的项目 → 把分配并入该项目（按本机 id 归属）；
+    //   3. 本机没有且路径确实存在 → 按清单原样新增；
+    //   4. 路径不存在 → 跳过并计数，绝不写入一个不存在的目录。
+    let aliases = crate::commands::scan::skill_key_aliases(&cfg.skills_root);
+    let mut imported_projects = 0usize;
+    let mut skipped_projects = 0u32;
+    for mut project in manifest.projects {
+        for pa in project.agents.iter_mut() {
+            let mut seen = std::collections::HashSet::new();
+            pa.enabled_skills = pa
+                .enabled_skills
+                .iter()
+                .map(|k| crate::commands::scan::canonical_skill_key(&cfg.skills_root, k, &aliases))
+                .filter(|k| seen.insert(k.clone()))
+                .collect();
+        }
+        if project.id.trim().is_empty() {
+            project.id = format!("project-{}", project.path.len());
+        }
+        let local_id = cfg.projects.iter().position(|p| p.id == project.id);
+        let local_path = cfg
+            .projects
+            .iter()
+            .position(|p| crate::commands::deploy::same_target(Path::new(&p.path), Path::new(&project.path)));
+        if let Some(index) = local_id.or(local_path) {
+            let target = &mut cfg.projects[index];
+            // 本机路径优先：只合并分配关系。
+            let path = target.path.clone();
+            let id = target.id.clone();
+            *target = project;
+            target.path = path;
+            target.id = id;
+            imported_projects += 1;
+        } else if Path::new(&project.path).is_dir() {
+            cfg.projects.push(project);
+            imported_projects += 1;
+        } else {
+            skipped_projects += 1;
+        }
+    }
 
     // 统计指向缺失技能的分配条数（导入后前端显示为"已失效"）
     let missing = cfg
         .agent_configs
         .values()
         .flat_map(|c| c.enabled_skills.iter())
+        .chain(
+            cfg.projects
+                .iter()
+                .flat_map(|p| p.agents.iter())
+                .flat_map(|a| a.enabled_skills.iter()),
+        )
         .filter(|k| crate::commands::scan::resolve_skill_target(&cfg.skills_root, k).is_none())
         .count() as u32;
 
     Ok(ManifestImportResult {
         ok: true,
         message: format!(
-            "导入完成：覆盖 {overwritten} 个 Agent 的分配（共 {} 个 Agent），收藏标签 {} 条",
+            "导入完成：覆盖 {overwritten} 个 Agent 的分配（共 {} 个 Agent），收藏标签 {} 条，项目配置 {imported_projects} 个{}",
             manifest.agent_configs.len(),
-            manifest.skill_meta.len()
+            manifest.skill_meta.len(),
+            if skipped_projects > 0 {
+                format!("（跳过 {skipped_projects} 个路径在本机不存在的项目）")
+            } else {
+                String::new()
+            }
         ),
         missing_skills: missing,
+        skipped_projects,
     })
 }
 
@@ -214,6 +279,96 @@ mod tests {
         assert_eq!(local.skills_root, root);
         // 技能 a/b 在空库里不存在 → missing 统计
         assert_eq!(r.missing_skills, 2);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn projects_roundtrip_rebinds_local_path_and_skips_missing() {
+        let dir = tmp("projects");
+        let root = dir.to_string_lossy().to_string();
+        let project_dir = dir.join("proj");
+        fs::create_dir_all(&project_dir).unwrap();
+        let mut cfg = sample_cfg(&root);
+        cfg.projects.push(Project {
+            id: "p1".into(),
+            name: "示例项目".into(),
+            path: project_dir.to_string_lossy().to_string(),
+            agents: vec![ProjectAgent {
+                agent_id: "claude".into(),
+                skills_subdir: ".claude/skills".into(),
+                deploy_mode: "copy".into(),
+                enabled_skills: vec!["a".into()],
+            }],
+        });
+        // 路径不存在的项目：导入时应跳过而不是新增一个坏配置。
+        cfg.projects.push(Project {
+            id: "p-missing".into(),
+            name: "另一台机器".into(),
+            path: dir.join("nonexistent").to_string_lossy().to_string(),
+            agents: vec![ProjectAgent {
+                agent_id: "claude".into(),
+                skills_subdir: ".claude/skills".into(),
+                deploy_mode: "junction".into(),
+                enabled_skills: vec!["b".into()],
+            }],
+        });
+        let file = write_manifest(&cfg, "1.2.0").unwrap();
+
+        let mut local = sample_cfg(&root);
+        // 本机同 id 项目路径不同（模拟换了盘符）：导入后应保留本机路径、只覆盖分配。
+        local.projects.push(Project {
+            id: "p1".into(),
+            name: "本地名称".into(),
+            path: dir.join("local-proj").to_string_lossy().to_string(),
+            agents: vec![ProjectAgent {
+                agent_id: "claude".into(),
+                skills_subdir: ".claude/skills".into(),
+                deploy_mode: "junction".into(),
+                enabled_skills: vec!["b".into()],
+            }],
+        });
+
+        let r = import_manifest(&mut local, &file, &["claude".into()].into_iter().collect()).unwrap();
+        assert_eq!(r.skipped_projects, 1, "不存在的项目路径应跳过计数");
+        assert_eq!(local.projects.len(), 1, "只保留本机已有的项目");
+        assert_eq!(local.projects[0].id, "p1");
+        assert_eq!(
+            local.projects[0].path,
+            dir.join("local-proj").to_string_lossy(),
+            "项目绝对路径不跨机器覆盖"
+        );
+        assert_eq!(local.projects[0].agents[0].enabled_skills, vec!["a".to_string()], "分配关系应恢复");
+        assert!(
+            r.message.contains("项目配置 1 个") && r.message.contains("跳过 1 个"),
+            "导入说明应包含项目结果: {}",
+            r.message
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn old_manifest_without_projects_imports_cleanly() {
+        let dir = tmp("old_no_projects");
+        let root = dir.to_string_lossy().to_string();
+        let cfg = sample_cfg(&root);
+        let file = write_manifest(&cfg, "1.2.0").unwrap();
+        // 模拟旧版清单：删掉 projects 字段。
+        let raw = fs::read_to_string(&file).unwrap();
+        let mut v: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        v.as_object_mut().unwrap().remove("projects");
+        fs::write(&file, serde_json::to_string(&v).unwrap()).unwrap();
+
+        let mut local = sample_cfg(&root);
+        local.projects.push(Project {
+            id: "keep".into(),
+            name: "保留".into(),
+            path: dir.to_string_lossy().to_string(),
+            agents: vec![],
+        });
+        let r = import_manifest(&mut local, &file, &["claude".into()].into_iter().collect()).unwrap();
+        assert_eq!(r.skipped_projects, 0);
+        assert_eq!(local.projects.len(), 1, "旧清单不应清掉本机项目");
+        assert_eq!(local.projects[0].id, "keep");
         let _ = fs::remove_dir_all(&dir);
     }
 

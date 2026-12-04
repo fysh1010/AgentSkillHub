@@ -85,8 +85,12 @@ onMounted(() => { if (!discovery.inventory) void discoverMachine(); });
 .builtin-browser { display:grid; grid-template-columns:225px minmax(0,1fr); padding:0; overflow:hidden; min-height:420px; }
 .source-list { background:var(--bg-soft); border-right:1px solid var(--border); padding:16px 10px; max-height:650px; overflow:auto; }
 .source-list-label { color:var(--faint); font-size:11px; margin:0 8px 12px; }
-.source-item { display:flex; align-items:center; gap:10px; width:100%; text-align:left; padding:12px 8px; border:1px solid transparent; border-radius:7px; background:none; color:var(--text); cursor:pointer; margin-bottom:4px; }
-.source-item.active { background:var(--panel); border-color:var(--border); }.source-item span { display:grid; gap:5px; min-width:0; }.source-item b { font-size:12px; }.source-item small { font-size:10px; color:var(--muted); }
+.source-item { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; padding: 11px 9px; border: 1px solid transparent; border-radius: 9px; background: none; color: var(--text); cursor: pointer; margin-bottom: 4px; transition: background-color 0.15s, border-color 0.15s; }
+.source-item:hover { background: var(--panel-2); }
+.source-item.active { background: var(--nav-active-bg); border-color: var(--glass-rim); box-shadow: var(--shadow-sm); }
+.source-item span { display: grid; gap: 4px; min-width: 0; }
+.source-item b { font-size: 12px; }
+.source-item small { font-size: 10px; color: var(--muted); }
 .source-detail { padding:22px; min-width:0; }.source-detail header small { color:var(--muted); font-size:11px; }.source-detail h3 { font-size:19px; margin-top:7px; }
 .source-location { margin:18px 0; padding:14px; flex-wrap:wrap; background:var(--bg-soft); border:1px solid var(--border); border-radius:7px; }.source-location > span { font-size:11px; color:var(--muted); }.source-location code { font-size:11px; overflow-wrap:anywhere; flex:1; }.source-location .btn { font-size:11px; padding:3px; }
 .source-toolbar { font-size:12px; margin-bottom:12px; }.source-toolbar .input { width:240px; font-size:11px; }

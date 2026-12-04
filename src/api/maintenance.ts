@@ -2,6 +2,7 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 
 export interface SkillSyncSettings { repository: string; branch: string; whole_repository: boolean }
 export interface SkillSyncProgress { step: number; total: number; label: string }
+export interface SkillSyncLog { level: "command" | "info" | "error"; message: string }
 export interface UpdateSettings { check_on_start: boolean }
 export interface UpdateInfo {
   current_version: string; latest_version: string; available: boolean;
@@ -9,9 +10,10 @@ export interface UpdateInfo {
 }
 export const skillSyncSettings = () => invoke<SkillSyncSettings>("skill_sync_settings");
 export const saveSkillSyncSettings = (settings: SkillSyncSettings) => invoke<void>("save_skill_sync_settings", { settings });
-export function skillSyncRun(operation: "connect" | "push" | "pull", report: (progress: SkillSyncProgress) => void) {
+export function skillSyncRun(operation: "connect" | "push" | "pull", report: (progress: SkillSyncProgress) => void, log?: (entry: SkillSyncLog) => void) {
   const onProgress = new Channel<SkillSyncProgress>(report);
-  return invoke<string>("skill_sync_run", { operation, onProgress });
+  const onLog = log ? new Channel<SkillSyncLog>(log) : null;
+  return invoke<string>("skill_sync_run", { operation, onProgress, onLog });
 }
 export const detectSkillGit = (repository?: string) => invoke<SkillSyncSettings>("detect_skill_git", { repository: repository || null });
 export interface SkillBackupTarget { location: string; username: string; webdav: boolean }

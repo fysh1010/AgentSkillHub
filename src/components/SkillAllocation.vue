@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
-import { store, toast } from "../store";
+import { ensureTranslate, store, toast } from "../store";
 import { assignmentAgents, assignmentChanges, previewAssignments } from "../composables/useSkillAssignments";
 import SkillIcon from "./SkillIcon.vue";
 import SkillAssignments from "./SkillAssignments.vue";
@@ -25,14 +25,13 @@ function select(mode: "all" | "none" | "invert") {
 }
 function applySelection() {
   const ids = target.value === "all" ? writable.value.map(a => a.id) : writable.value.filter(a => a.id === target.value).map(a => a.id);
-  if (!ids.length) { toast("请先在设置中允许配置 Agent"); return; }
+  if (!ids.length) { toast("请先在 设置 → Agents 允许配置 Agent"); return; }
   previewAssignments(assignmentChanges(ids, selectedKeys.value, mode.value), "批量分配 · " + selectedKeys.value.length + " 个技能");
 }
 </script>
 
 <template>
   <section class="allocation">
-    <header class="allocation-head"><div><h2>按技能分配</h2><p>图标亮起即已启用，点击即可切换。悬停查看 Agent 名称。</p></div></header>
     <div class="selection-bar">
       <span class="selection-count">已选 <b>{{ selectedKeys.length }}</b><span> / {{ visible.length }}</span></span>
       <div class="selection-buttons"><button class="btn ghost" @click="select('all')">全选</button><button class="btn ghost" @click="select('none')">全不选</button><button class="btn ghost" @click="select('invert')">反选</button></div>
@@ -41,20 +40,18 @@ function applySelection() {
     <div class="allocation-table card">
       <div class="table-caption"><span>技能 <b>{{ visible.length }}</b></span><span>分配到 Agent</span></div>
       <div v-for="skill in visible" :key="skill.key" class="allocation-row" :class="{ selected: checked.includes(skill.key) }">
-        <label class="skill-select"><input v-model="checked" type="checkbox" :value="skill.key" :aria-label="'选择技能 ' + skill.name" /><SkillIcon :name="skill.name" :identity="skill.key" :description="skill.description" :src="skill.icon_b64" /><span class="allocation-skill"><button type="button" class="skill-open" :title="skill.key" @click.stop.prevent="$emit('detail', skill)"><b>{{ skill.name }}</b></button><span :title="skill.description">{{ skill.description || '暂无描述' }}</span><code v-if="skill.key !== skill.name">{{ skill.key }}</code></span></label>
+        <label class="skill-select"><input v-model="checked" type="checkbox" :value="skill.key" :aria-label="'选择技能 ' + skill.name" /><SkillIcon :name="skill.name" :identity="skill.key" :description="skill.description" :src="skill.icon_b64" /><span class="allocation-skill"><button type="button" class="skill-open" :title="skill.key" @click.stop.prevent="$emit('detail', skill)"><b>{{ skill.name }}</b></button><span :title="skill.description">{{ ensureTranslate(skill.description) || '暂无描述' }}</span><code v-if="skill.key !== skill.name">{{ skill.key }}</code></span></label>
         <SkillAssignments :skill-key="skill.key" />
       </div>
       <div v-if="!visible.length" class="empty">{{ store.skills.length ? '没有匹配的技能' : '技能库为空，先添加或导入技能' }}</div>
     </div>
-    <p class="allocation-note">仅向设置中已开启的 Agent 分配。批量选择只作用于当前筛选结果；琥珀色同名外部技能会保留并跳过。</p>
+    <p class="allocation-note">仅向 Agents 页已开启的工具分配。批量选择只作用于当前筛选结果；琥珀色同名外部技能会保留并跳过。</p>
   </section>
 </template>
 
 <style scoped>
-.allocation-head { display:flex; align-items:center; justify-content:space-between; gap:24px; margin-bottom:20px; }
-h2 { font-size:20px; font-weight:650; letter-spacing:-.4px; }
-.allocation-head p, .allocation-note { color:var(--muted); font-size:12px; margin-top:5px; }
-.selection-bar { display:flex; align-items:center; gap:12px; margin:16px 0 12px; flex-wrap:wrap; }
+.allocation-note { color:var(--muted); font-size:12px; margin-top:5px; }
+.selection-bar { position:sticky; top:70px; z-index:5; display:flex; align-items:center; gap:12px; margin:0 0 12px; padding:8px 10px; flex-wrap:wrap; border:1px solid var(--border-soft); border-radius:10px; background:var(--panel); box-shadow:var(--glass-highlight); }
 .selection-count { font-size:12px; color:var(--muted); }
 .selection-count b { color:var(--text); margin-left:4px; }
 .selection-count > span { color:var(--faint); }
@@ -62,12 +59,13 @@ h2 { font-size:20px; font-weight:650; letter-spacing:-.4px; }
 .selection-buttons .btn { padding:4px 8px; font-size:12px; }
 .selection-apply { margin-left:auto; display:flex; gap:7px; }
 .selection-apply .input { width:auto; padding:6px 10px; font-size:12px; }
-.allocation-table { padding:0; overflow:visible; }
-.table-caption, .allocation-row { display:grid; grid-template-columns:minmax(240px,1fr) minmax(340px,1fr); gap:24px; align-items:center; }
-.table-caption { color:var(--muted); padding:12px 18px; font-size:11px; background:var(--bg-soft); border-radius:var(--radius) var(--radius) 0 0; }
-.table-caption b { margin-left:5px; font-weight:500; color:var(--faint); }
-.allocation-row { padding:17px 18px; border-top:1px solid var(--border-soft); transition:background .15s; }
-.allocation-row.selected { background:var(--accent-soft); }
+.allocation-table { padding: 0; overflow: hidden; }
+.table-caption, .allocation-row { display: grid; grid-template-columns: minmax(240px, 1fr) minmax(340px, 1fr); gap: 24px; align-items: center; }
+.table-caption { color: var(--muted); padding: 12px 18px; font-size: 11px; font-weight: 600; background: var(--bg-soft); border-radius: var(--radius) var(--radius) 0 0; }
+.table-caption b { margin-left: 5px; font-weight: 500; color: var(--faint); }
+.allocation-row { padding: 16px 18px; border-top: 1px solid var(--border-soft); transition: background-color 0.15s; content-visibility: auto; contain-intrinsic-size: auto 74px; }
+.allocation-row:hover { background: var(--bg-soft); }
+.allocation-row.selected { background: var(--accent-soft); }
 .skill-select { display:flex; align-items:center; gap:12px; min-width:0; cursor:pointer; }
 .skill-select input { accent-color:var(--accent); width:14px; height:14px; flex-shrink:0; }
 .allocation-skill { display:grid; gap:3px; min-width:0; }

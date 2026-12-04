@@ -37,6 +37,24 @@ pub struct SkillUserMeta {
     pub tags: Vec<String>,
 }
 
+/// 技能包：一组常用技能，可一键应用到多个 Agent。
+/// 技能以 key 保存（相对技能库路径），分类以 key 前缀匹配，便于“整个文件夹一次分配”。
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct SkillPreset {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    /// 显式包含的技能 key
+    #[serde(default)]
+    pub skills: Vec<String>,
+    /// 包含的分类（key 前缀），为空表示仅按 skills 展开
+    #[serde(default)]
+    pub categories: Vec<String>,
+    #[serde(default)]
+    pub updated_ts: u64,
+}
+
 /// 技能目录里的一个文件条目
 #[derive(Debug, Clone, Serialize)]
 pub struct FileEntry {
@@ -105,6 +123,9 @@ pub struct MachineAgent {
     pub management_enabled: bool,
     pub executable_path: String,
     pub custom: bool,
+    /// 当前生效的技能部署方式："junction"（软连接）或 "copy"（直接复制）
+    #[serde(default)]
+    pub deploy_mode: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -154,18 +175,21 @@ pub struct AgentPreference {
     pub executable_path: String,
     #[serde(default)]
     pub manual_confirmed: bool,
+    /// 该 Agent 单独指定的部署方式：""（跟随全局默认）| "junction"（软连接）| "copy"（直接复制）
+    #[serde(default)]
+    pub deploy_mode: String,
 }
 
-/// 技能市场源（clawhub 社区市场 / 任意 GitHub 技能仓库）
+/// 技能市场源（公开市场 / GitHub 技能仓库 / 网站目录）
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MarketSource {
     /// 唯一 ID："clawhub" 或 "github:{owner}/{repo}"
     pub id: String,
-    /// "clawhub" | "github"
+    /// skillhub | clawhub | skills-sh | skillsmp | github | directory
     pub kind: String,
     /// 显示名
     pub name: String,
-    /// github 源专用："owner/repo"
+    /// GitHub 源为 owner/repo；网站目录/趋势源为 HTTP(S) 页面地址
     #[serde(default)]
     pub repo: String,
     /// github 源专用：仓库内技能所在子路径（根为空）
@@ -321,6 +345,18 @@ pub struct AgentStatus {
     /// 磁盘上实际指向技能库的技能，不以期望配置冒充部署结果。
     #[serde(default)]
     pub assigned_skills: Vec<String>,
+    /// 磁盘上每个已分配技能的实际部署方式：skill_key -> "junction" | "copy"
+    #[serde(default)]
+    pub assigned_modes: HashMap<String, String>,
+    /// 当前生效的技能部署方式："junction"（软连接）或 "copy"（直接复制）
+    #[serde(default)]
+    pub deploy_mode: String,
+    /// 已部署为软连接（Junction）的受管技能数
+    #[serde(default)]
+    pub link_count: usize,
+    /// 已部署为直接复制副本的受管技能数
+    #[serde(default)]
+    pub copy_count: usize,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -328,6 +364,9 @@ pub struct SkillAssignment {
     pub agent_id: String,
     pub skill_key: String,
     pub enabled: bool,
+    /// 可选指定本次分配的部署方式：""（沿用默认）| "junction"（软连接）| "copy"（直接复制）
+    #[serde(default)]
+    pub deploy_mode: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -338,6 +377,9 @@ pub struct AgentOwnedSkill {
     pub linked: bool,
     /// 同名的技能库条目；只作提示，不按名字判断内容相同。
     pub library_key: Option<String>,
+    /// 与技能库同名条目的 SKILL.md 内容是否一致（无法比较时为 false）
+    #[serde(default)]
+    pub same_content: bool,
 }
 
 /// 部署结果
@@ -365,6 +407,43 @@ pub struct DeleteResult {
     pub warnings: Vec<String>,
     /// 结果说明
     pub message: String,
+    /// 应用内回收站条目名（用于撤销删除；未进回收站时为空）
+    #[serde(default)]
+    pub trash_name: String,
+}
+
+/// 重命名 / 移动技能后的结果
+#[derive(Debug, Clone, Serialize)]
+pub struct RelocateResult {
+    /// 新的技能 key
+    pub key: String,
+    /// 同步更新的 Agent 配置数量
+    pub updated_agents: usize,
+    /// 同步更新的技能包数量
+    pub updated_presets: usize,
+    /// 同步更新的项目级分配数量
+    #[serde(default)]
+    pub updated_projects: usize,
+    /// 已清理的旧部署链接数量
+    pub removed_links: usize,
+    /// 无法安全清理的项目链接等告警
+    #[serde(default)]
+    pub warnings: Vec<String>,
+}
+
+/// 技能正文搜索命中
+#[derive(Debug, Clone, Serialize)]
+pub struct SkillSearchHit {
+    /// 命中的技能 key
+    pub skill_key: String,
+    /// 技能显示名
+    pub name: String,
+    /// 相对技能目录的命中文件
+    pub file: String,
+    /// 行号（从 1 开始）
+    pub line: usize,
+    /// 命中行片段
+    pub snippet: String,
 }
 
 // ================= 安全扫描 =================
@@ -446,6 +525,13 @@ pub struct Manifest {
     pub agent_configs: HashMap<String, AgentConfig>,
     #[serde(default)]
     pub skill_meta: HashMap<String, SkillUserMeta>,
+    /// 技能包（可选，旧清单缺省为空）
+    #[serde(default)]
+    pub presets: Vec<SkillPreset>,
+    /// 项目级分配（可选，旧清单缺省为空）。项目路径是机器相关的绝对路径，
+    /// 导入时只在目标路径仍然存在时原样恢复，否则跳过并在结果中报告。
+    #[serde(default)]
+    pub projects: Vec<Project>,
 }
 
 /// 清单导入结果
@@ -455,6 +541,9 @@ pub struct ManifestImportResult {
     pub message: String,
     /// 导入后指向缺失技能的分配条数（前端显示为"已失效"）
     pub missing_skills: u32,
+    /// 因项目路径在本机不存在而被跳过的项目数量
+    #[serde(default)]
+    pub skipped_projects: u32,
 }
 
 /// 全局配置（持久化到 app_config_dir/config.json）
@@ -469,6 +558,32 @@ pub struct SkillLinkBackup {
     pub backup_path: String,
     pub target: String,
     pub fingerprint: String,
+}
+
+/// 项目级 Agent 配置：技能部署到项目目录下的相对路径。
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct ProjectAgent {
+    pub agent_id: String,
+    /// 相对项目根目录的技能目录，如 `.claude/skills`
+    #[serde(default)]
+    pub skills_subdir: String,
+    /// ""（跟随全局默认）| "junction" | "copy"
+    #[serde(default)]
+    pub deploy_mode: String,
+    #[serde(default)]
+    pub enabled_skills: Vec<String>,
+}
+
+/// 一个项目文件夹：可分别给多个 Agent 配置项目级技能。
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct Project {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    pub path: String,
+    #[serde(default)]
+    pub agents: Vec<ProjectAgent>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -492,10 +607,30 @@ pub struct AppConfig {
     /// 每个 Agent 启用技能的常驻上下文预算（token 数）
     #[serde(default = "default_token_budget")]
     pub token_budget: u64,
+    /// 全局默认技能部署方式："junction"（软连接，默认）或 "copy"（直接复制）
+    #[serde(default = "default_deploy_mode")]
+    pub default_deploy_mode: String,
+    /// 用户保存的技能包，可一键应用到 Agent
+    #[serde(default)]
+    pub presets: Vec<SkillPreset>,
+    /// 项目级技能配置（按项目文件夹保存）
+    #[serde(default)]
+    pub projects: Vec<Project>,
+    /// 是否启用系统托盘图标（默认启用）
+    #[serde(default = "default_tray_enabled")]
+    pub tray_enabled: bool,
 }
 
 fn default_token_budget() -> u64 {
     8000
+}
+
+fn default_deploy_mode() -> String {
+    "junction".into()
+}
+
+fn default_tray_enabled() -> bool {
+    true
 }
 
 impl Default for AppConfig {
@@ -511,6 +646,10 @@ impl Default for AppConfig {
             market_sources: Vec::new(),
             skill_meta: HashMap::new(),
             token_budget: default_token_budget(),
+            default_deploy_mode: default_deploy_mode(),
+            presets: Vec::new(),
+            projects: Vec::new(),
+            tray_enabled: true,
         }
     }
 }

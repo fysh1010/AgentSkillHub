@@ -1,0 +1,23 @@
+name: 缺陷反馈 / Bug report
+description: 提交可复现的问题，请勿包含令牌或个人配置。
+labels: [bug]
+body:
+  - type: input
+    id: version
+    attributes: { label: 应用版本, placeholder: v1.3.0 }
+    validations: { required: true }
+  - type: input
+    id: platform
+    attributes: { label: 系统、架构与 Agent, placeholder: Windows 11 x64 / Claude Code }
+    validations: { required: true }
+  - type: textarea
+    id: steps
+    attributes: { label: 复现步骤, description: 从启动到出现问题的最小步骤。 }
+    validations: { required: true }
+  - type: textarea
+    id: behavior
+    attributes: { label: 预期与实际行为 }
+    validations: { required: true }
+  - type: textarea
+    id: evidence
+    attributes: { label: 截图或脱敏日志, description: 删除用户名、密钥、服务器凭证及私有路径。 }

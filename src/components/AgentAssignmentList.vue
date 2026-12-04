@@ -34,16 +34,17 @@ const count = computed(() => props.agents.filter(a => a.on).length);
 .assignment-actions button { color:var(--muted); background:none; border:0; cursor:pointer; font-size:11px; padding:0; }
 .assignment-actions button:hover { color:var(--text); }
 .assignment-actions button:disabled { opacity:.45; cursor:wait; }
-.agent-toggles { display:flex; align-items:center; flex-wrap:wrap; gap:2px; }
-.agent-toggle { position:relative; display:grid; place-items:center; width:24px; height:24px; padding:2px; border:1px solid var(--border-soft); border-radius:6px; background:var(--panel); cursor:pointer; transition:background .15s,border-color .15s; }
-.agent-toggle :deep(.agent-icon) { opacity:.4; filter:grayscale(1); transition:opacity .15s,filter .15s; }
-.agent-toggle.on { background:var(--green-soft); border-color:color-mix(in srgb,var(--green) 38%,var(--border)); }
-.agent-toggle.external { opacity:1 !important; background:var(--amber-soft); border-color:color-mix(in srgb,var(--amber) 35%,var(--border)); }
-.agent-toggle.external :deep(.agent-icon) { opacity:.9; filter:none; }
-.agent-toggle.on :deep(.agent-icon), .agent-toggle:hover:not(:disabled) :deep(.agent-icon) { filter:none; opacity:1; }
-.agent-toggle:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
-.agent-toggle:disabled { cursor:default; }
-.agent-toggle:disabled:not(.on) { opacity:.55; }
-.enabled-dot { position:absolute; right:2px; bottom:2px; width:5px; height:5px; border-radius:50%; background:var(--green); border:1px solid var(--panel); }
+.agent-toggles { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
+.agent-toggle { position: relative; display: grid; place-items: center; width: 26px; height: 26px; padding: 3px; border: 1px solid var(--border-soft); border-radius: 8px; background: var(--bg-soft); cursor: pointer; transition: background-color 0.15s, border-color 0.15s, transform 0.14s, box-shadow 0.15s; }
+.agent-toggle:hover:not(:disabled) { transform: translateY(-1px); border-color: var(--border); background: var(--panel-hover); }
+.agent-toggle :deep(.agent-icon) { opacity: 0.42; filter: grayscale(1); transition: opacity 0.15s, filter 0.15s; }
+.agent-toggle.on { background: var(--green-soft); border-color: color-mix(in srgb, var(--green) 40%, var(--border)); box-shadow: 0 2px 8px color-mix(in srgb, var(--green) 18%, transparent); }
+.agent-toggle.external { opacity: 1 !important; background: var(--amber-soft); border-color: color-mix(in srgb, var(--amber) 38%, var(--border)); }
+.agent-toggle.external :deep(.agent-icon) { opacity: 0.92; filter: none; }
+.agent-toggle.on :deep(.agent-icon), .agent-toggle:hover:not(:disabled) :deep(.agent-icon) { filter: none; opacity: 1; }
+.agent-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.agent-toggle:disabled { cursor: default; }
+.agent-toggle:disabled:not(.on) { opacity: 0.55; }
+.enabled-dot { position: absolute; right: 2px; bottom: 2px; width: 5px; height: 5px; border-radius: 50%; background: var(--green); box-shadow: 0 0 6px color-mix(in srgb, var(--green) 65%, transparent); border: 1px solid var(--panel-solid); }
 .assignment-empty { color:var(--faint); font-size:12px; }
 </style>

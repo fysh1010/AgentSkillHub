@@ -9,6 +9,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 const CLAWHUB_BASE: &str = "https://clawhub.ai";
 const UA: &str = "AgentSkillHub/0.1";
 
+#[path = "skills_sh.rs"]
+pub mod skills_sh;
+#[path = "skillsmp.rs"]
+pub mod skillsmp;
+
 /// 默认市场源（腾讯 SkillHub 排最前）
 pub fn default_market_sources() -> Vec<MarketSource> {
     vec![
@@ -26,7 +31,54 @@ pub fn default_market_sources() -> Vec<MarketSource> {
             repo: String::new(),
             subpath: String::new(),
         },
+        MarketSource {
+            id: "skills-sh".into(),
+            kind: "skills-sh".into(),
+            name: "skills.sh 本周趋势".into(),
+            repo: "https://skills.sh/trending".into(),
+            subpath: String::new(),
+        },
+        MarketSource {
+            id: "skillsmp".into(), kind: "skillsmp".into(), name: "SkillsMP".into(),
+            repo: "https://skillsmp.com/zh/categories/tools?domain=tools".into(), subpath: String::new(),
+        },
     ]
+}
+
+pub fn validate_source(mut source: MarketSource) -> Result<MarketSource, String> {
+    source.name = source.name.trim().into();
+    source.repo = source.repo.trim().trim_end_matches('/').into();
+    source.subpath = source.subpath.trim().trim_matches('/').into();
+    if source.id.is_empty() || source.id.len() > 240
+        || ["clawhub", "tencent-skillhub", "skills-sh", "skillsmp"].contains(&source.id.as_str())
+        || !source.id.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_./:".contains(&b))
+        || source.name.is_empty() || source.name.len() > 200 { return Err("技能源名称或标识无效".into()); }
+    match source.kind.as_str() {
+        "github" => {
+            if !skills_sh::valid_repo(&source.repo) { return Err("GitHub 仓库格式应为 owner/repo".into()); }
+            scan::validate_category_path(&source.subpath)?;
+        }
+        "directory" => {
+            let url = url::Url::parse(&source.repo).map_err(|_| "请输入完整的 HTTP(S) 目录地址")?;
+            if !["http", "https"].contains(&url.scheme()) || url.host_str().is_none()
+                || !url.username().is_empty() || url.password().is_some() || source.repo.len() > 2048 {
+                return Err("目录源仅支持不含账号密码的 HTTP(S) 地址".into());
+            }
+            source.repo = url.to_string();
+            source.subpath.clear();
+        }
+        _ => return Err("自定义技能源支持 GitHub 仓库或网站目录".into()),
+    }
+    Ok(source)
+}
+
+#[tauri::command]
+pub fn open_market_link(url: String) -> Result<(), String> {
+    let parsed = url::Url::parse(url.trim()).map_err(|_| "市场链接无效")?;
+    if !["https", "http"].contains(&parsed.scheme()) || parsed.host_str().is_none()
+        || !parsed.username().is_empty() || parsed.password().is_some() || url.len() > 2048
+        || url.chars().any(char::is_control) { return Err("仅支持不含账号密码的 HTTP(S) 市场链接".into()); }
+    super::native::open_url(parsed.as_str())
 }
 
 struct InstallTarget {
@@ -116,6 +168,8 @@ pub fn install_in_library(
                 clawhub_install(name, if owner.is_empty() { supplied } else { owner }, &stage_root, icon_url)?
             }
             "github" => github_install(repo, reference, &stage_root)?,
+            "skills-sh" => github_install_named(owner, None, &stage_root, name)?,
+            "skillsmp" => skillsmp::install(owner, name, &stage_root)?,
             "skillhub" => skillhub_install(name, owner, &stage_root, icon_url)?,
             _ => return Err(format!("未知源类型: {kind}")),
         };
@@ -152,7 +206,9 @@ fn http_get_text(url: &str) -> Result<String, String> {
 }
 
 fn tar_exe() -> &'static str {
-    r"C:\Windows\System32\tar.exe"
+    if cfg!(windows) { r"C:\Windows\System32\tar.exe" }
+    else if cfg!(target_os = "macos") { "tar" }
+    else { "bsdtar" }
 }
 
 /// 把 src 目录整体复制到 dst（dst 不能已存在）
@@ -967,46 +1023,73 @@ pub fn github_list(repo: &str, subpath: &str, skills_root: &str) -> Result<Vec<M
 
 /// GitHub 仓库安装：下载 tarball → 解压 → 拷贝对应技能目录
 pub fn github_install(repo: &str, skill_path: &str, skills_root: &str) -> Result<String, String> {
-    let repo = repo.trim_matches('/');
     let name = skill_path.rsplit('/').next().unwrap_or(skill_path);
-    if name.is_empty() || name.contains("..") {
-        return Err(format!("非法技能路径: {skill_path}"));
+    github_install_named(repo, Some(skill_path), skills_root, name)
+}
+
+fn extract_github_skill(archive: &Path, destination: &Path, skill_path: Option<&str>, name: &str) -> Result<PathBuf, String> {
+    std::fs::create_dir_all(destination).map_err(|e| format!("创建解压目录失败: {e}"))?;
+    // Locate using only skill markers first. Unrelated repository files can
+    // contain Unix symlinks (e.g. Vercel's root CLAUDE.md), which Windows tar
+    // cannot create without extra privileges and must not block this skill.
+    let markers = crate::commands::hidden_command(tar_exe())
+        .arg("-xzf").arg(archive).arg("-C").arg(destination)
+        .args(["--include", "*/SKILL.md"])
+        .output().map_err(|e| format!("调用 tar 失败: {e}"))?;
+    if !markers.status.success() {
+        return Err(format!("读取仓库技能标记失败: {}", String::from_utf8_lossy(&markers.stderr)));
     }
+    let tops = std::fs::read_dir(destination).map_err(|e| e.to_string())?
+        .collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())?
+        .into_iter().filter(|entry| entry.path().is_dir()).map(|entry| entry.path()).collect::<Vec<_>>();
+    if tops.len() != 1 { return Err("tarball 结构异常：需要唯一的仓库顶层目录".into()); }
+    let top = &tops[0];
+    let discovered;
+    let path = if let Some(path) = skill_path { path } else {
+        discovered = skills_sh::resolve_archive_path(top, name)?;
+        &discovered
+    };
+    let source = top.join(path);
+    if !source.join("SKILL.md").is_file() { return Err("原仓库技能目录缺少 SKILL.md，未安装".into()); }
+    let selected = source.strip_prefix(destination).map_err(|_| "技能不在临时仓库内")?.to_string_lossy().replace('\\', "/");
+    let content = crate::commands::hidden_command(tar_exe())
+        .arg("-xzf").arg(archive).arg("-C").arg(destination).arg("--").arg(&selected)
+        .output().map_err(|e| format!("调用 tar 失败: {e}"))?;
+    if !content.status.success() {
+        return Err(format!("解压所选技能失败（技能内可能含不兼容的链接）: {}", String::from_utf8_lossy(&content.stderr)));
+    }
+    Ok(source)
+}
+
+fn github_install_named(repo: &str, skill_path: Option<&str>, skills_root: &str, name: &str) -> Result<String, String> {
+    github_install_named_at(repo, skill_path, skills_root, name, "HEAD")
+}
+
+fn validate_repository_path(path: &str) -> Result<(), String> {
+    if path.len()>1024 || (!path.is_empty() && path.split('/').any(|part|part.is_empty() || part=="." || part==".." || part.chars().any(|c|c.is_control() || "<>:\"\\|?*".contains(c)))) {
+        return Err("仓库技能路径无效".into());
+    }
+    Ok(())
+}
+
+fn github_install_named_at(repo: &str, skill_path: Option<&str>, skills_root: &str, name: &str, revision: &str) -> Result<String, String> {
+    let repo = repo.trim_matches('/');
+    if !skills_sh::valid_repo(repo) { return Err("GitHub 仓库格式应为 owner/repo".into()); }
+    scan::validate_category(name)?;
+    if let Some(path) = skill_path { validate_repository_path(path)?; }
     let target = Path::new(skills_root).join(name);
     if target.exists() || scan::find_skill_key(skills_root, name)?.is_some() {
         return Err(format!("技能库已存在同名技能「{name}」，请先处理冲突"));
     }
-    let bytes = http_get(&format!("https://github.com/{repo}/archive/HEAD.tar.gz"))?;
-    let tmp = std::env::temp_dir().join(format!("ash_dl_{}", now_secs()));
-    let _ = std::fs::remove_dir_all(&tmp);
-    std::fs::create_dir_all(&tmp).map_err(|e| format!("创建临时目录失败: {e}"))?;
+    let bytes = http_get(&format!("https://codeload.github.com/{repo}/tar.gz/{}", urlencoding_lite(revision)))?;
+    let unique = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|e| e.to_string())?.as_nanos();
+    let tmp = std::env::temp_dir().join(format!("ash_dl_{}_{unique}", std::process::id()));
+    std::fs::create_dir(&tmp).map_err(|e| format!("创建临时目录失败: {e}"))?;
     let tgz = tmp.join("repo.tar.gz");
     std::fs::write(&tgz, &bytes).map_err(|e| format!("写临时文件失败: {e}"))?;
     let result = (|| -> Result<(), String> {
         let ex = tmp.join("ex");
-        std::fs::create_dir_all(&ex).map_err(|e| format!("创建解压目录失败: {e}"))?;
-        let out = crate::commands::hidden_command(tar_exe())
-            .args(["-xzf", &tgz.to_string_lossy(), "-C", &ex.to_string_lossy()])
-            .output()
-            .map_err(|e| format!("调用 tar 失败: {e}"))?;
-        if !out.status.success() {
-            return Err(format!("解压失败: {}", String::from_utf8_lossy(&out.stderr)));
-        }
-        // 找到解压后的唯一顶层目录
-        let mut top: Option<PathBuf> = None;
-        for e in std::fs::read_dir(&ex).map_err(|e| e.to_string())?.flatten() {
-            if e.path().is_dir() {
-                top = Some(e.path());
-                break;
-            }
-        }
-        let Some(top) = top else {
-            return Err("tarball 结构异常：未找到顶层目录".into());
-        };
-        let src = top.join(skill_path);
-        if !src.is_dir() {
-            return Err(format!("仓库中不存在技能路径: {skill_path}"));
-        }
+        let src = extract_github_skill(&tgz, &ex, skill_path, name)?;
         copy_dir_all(&src, &target)?;
         Ok(())
     })();
@@ -1137,6 +1220,46 @@ mod tests {
     use super::*;
 
     #[test]
+    fn github_archive_extracts_only_selected_skill_after_metadata_resolution() {
+        let root = crate::commands::test_scratch("github_selective_extract");
+        let repo = root.join("source/repo-main");
+        std::fs::create_dir_all(repo.join("skills/react-best-practices")).unwrap();
+        std::fs::create_dir_all(repo.join("skills/other")).unwrap();
+        std::fs::write(repo.join("README.md"), "unrelated repository contents").unwrap();
+        std::fs::write(repo.join("skills/react-best-practices/SKILL.md"), "---\nname: vercel-react-best-practices\n---").unwrap();
+        std::fs::write(repo.join("skills/react-best-practices/reference.txt"), "selected skill resource").unwrap();
+        std::fs::write(repo.join("skills/other/SKILL.md"), "---\nname: other\n---").unwrap();
+        std::fs::write(repo.join("skills/other/private-resource.txt"), "not selected").unwrap();
+        let archive = root.join("repo.tar.gz");
+        let created = crate::commands::hidden_command(tar_exe()).arg("-czf").arg(&archive)
+            .arg("-C").arg(root.join("source")).arg("repo-main").output().unwrap();
+        assert!(created.status.success(), "{}", String::from_utf8_lossy(&created.stderr));
+        let extracted = root.join("extracted");
+        let selected = extract_github_skill(&archive, &extracted, None, "vercel-react-best-practices").unwrap();
+        assert_eq!(std::fs::read_to_string(selected.join("reference.txt")).unwrap(), "selected skill resource");
+        assert!(!extracted.join("repo-main/README.md").exists());
+        assert!(!extracted.join("repo-main/skills/other/private-resource.txt").exists());
+        assert!(extract_github_skill(&archive, &root.join("missing"), None, "not-in-repository").is_err());
+        let direct = extract_github_skill(&archive, &root.join("direct"), Some("skills/react-best-practices"), "react-best-practices").unwrap();
+        assert_eq!(std::fs::read_to_string(direct.join("reference.txt")).unwrap(), "selected skill resource");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires ASH_GITHUB_ARCHIVE pointing to a downloaded vercel-labs/agent-skills tarball"]
+    fn downloaded_vercel_archive_extracts_selected_skill_without_root_symlinks() {
+        let archive = std::env::var_os("ASH_GITHUB_ARCHIVE").expect("set ASH_GITHUB_ARCHIVE to downloaded tarball");
+        let root = crate::commands::test_scratch("vercel_archive_symlink");
+        let selected = extract_github_skill(std::path::Path::new(&archive), &root, None, "vercel-react-best-practices").unwrap();
+        let (name, _, _, _, _) = scan::read_skill_md_pub(&selected.join("SKILL.md"));
+        assert_eq!(name, "vercel-react-best-practices");
+        assert!(selected.join("AGENTS.md").is_file());
+        assert!(!root.join("agent-skills-main/CLAUDE.md").exists());
+        println!("Selected archive skill extracted successfully: {}", selected.display());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn categorized_install_rejects_duplicates_and_update_preserves_location() {
         let root = crate::commands::test_scratch("categorized_install");
         std::fs::create_dir_all(root.join("外层/开发/再一层/demo")).unwrap();
@@ -1202,6 +1325,19 @@ mod tests {
     fn url_encoding() {
         assert_eq!(urlencoding_lite("abc-123"), "abc-123");
         assert_eq!(urlencoding_lite("a b/c"), "a%20b%2Fc");
+    }
+
+    #[test]
+    fn custom_skill_sources_validate_repo_and_directory_urls() {
+        let source = MarketSource { id: "custom-one".into(), name: "团队源".into(), kind: "github".into(), repo: "owner/repo".into(), subpath: "skills/中文".into() };
+        assert!(validate_source(source.clone()).is_ok());
+        assert!(validate_source(MarketSource { subpath: "../outside".into(), ..source.clone() }).is_err());
+        assert!(validate_source(MarketSource { id: "skills-sh".into(), ..source.clone() }).is_err());
+        assert!(validate_source(MarketSource { repo: "owner/../outside".into(), ..source.clone() }).is_err());
+        let directory = MarketSource { kind: "directory".into(), repo: "https://example.org/skills".into(), ..source };
+        assert!(validate_source(directory.clone()).unwrap().subpath.is_empty());
+        assert!(validate_source(MarketSource { repo: "javascript:alert(1)".into(), ..directory.clone() }).is_err());
+        assert!(validate_source(MarketSource { repo: "https://name:secret@example.org".into(), ..directory }).is_err());
     }
 
     #[test]

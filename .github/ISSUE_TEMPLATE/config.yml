@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 使用交流与维护者招募
+    url: https://github.com/fysh1010/AgentSkillHub/discussions
+    about: 提问、分享经验或参与项目维护。
+  - name: 私密漏洞报告
+    url: https://github.com/fysh1010/AgentSkillHub/security/advisories/new
+    about: 不要在公开 Issue 中提交利用细节或凭证。

@@ -5,13 +5,19 @@
 //! 2. 先清理各 Agent 里指向它的 junction 链接，再从 Agent 配置里摘除，最后才动技能库
 //! 3. 只移入系统回收站（可还原），绝不硬删除；回收站失败则原样保留并报错
 
-use crate::commands::deploy::{is_junction, junction_target, normalize, remove_junction, within_root};
+use crate::commands::deploy::{
+    is_junction, is_managed_copy_of, junction_target, normalize, remove_junction,
+    remove_managed_copy, within_root,
+};
 use crate::commands::scan::resolve_skill_target;
+#[cfg(windows)]
 use crate::commands::hidden_command;
 use crate::models::*;
 use std::fs;
 use std::path::Path;
+#[cfg(windows)]
 use std::process::Stdio;
+#[cfg(windows)]
 use std::time::{Duration, Instant};
 
 /// 回收站脚本：纯 ASCII，待删路径通过环境变量 ASH_DELETE_PATH 传入，
@@ -21,10 +27,11 @@ const RECYCLE_PS: &str = "$ErrorActionPreference='Stop'; $p=$env:ASH_DELETE_PATH
 
 /// 技能库路径比较：Windows 大小写不敏感 + 统一分隔符
 fn same_path(a: &Path, b: &Path) -> bool {
-    normalize(a).to_string_lossy().to_lowercase() == normalize(b).to_string_lossy().to_lowercase()
+    normalize(a) == normalize(b)
 }
 
 /// 带超时地等待子进程结束（防止系统弹窗把应用卡死）
+#[cfg(windows)]
 fn run_with_timeout(cmd: &mut std::process::Command, secs: u64) -> Result<std::process::Output, String> {
     let mut child = cmd
         .stdin(Stdio::null())
@@ -53,6 +60,7 @@ fn run_with_timeout(cmd: &mut std::process::Command, secs: u64) -> Result<std::p
 }
 
 /// 把目录移入 Windows 回收站；失败则保持原样返回 Err（绝不硬删）
+#[cfg(windows)]
 fn move_to_recycle_bin(path: &Path) -> Result<(), String> {
     let mut cmd = hidden_command("powershell");
     cmd.args(["-NoProfile", "-NonInteractive", "-Command", RECYCLE_PS])
@@ -71,6 +79,11 @@ fn move_to_recycle_bin(path: &Path) -> Result<(), String> {
             err.chars().take(300).collect::<String>()
         ))
     }
+}
+
+#[cfg(unix)]
+fn move_to_recycle_bin(path: &Path) -> Result<(), String> {
+    trash::delete(path).map_err(|error| format!("移入系统回收站失败，未执行永久删除: {error}"))
 }
 
 /// 应用内回收站目录：<skills_root>/_archive/trash
@@ -245,14 +258,30 @@ pub fn delete_skill_with_access(cfg: &mut AppConfig, key: &str, allowed: &std::c
             k==key || resolve_skill_target(&root,k).is_some_and(|p| same_path(&p,&target))));
         let dir=Path::new(&a.skills_dir);
         let parent_uses_root=is_junction(dir) && junction_target(dir).is_some_and(|p| same_path(&p,Path::new(&root)) || within_root(&p.to_string_lossy(),&target));
-        let linked=fs::read_dir(dir).into_iter().flatten().flatten().any(|e| is_junction(&e.path()) && junction_target(&e.path()).is_some_and(|p| same_path(&p,&target)));
+        let linked=fs::read_dir(dir).into_iter().flatten().flatten().any(|e| {
+            let p = e.path();
+            (is_junction(&p) && junction_target(&p).is_some_and(|t| same_path(&t,&target)))
+                || is_managed_copy_of(&p, &target)
+        });
         if assigned || parent_uses_root || linked { return Err(format!("{} 尚未允许配置且仍使用此技能，请先在设置中开启后处理其分配和链接",a.name)); }
+    }
+    // 关闭管理的 Agent 若在项目里仍分配着该技能，同样在写入前拒绝，避免留下坏的项目链接。
+    for project in &cfg.projects {
+        for pa in &project.agents {
+            if allowed.contains(&pa.agent_id) { continue; }
+            if crate::commands::projects::project_references_target(cfg, pa, key, &target) {
+                return Err(format!(
+                    "项目「{}」的 {} 尚未允许配置且仍使用此技能，请先开启后处理其项目分配",
+                    project.name, pa.agent_id
+                ));
+            }
+        }
     }
     let agents:Vec<_> = cfg.agents.iter().filter(|a| allowed.contains(&a.id)).cloned().collect();
     let mut removed_links: Vec<DeployAction> = Vec::new();
     let mut warnings: Vec<String> = Vec::new();
 
-    // 1) 清理各 Agent skills 目录里指向该技能的 junction
+    // 1) 清理各 Agent skills 目录里指向该技能的 junction 或托管副本
     for a in &agents {
         let dir = Path::new(&a.skills_dir);
         if !dir.is_dir() {
@@ -265,21 +294,32 @@ pub fn delete_skill_with_access(cfg: &mut AppConfig, key: &str, allowed: &std::c
         let Ok(rd) = fs::read_dir(dir) else { continue };
         for e in rd.flatten() {
             let p = e.path();
-            if !is_junction(&p) {
-                continue;
-            }
-            let Some(t) = junction_target(&p) else { continue };
-            if same_path(&t, &target) {
-                match remove_junction(&p) {
+            if is_junction(&p) {
+                let Some(t) = junction_target(&p) else { continue };
+                if same_path(&t, &target) {
+                    match remove_junction(&p) {
+                        Ok(()) => removed_links.push(DeployAction {
+                            kind: "remove_link".into(),
+                            skill_key: key.to_string(),
+                            link_path: p.to_string_lossy().to_string(),
+                            target: target.to_string_lossy().to_string(),
+                            ok: true,
+                            message: format!("{} 的链接已移除", a.name),
+                        }),
+                        Err(err) => warnings.push(format!("{} 的链接清理失败：{err}", a.name)),
+                    }
+                }
+            } else if is_managed_copy_of(&p, &target) {
+                match remove_managed_copy(&p, Some(&target), Some(&root)) {
                     Ok(()) => removed_links.push(DeployAction {
-                        kind: "remove_link".into(),
+                        kind: "remove_copy".into(),
                         skill_key: key.to_string(),
                         link_path: p.to_string_lossy().to_string(),
                         target: target.to_string_lossy().to_string(),
                         ok: true,
-                        message: format!("{} 的链接已移除", a.name),
+                        message: format!("{} 的复制副本已移除", a.name),
                     }),
-                    Err(err) => warnings.push(format!("{} 的链接清理失败：{err}", a.name)),
+                    Err(err) => warnings.push(format!("{} 的副本清理失败：{err}", a.name)),
                 }
             }
         }
@@ -306,13 +346,24 @@ pub fn delete_skill_with_access(cfg: &mut AppConfig, key: &str, allowed: &std::c
         }
     }
 
+    // 2b) 项目级分配：清理项目目录里的托管链接 / 副本，并从 projects[].agents[].enabled_skills 摘除。
+    //     项目分配与全局分配是两套配置，删除技能时必须一起处理，否则项目里会留下坏链接。
+    let (project_links, project_warnings) = crate::commands::projects::cleanup_project_links(cfg, key, &target);
+    for action in project_links {
+        removed_links.push(action);
+    }
+    warnings.extend(project_warnings);
+    let project_unassigned = crate::commands::projects::unassign_project_skill(cfg, key, &target);
+    unassigned_agents.extend(project_unassigned);
+
     // 3) 移入应用内回收站（技能库里的实体目录；若该条目本身是链接，则只删链接）
     // 应用内回收站支持一键还原；「彻底删除」时才进 Windows 回收站
+    let mut trash_name = String::new();
     let recycled = if is_junction(&target) {
         remove_junction(&target)?;
         false
     } else {
-        move_to_trash(&root, &target, key)?;
+        trash_name = move_to_trash(&root, &target, key)?;
         true
     };
 
@@ -346,6 +397,7 @@ pub fn delete_skill_with_access(cfg: &mut AppConfig, key: &str, allowed: &std::c
         unassigned_agents,
         warnings,
         message,
+        trash_name,
     })
 }
 
@@ -388,6 +440,10 @@ mod tests {
             token_budget: 8000,
             agent_preferences: HashMap::new(),
             builtin_sources: Vec::new(),
+            default_deploy_mode: "junction".into(),
+            presets: Vec::new(),
+            projects: Vec::new(),
+            tray_enabled: true,
         }
     }
 
@@ -459,6 +515,7 @@ mod tests {
     }
 
     /// 回收站通道本身可用（端到端真实调用一次系统回收站）
+    #[cfg(windows)]
     #[test]
     fn recycle_bin_roundtrip() {
         let tmp = crate::commands::test_scratch("del_recycle");
@@ -542,6 +599,80 @@ mod tests {
         assert_eq!(cfg.agent_configs["test"].enabled_skills, vec!["beta".to_string()], "beta 应保留");
         assert!(root.join("beta").is_dir(), "其他技能不受影响");
         assert!(!root.join("alpha").exists(), "技能目录应已移走");
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn delete_cleans_project_assignments_and_links() {
+        let tmp = crate::commands::test_scratch("del_project");
+        let root = tmp.join("lib");
+        let agent_dir = tmp.join("agent");
+        let project_dir = tmp.join("project");
+        fs::create_dir_all(&root).unwrap();
+        fs::create_dir_all(&agent_dir).unwrap();
+        fs::create_dir_all(project_dir.join(".claude/skills")).unwrap();
+        write_skill(&root, "alpha");
+        write_skill(&root, "beta");
+        // 项目级分配：alpha 链接在项目里，beta 保留。
+        crate::commands::deploy::create_junction(
+            &project_dir.join(".claude/skills/alpha"),
+            &root.join("alpha"),
+        )
+        .unwrap();
+        crate::commands::deploy::create_junction(
+            &project_dir.join(".claude/skills/beta"),
+            &root.join("beta"),
+        )
+        .unwrap();
+
+        let mut cfg = base_cfg(&root, &agent_dir);
+        cfg.projects.push(crate::models::Project {
+            id: "p".into(),
+            name: "示例项目".into(),
+            path: project_dir.to_string_lossy().to_string(),
+            agents: vec![crate::models::ProjectAgent {
+                agent_id: "test".into(),
+                skills_subdir: ".claude/skills".into(),
+                deploy_mode: "junction".into(),
+                enabled_skills: vec!["alpha".into(), "beta".into()],
+            }],
+        });
+
+        let res = delete_skill(&mut cfg, "alpha").unwrap();
+        assert!(!project_dir.join(".claude/skills/alpha").exists(), "项目里的旧链接应清理");
+        assert!(project_dir.join(".claude/skills/beta").exists(), "未删除技能的链接应保留");
+        assert_eq!(cfg.projects[0].agents[0].enabled_skills, vec!["beta".to_string()], "项目分配应摘除 alpha");
+        assert!(
+            res.removed_links.iter().any(|a| a.link_path.contains(".claude")),
+            "删除结果应包含项目链接清理记录: {:?}",
+            res.removed_links
+        );
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn unassign_works_when_source_skill_is_already_missing() {
+        let tmp = crate::commands::test_scratch("del_missing_source");
+        let root = tmp.join("lib");
+        fs::create_dir_all(&root).unwrap();
+        let mut cfg = base_cfg(&root, &tmp.join("agent"));
+        // 技能目录已不存在，但配置里仍残留 key：此时取消分配必须成功而不是报「技能不存在」。
+        cfg.projects.push(crate::models::Project {
+            id: "p".into(),
+            name: "P".into(),
+            path: root.to_string_lossy().to_string(),
+            agents: vec![crate::models::ProjectAgent {
+                agent_id: "test".into(),
+                skills_subdir: ".claude/skills".into(),
+                deploy_mode: "junction".into(),
+                enabled_skills: vec!["gone-skill".into(), "keep".into()],
+            }],
+        });
+        let target = root.join("gone-skill");
+        let unassigned =
+            crate::commands::projects::unassign_project_skill(&mut cfg, "gone-skill", &target);
+        assert_eq!(unassigned.len(), 1);
+        assert_eq!(cfg.projects[0].agents[0].enabled_skills, vec!["keep".to_string()]);
         let _ = fs::remove_dir_all(&tmp);
     }
 }

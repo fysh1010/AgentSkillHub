@@ -173,6 +173,47 @@ pub(crate) fn dir_fingerprint(path: &Path) -> u64 {
     acc
 }
 
+/// 复制部署用的源指纹：覆盖「实际会被复制的每一个文件」，不限深度。
+///
+/// `dir_fingerprint` 只看两层，适合缓存目录大小；但直接复制模式会把整个技能目录
+/// 拷到 Agent 目录（含 `scripts/package/internal/run.py` 这类深层文件），
+/// 用浅指纹会让深层文件的改动永远检测不到。这里按 `copy_dir_recursive` 的同一规则
+/// 遍历（跳过 `.git`、托管标记与符号链接），因此指纹与副本内容严格对应。
+pub(crate) fn copy_fingerprint(path: &Path) -> u64 {
+    fn walk(dir: &Path, depth: u32, acc: &mut u64) {
+        if depth > 32 {
+            return;
+        }
+        let Ok(rd) = fs::read_dir(dir) else { return };
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().to_string();
+            // 与复制逻辑一致：不复制 .git、标记文件与链接，指纹也不包含它们。
+            if name == ".git" || name == crate::commands::deploy::COPY_MARKER_FILE {
+                continue;
+            }
+            let Ok(md) = fs::symlink_metadata(e.path()) else { continue };
+            if md.file_type().is_symlink() {
+                continue;
+            }
+            let name_hash = name.bytes().fold(0u64, |h, b| h.wrapping_mul(131).wrapping_add(b as u64));
+            *acc = acc
+                .wrapping_add(mtime_ms(&md))
+                .wrapping_add(md.len())
+                .wrapping_add(name_hash)
+                .wrapping_add(1);
+            if md.is_dir() {
+                walk(&e.path(), depth + 1, acc);
+            }
+        }
+    }
+    let mut acc = fs::metadata(path)
+        .ok()
+        .map(|md| mtime_ms(&md).wrapping_add(md.len()))
+        .unwrap_or(0);
+    walk(path, 0, &mut acc);
+    acc
+}
+
 /// 带缓存的目录大小（顶层入口）
 fn dir_size_cached(path: &Path) -> u64 {
     let p = path.to_path_buf();
@@ -363,8 +404,9 @@ pub fn normalize_skill_references(
 
 /// 找技能目录里自带的官方图标，返回 data URL（base64）。
 /// 探测顺序：根目录 `_icon.*`（腾讯 SkillHub / 市场落盘约定）→ 根目录 icon/logo →
-/// assets/ 下的 icon/logo。只收常见图片格式，单文件超过 3MB 跳过（防误收大图）。
+/// assets/ 下的 icon/logo。只收常见图片格式，单文件超过 1MB 跳过（防误收大图占内存）。
 fn find_icon_b64(dir: &Path) -> String {
+    const MAX_ICON_BYTES: u64 = 1024 * 1024;
     const EXT_MIME: &[(&str, &str)] = &[
         ("png", "image/png"),
         ("svg", "image/svg+xml"),
@@ -374,46 +416,39 @@ fn find_icon_b64(dir: &Path) -> String {
         ("gif", "image/gif"),
         ("ico", "image/x-icon"),
     ];
-    // 候选文件名，按优先级
-    let stems: &[&str] = &["_icon", "icon", "logo", "_logo"];
-    let mut candidates: Vec<PathBuf> = Vec::new();
-    for stem in stems {
-        for (ext, _) in EXT_MIME {
-            candidates.push(dir.join(format!("{stem}.{ext}")));
+    const STEMS: &[&str] = &["_icon", "icon", "logo", "_logo"];
+
+    // 先检查根目录，再检查 assets/，按需拼接路径避免每次扫描预分配 56 个 PathBuf
+    let probe_dir = |base: &Path| -> Option<String> {
+        for stem in STEMS {
+            for (ext, mime) in EXT_MIME {
+                let candidate = base.join(format!("{stem}.{ext}"));
+                let Ok(md) = fs::metadata(&candidate) else { continue };
+                if !md.is_file() || md.len() > MAX_ICON_BYTES {
+                    continue;
+                }
+                if let Ok(bytes) = fs::read(&candidate) {
+                    return Some(format!("data:{mime};base64,{}", b64_encode(&bytes)));
+                }
+            }
         }
+        None
+    };
+
+    if let Some(hit) = probe_dir(dir) {
+        return hit;
     }
-    // assets/ 子目录下的 icon/logo
     let assets = dir.join("assets");
     if assets.is_dir() {
-        for stem in stems {
-            for (ext, _) in EXT_MIME {
-                candidates.push(assets.join(format!("{stem}.{ext}")));
-            }
-        }
-    }
-    for c in candidates {
-        if let Ok(md) = fs::metadata(&c) {
-            if !md.is_file() || md.len() > 3 * 1024 * 1024 {
-                continue;
-            }
-            let ext = c
-                .extension()
-                .and_then(|e| e.to_str())
-                .map(|e| e.to_lowercase())
-                .unwrap_or_default();
-            let Some((_, mime)) = EXT_MIME.iter().find(|(e, _)| *e == ext) else {
-                continue;
-            };
-            if let Ok(bytes) = fs::read(&c) {
-                return format!("data:{mime};base64,{}", b64_encode(&bytes));
-            }
+        if let Some(hit) = probe_dir(&assets) {
+            return hit;
         }
     }
     String::new()
 }
 
-/// 标准 base64 编码（标准字母表 + padding），零依赖
-fn b64_encode(data: &[u8]) -> String {
+/// 标准 RFC 4648 base64 编码（标准字母表 + padding），零依赖
+pub(crate) fn b64_encode(data: &[u8]) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
     for chunk in data.chunks(3) {
@@ -425,6 +460,56 @@ fn b64_encode(data: &[u8]) -> String {
         out.push(if chunk.len() > 2 { TABLE[n as usize & 63] as char } else { '=' });
     }
     out
+}
+
+/// 严格 RFC 4648 标准 base64 解码，零依赖
+pub(crate) fn b64_decode(input: &str) -> Result<Vec<u8>, String> {
+    let bytes = input.as_bytes();
+    if bytes.is_empty() {
+        return Ok(Vec::new());
+    }
+    if bytes.len() % 4 != 0 {
+        return Err("base64 长度无效".into());
+    }
+    let val = |b: u8| -> Option<u8> {
+        match b {
+            b'A'..=b'Z' => Some(b - b'A'),
+            b'a'..=b'z' => Some(b - b'a' + 26),
+            b'0'..=b'9' => Some(b - b'0' + 52),
+            b'+' => Some(62),
+            b'/' => Some(63),
+            _ => None,
+        }
+    };
+    let mut out = Vec::with_capacity((bytes.len() / 4) * 3);
+    let last_chunk = bytes.len() / 4 - 1;
+    for (idx, chunk) in bytes.chunks_exact(4).enumerate() {
+        let a = val(chunk[0]).ok_or("base64 字符无效")?;
+        let b = val(chunk[1]).ok_or("base64 字符无效")?;
+        if chunk[2] == b'=' {
+            if idx != last_chunk || chunk[3] != b'=' || (b & 0x0F) != 0 {
+                return Err("base64 填充无效".into());
+            }
+            out.push((a << 2) | (b >> 4));
+        } else if chunk[3] == b'=' {
+            if idx != last_chunk {
+                return Err("base64 填充位置无效".into());
+            }
+            let c = val(chunk[2]).ok_or("base64 字符无效")?;
+            if (c & 0x03) != 0 {
+                return Err("base64 尾部填充位无效".into());
+            }
+            out.push((a << 2) | (b >> 4));
+            out.push((b << 4) | (c >> 2));
+        } else {
+            let c = val(chunk[2]).ok_or("base64 字符无效")?;
+            let d = val(chunk[3]).ok_or("base64 字符无效")?;
+            out.push((a << 2) | (b >> 4));
+            out.push((b << 4) | (c >> 2));
+            out.push((c << 6) | d);
+        }
+    }
+    Ok(out)
 }
 
 /// 由技能目录构造 SkillInfo（读取 SKILL.md 元信息）
@@ -806,13 +891,20 @@ mod tests {
 
     #[test]
     fn b64_known_vectors() {
-        assert_eq!(b64_encode(b""), "");
-        assert_eq!(b64_encode(b"f"), "Zg==");
-        assert_eq!(b64_encode(b"fo"), "Zm8=");
-        assert_eq!(b64_encode(b"foo"), "Zm9v");
-        assert_eq!(b64_encode(b"foob"), "Zm9vYg==");
-        assert_eq!(b64_encode(b"fooba"), "Zm9vYmE=");
-        assert_eq!(b64_encode(b"foobar"), "Zm9vYmFy");
+        for (plain, encoded) in [
+            (&b""[..], ""),
+            (&b"f"[..], "Zg=="),
+            (&b"fo"[..], "Zm8="),
+            (&b"foo"[..], "Zm9v"),
+            (&b"foob"[..], "Zm9vYg=="),
+            (&b"fooba"[..], "Zm9vYmE="),
+            (&b"foobar"[..], "Zm9vYmFy"),
+        ] {
+            assert_eq!(b64_encode(plain), encoded);
+            assert_eq!(b64_decode(encoded).unwrap(), plain);
+        }
+        assert!(b64_decode("bad!").is_err());
+        assert!(b64_decode("abc").is_err());
     }
 
     #[test]

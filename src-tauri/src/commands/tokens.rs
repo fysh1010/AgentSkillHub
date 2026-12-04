@@ -58,18 +58,62 @@ fn skill_tokens(path: &Path) -> (u64, u64) {
     })
 }
 
-/// 计算单个 Agent 的 token 统计
+/// 全库技能索引：目录名 → 所有 key（用于旧分类 key 的回退解析）。
+pub fn skill_index(root: &str) -> HashMap<String, Vec<String>> {
+    let mut map: HashMap<String, Vec<String>> = HashMap::new();
+    for skill in crate::commands::scan::scan_skills(root) {
+        map.entry(skill.name).or_default().push(skill.key);
+    }
+    map
+}
+
+/// 解析启用 key 对应的技能目录。
+/// 库被重新分层后，旧 key 可能失效；部署以目录 basename 作为链接名，
+/// 因此仅当全库同名技能唯一时回退，绝不按同名猜测。
+fn resolve_enabled_path(
+    root: &str,
+    key: &str,
+    index: Option<&HashMap<String, Vec<String>>>,
+) -> Option<(String, std::path::PathBuf)> {
+    if let Some(path) = crate::commands::scan::resolve_skill_target(root, key) {
+        return Some((key.to_string(), path));
+    }
+    let base = key.rsplit('/').next().filter(|s| !s.is_empty())?;
+    let keys = index?.get(base)?;
+    if keys.len() != 1 {
+        return None;
+    }
+    let resolved = keys[0].clone();
+    let path = Path::new(root).join(&resolved);
+    path.is_dir().then(|| (resolved, path))
+}
+
+/// 计算单个 Agent 的 token 统计（不带旧 key 回退索引）。
+#[cfg(test)]
 pub fn agent_token_stats(agent: &AgentDef, cfg: &AppConfig) -> AgentTokenStats {
+    agent_token_stats_with_index(agent, cfg, None)
+}
+
+/// 计算单个 Agent 的 token 统计；索引存在时对失效的旧分类 key 做唯一 basename 回退。
+pub fn agent_token_stats_with_index(
+    agent: &AgentDef,
+    cfg: &AppConfig,
+    index: Option<&HashMap<String, Vec<String>>>,
+) -> AgentTokenStats {
     let enabled: Vec<String> = cfg
         .agent_configs
         .get(&agent.id)
         .map(|c| c.enabled_skills.clone())
         .unwrap_or_default();
     let mut skills: Vec<SkillTokens> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
     for key in &enabled {
-        let Some(path) = crate::commands::scan::resolve_skill_target(&cfg.skills_root, key) else {
-            continue; // 失效技能不计入
+        let Some((resolved_key, path)) = resolve_enabled_path(&cfg.skills_root, key, index) else {
+            continue; // 失效且无法唯一回退的技能不计入
         };
+        if !seen.insert(resolved_key.clone()) {
+            continue;
+        }
         let (resident, body) = skill_tokens(&path);
         let display = crate::commands::scan::read_skill_md_pub(&path.join("SKILL.md"));
         let name = if !display.1.is_empty() {
@@ -77,10 +121,10 @@ pub fn agent_token_stats(agent: &AgentDef, cfg: &AppConfig) -> AgentTokenStats {
         } else if !display.0.is_empty() {
             display.0.clone()
         } else {
-            key.rsplit('/').next().unwrap_or(key).to_string()
+            resolved_key.rsplit('/').next().unwrap_or(&resolved_key).to_string()
         };
         skills.push(SkillTokens {
-            skill_key: key.clone(),
+            skill_key: resolved_key,
             name,
             resident_tokens: resident,
             body_tokens: body,
@@ -142,5 +186,47 @@ mod tests {
         let st = agent_token_stats(&agent, &cfg);
         assert!(!st.over_budget);
         assert_eq!(st.resident_tokens, 0);
+    }
+
+    #[test]
+    fn stale_category_key_falls_back_to_unique_basename() {
+        let root = crate::commands::test_scratch("tokens-fallback");
+        let dir = root.join("01-新分类/foo");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("SKILL.md"),
+            "---\nname: foo\ndescription: 回退测试技能\n---\n\n# foo\n\n正文内容。\n",
+        )
+        .unwrap();
+        let root_str = root.to_string_lossy().to_string();
+        let mut cfg = AppConfig {
+            skills_root: root_str.clone(),
+            token_budget: 8000,
+            ..AppConfig::default()
+        };
+        cfg.agent_configs.insert(
+            "a".into(),
+            crate::models::AgentConfig {
+                enabled_skills: vec!["旧分类/foo".into()],
+            },
+        );
+        let agent = AgentDef {
+            id: "a".into(),
+            name: "A".into(),
+            skills_dir: root_str.clone(),
+            builtin: false,
+        };
+        let index = skill_index(&root_str);
+        let st = agent_token_stats_with_index(&agent, &cfg, Some(&index));
+        assert_eq!(st.skills.len(), 1, "旧 key 应唯一回退到新位置");
+        assert_eq!(st.skills[0].skill_key, "01-新分类/foo");
+        assert!(st.resident_tokens > 0);
+        // 同名技能不唯一时不得猜测
+        let dup = root.join("02-另一分类/foo");
+        fs::create_dir_all(&dup).unwrap();
+        fs::write(dup.join("SKILL.md"), "---\nname: foo\ndescription: 同名\n---\n").unwrap();
+        let index = skill_index(&root_str);
+        let st = agent_token_stats_with_index(&agent, &cfg, Some(&index));
+        assert!(st.skills.is_empty(), "同名不唯一时应跳过");
     }
 }

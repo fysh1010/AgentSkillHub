@@ -16,10 +16,15 @@ pub fn sources(custom: &[Source]) -> Vec<Source> {
         name: "MCP 官方 Registry".into(),
         url: "https://registry.modelcontextprotocol.io/v0.1/servers".into(),
         kind: "registry".into(),
+    }, Source {
+        id: "builtin:mcp-so".into(), name: "MCP.so".into(),
+        url: "https://mcp.so/servers".into(), kind: "mcp-so".into(),
     }];
-    out.extend(custom.iter().filter(|s| s.id != "official").cloned());
+    out.extend(custom.iter().filter(|s| !is_builtin(&s.id) && s.id != "builtin:skillsmp").cloned());
     out
 }
+
+fn is_builtin(id: &str) -> bool { ["official", "builtin:mcp-so", "builtin:skillsmp"].contains(&id) }
 
 fn endpoint(source: &Source) -> Result<Url, String> {
     let mut url = Url::parse(source.url.trim()).map_err(|_| "请输入完整的 HTTP(S) 源地址")?;
@@ -38,7 +43,7 @@ fn endpoint(source: &Source) -> Result<Url, String> {
 }
 
 pub fn validate_sources(mut sources: Vec<Source>) -> Result<Vec<Source>, String> {
-    sources.retain(|s| s.id != "official");
+    sources.retain(|s| !is_builtin(&s.id));
     if sources.len() > 20 {
         return Err("最多保存 20 个自定义 MCP 源".into());
     }
@@ -55,7 +60,7 @@ pub fn validate_sources(mut sources: Vec<Source>) -> Result<Vec<Source>, String>
             || s.name.is_empty()
             || s.name.len() > 200
             || s.url.len() > 2048
-            || !["registry", "json"].contains(&s.kind.as_str())
+            || !["registry", "json", "directory"].contains(&s.kind.as_str())
         {
             return Err("市场源名称、标识或格式无效".into());
         }
@@ -106,6 +111,8 @@ pub fn normalize(value: Value, kind: &str, query: &str) -> Result<Value, String>
 }
 
 pub fn search(source: &Source, query: &str, cursor: Option<&str>) -> Result<Value, String> {
+    if source.kind == "mcp-so" { return super::super::mcpso::search(query,cursor); }
+    if source.kind == "directory" { return Err("此来源为网站目录，请在浏览器查看服务并复制 JSON 配置导入".into()); }
     let mut url = endpoint(source)?;
     if source.kind == "registry" {
         url.query_pairs_mut()
@@ -178,5 +185,26 @@ mod tests {
         );
         assert_eq!(normalize(json!({"servers":[{"name":"foo","icons":[{"src":"https://example.org/icon.png"}]}]}),"json","").unwrap()["servers"][0]["server"]["icons"][0]["src"],"https://example.org/icon.png");
         assert!(normalize(json!({"wrong":[]}), "json", "").is_err());
+    }
+    #[test]
+    fn directory_sources_keep_their_type_and_do_not_fetch_registry_data() {
+        let source = Source { id: "directory-one".into(), name: "目录".into(), kind: "directory".into(), url: "https://example.org/servers".into() };
+        assert_eq!(validate_sources(vec![source.clone()]).unwrap()[0].kind, "directory");
+        assert!(search(&source, "", None).unwrap_err().contains("网站目录"));
+        let builtins = sources(&[]);
+        assert!(builtins.iter().any(|s| s.id == "builtin:mcp-so" && s.kind == "mcp-so"));
+        assert!(!builtins.iter().any(|s| s.id == "builtin:skillsmp"));
+        assert_eq!(sources(&builtins).len(), builtins.len());
+        assert!(validate_sources(vec![Source { url: "https://user:secret@example.org".into(), ..source }]).is_err());
+    }
+    #[test]
+    fn new_builtin_ids_preserve_legacy_custom_sources() {
+        let custom = vec![
+            Source { id: "mcp-so".into(), name: "旧自定义源".into(), kind: "json".into(), url: "https://example.org/mcp.json".into() },
+            Source { id: "skillsmp".into(), name: "团队源".into(), kind: "registry".into(), url: "https://example.org/v0.1/servers".into() },
+        ];
+        let all = sources(&custom);
+        assert_eq!(all.len(), 4);
+        assert_eq!(validate_sources(all).unwrap().len(), 2);
     }
 }

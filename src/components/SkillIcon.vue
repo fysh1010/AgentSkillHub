@@ -39,7 +39,7 @@ function onImageError() {
 
 <template>
   <span class="skill-icon" :class="{ 'has-image': imageSource && loaded }" :style="imageSource && loaded ? undefined : palette" aria-hidden="true">
-    <img v-if="imageSource" :src="imageSource" :style="{opacity:loaded?1:0}" alt="" loading="lazy" referrerpolicy="no-referrer" @load="loaded=true" @error="onImageError" />
+    <img v-if="imageSource" :src="imageSource" :style="{opacity:loaded?1:0}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" @load="loaded=true" @error="onImageError" />
     <SkillGlyph v-if="!imageSource || !loaded" :label="name" :description="description" />
   </span>
 </template>
@@ -55,9 +55,10 @@ function onImageError() {
   flex-shrink: 0;
   border: 1px solid;
   border-radius: 10px;
+  box-shadow: var(--glass-highlight);
   overflow: hidden;
 }
 .skill-icon svg { width: 56%; height: 56%; }
-.skill-icon.has-image { background: #fff; border-color: var(--border-soft); }
+.skill-icon.has-image { background: rgba(255, 255, 255, 0.88); border-color: var(--glass-rim); }
 .skill-icon img { position:absolute; inset:0; width: 100%; height: 100%; object-fit: contain; display: block; }
 </style>

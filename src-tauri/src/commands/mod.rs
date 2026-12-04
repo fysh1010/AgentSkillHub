@@ -4,10 +4,16 @@ pub mod skill_links;
 pub mod agent_policy;
 pub mod delete;
 pub mod deploy;
+pub mod edit;
+pub mod projects;
+pub mod folder_picker;
+pub(crate) mod native;
 pub mod discovery;
 pub mod known_agents;
 pub mod manifest;
 pub mod market;
+pub mod market_http;
+pub mod mcpso;
 pub mod scan;
 pub mod security;
 pub mod tokens;
@@ -30,7 +36,7 @@ pub struct AppState {
 }
 
 // 分配/部署共用锁；不把配置锁持有到文件系统操作期间。
-static SKILL_IO: Mutex<()> = Mutex::new(());
+pub(crate) static SKILL_IO: Mutex<()> = Mutex::new(());
 
 /// 用户主目录（Windows 下 %USERPROFILE%，其他平台回退 $HOME）
 fn env_dir(name: &str) -> Option<PathBuf> {
@@ -103,7 +109,7 @@ pub fn load_config(app: &AppHandle) -> AppConfig {
         }
     }
     if cfg.skills_root.is_empty() {
-        cfg.skills_root = user_home().map(|p| p.join("AgentSkillHub/skills").to_string_lossy().to_string())
+        cfg.skills_root = user_home().map(|p| p.join(".agents/skills").to_string_lossy().to_string())
             .unwrap_or_default();
     }
     if cfg.agents.is_empty() {
@@ -127,6 +133,14 @@ pub fn load_config(app: &AppHandle) -> AppConfig {
         // 移除已下线的内置源（Anthropic 官方技能，用户反馈无用）
         cfg.market_sources.retain(|s| s.id != "github:anthropics/skills");
     }
+    for source in market::default_market_sources().into_iter().filter(|s| ["skills-sh", "skillsmp"].contains(&s.id.as_str())) {
+        if !cfg.market_sources.iter().any(|s| s.id == source.id) { cfg.market_sources.push(source); }
+    }
+    for source in &mut cfg.market_sources {
+        if source.id == "skillsmp" && source.kind == "directory" && source.repo == "https://skillsmp.com/zh/categories/tools?domain=tools" {
+            source.kind = "skillsmp".into(); source.name = "SkillsMP".into();
+        }
+    }
     // 腾讯源固定排最前（用户偏好：打开市场默认先看腾讯精选）
     cfg.market_sources
         .sort_by_key(|s| if s.kind == "skillhub" { 0 } else { 1 });
@@ -138,7 +152,7 @@ pub fn load_config(app: &AppHandle) -> AppConfig {
     cfg
 }
 
-fn save_config(state: &AppState) -> Result<(), String> {
+pub(crate) fn save_config(state: &AppState) -> Result<(), String> {
     let dir = state
         .handle
         .path()
@@ -198,15 +212,29 @@ fn pretty_agent_name(id: &str) -> String {
 #[tauri::command]
 pub async fn get_sync_data(state: State<'_, AppState>) -> Result<SyncResult, String> {
     let cfg = state.config.lock().unwrap().clone();
-    let active = agent_policy::active_config(&cfg, state.inventory.lock().unwrap().as_ref());
-    let mut readable = cfg.clone();
-    if let Some(inventory) = state.inventory.lock().unwrap().as_ref() {
-        for agent in inventory.agents.iter().filter(|a| !a.shared && a.dir_exists) {
-            if !readable.agents.iter().any(|a| a.id == agent.id) {
-                readable.agents.push(AgentDef { id:agent.id.clone(), name:agent.name.clone(), skills_dir:agent.skills_dir.clone(), builtin:agent.known });
+    let (active, readable) = {
+        let inv_guard = state.inventory.lock().unwrap();
+        let active = agent_policy::active_config(&cfg, inv_guard.as_ref());
+        // owned_skills 仅读取 skills_root 与 agents，无需深拷贝 audit / skill_meta 等字段
+        let mut readable = AppConfig {
+            skills_root: cfg.skills_root.clone(),
+            agents: cfg.agents.clone(),
+            ..AppConfig::default()
+        };
+        if let Some(inventory) = inv_guard.as_ref() {
+            for agent in inventory.agents.iter().filter(|a| !a.shared && a.dir_exists) {
+                if !readable.agents.iter().any(|a| a.id == agent.id) {
+                    readable.agents.push(AgentDef {
+                        id: agent.id.clone(),
+                        name: agent.name.clone(),
+                        skills_dir: agent.skills_dir.clone(),
+                        builtin: agent.known,
+                    });
+                }
             }
         }
-    }
+        (active, readable)
+    };
     tauri::async_runtime::spawn_blocking(move || {
         let skills = scan::scan_skills(&cfg.skills_root);
         let owned_skills = assignments::owned_skills(&readable, &skills);
@@ -229,11 +257,18 @@ pub async fn get_sync_data(state: State<'_, AppState>) -> Result<SyncResult, Str
 /// 仅读取明确的工作目录与 MCP 配置的元数据；前端据此合并外部变更，不自动部署。
 #[tauri::command]
 pub async fn workspace_stamp(state: State<'_, AppState>) -> Result<String, String> {
-    let cfg = state.config.lock().unwrap().clone();
-    let mut paths = vec![PathBuf::from(&cfg.skills_root)];
-    if let Ok(dir) = state.handle.path().app_config_dir() { paths.push(dir.join("config.json")); }
-    paths.extend(cfg.agents.iter().map(|a| PathBuf::from(&a.skills_dir)));
-    paths.extend(cfg.builtin_sources.iter().map(|s| PathBuf::from(&s.skills_dir)));
+    // 仅在短临界区内提取待监测路径，避免每次轮询整份克隆 AppConfig（含 200 条审计记录）
+    let mut paths = {
+        let cfg = state.config.lock().unwrap();
+        let mut paths = Vec::with_capacity(cfg.agents.len() + cfg.builtin_sources.len() + 8);
+        paths.push(PathBuf::from(&cfg.skills_root));
+        paths.extend(cfg.agents.iter().map(|a| PathBuf::from(&a.skills_dir)));
+        paths.extend(cfg.builtin_sources.iter().map(|s| PathBuf::from(&s.skills_dir)));
+        paths
+    };
+    if let Ok(dir) = state.handle.path().app_config_dir() {
+        paths.push(dir.join("config.json"));
+    }
     if let Some(inventory) = state.inventory.lock().unwrap().as_ref() {
         paths.extend(inventory.agents.iter().map(|a| PathBuf::from(&a.skills_dir)));
         paths.extend(inventory.sources.iter().map(|s| PathBuf::from(&s.skills_dir)));
@@ -324,7 +359,7 @@ pub async fn convert_skill_link(app: AppHandle, agent_id: String, skill_key: Str
         {
             let mut cfg = state.config.lock().unwrap();
             cfg.skill_link_backups.push(receipt.clone());
-            assignments::update_config(&mut cfg, &[SkillAssignment {agent_id:agent_id.clone(),skill_key:skill_key.clone(),enabled:true}]);
+            assignments::update_config(&mut cfg, &[SkillAssignment {agent_id:agent_id.clone(),skill_key:skill_key.clone(),enabled:true,deploy_mode:String::new()}]);
             push_audit(&mut cfg, AuditEntry {id:receipt.id.clone(),ts:now_ts(),action:"skill_link".into(),agent_id:agent_id.clone(),detail:format!("{skill_key}：原目录保留在 {}，已改为库链接",receipt.backup_path),actions:vec![]});
         }
         if let Err(error) = save_config(&state) {
@@ -352,7 +387,7 @@ pub async fn restore_skill_link(app: AppHandle, backup_id: String) -> Result<Str
         {
             let mut cfg = state.config.lock().unwrap();
             cfg.skill_link_backups.retain(|b|b.id != backup_id);
-            assignments::update_config(&mut cfg, &[SkillAssignment {agent_id:receipt.agent_id.clone(),skill_key:receipt.skill_key.clone(),enabled:false}]);
+            assignments::update_config(&mut cfg, &[SkillAssignment {agent_id:receipt.agent_id.clone(),skill_key:receipt.skill_key.clone(),enabled:false,deploy_mode:String::new()}]);
             push_audit(&mut cfg, AuditEntry {id:format!("{}-restore",now_ts()),ts:now_ts(),action:"skill_link".into(),agent_id:receipt.agent_id.clone(),detail:format!("{}：已恢复原实体目录",receipt.skill_key),actions:vec![]});
         }
         if let Err(error) = save_config(&state) {
@@ -382,6 +417,14 @@ pub async fn adopt_agent_skill(state: State<'_, AppState>, agent_id: String, ski
         let src = std::path::Path::new(&skill.path);
         market::adopt(&src.parent().ok_or("技能来源无父目录")?.to_string_lossy(), &src.file_name().ok_or("技能名为空")?.to_string_lossy(), &cfg.skills_root)
     }).await.map_err(|e| format!("导入技能失败：{e}"))?
+}
+
+/// 默认中央仓库位置：当前用户目录下的 `.agents/skills`。
+#[tauri::command]
+pub fn default_skills_root() -> String {
+    user_home()
+        .map(|p| p.join(".agents/skills").to_string_lossy().to_string())
+        .unwrap_or_default()
 }
 
 /// 修改技能库根目录（可配置）
@@ -503,9 +546,15 @@ pub fn rollback_cmd(state: State<AppState>, agent_id: String) -> Result<DeployRe
     Ok(result)
 }
 
-/// 从技能库删除技能（移入 Windows 回收站，并清理关联的 Agent 链接与配置）
+/// 删除包含目录移动与托管副本清理，在线程池执行以保持窗口响应。
 #[tauri::command]
-pub fn delete_skill(state: State<AppState>, key: String) -> Result<DeleteResult, String> {
+pub async fn delete_skill(app: AppHandle, key: String) -> Result<DeleteResult, String> {
+    tauri::async_runtime::spawn_blocking(move || delete_skill_sync(app.state::<AppState>(), key))
+        .await
+        .map_err(|e| format!("删除任务异常: {e}"))?
+}
+
+fn delete_skill_sync(state: State<AppState>, key: String) -> Result<DeleteResult, String> {
     let _io = SKILL_IO.lock().unwrap();
     let result = {
         let mut cfg = state.config.lock().unwrap();
@@ -520,7 +569,7 @@ pub fn delete_skill(state: State<AppState>, key: String) -> Result<DeleteResult,
             skill_key: result.skill_key.clone(),
             link_path: result.path.clone(),
             target: if result.recycled {
-                "Windows 回收站".into()
+                "应用内回收站".into()
             } else {
                 String::new()
             },
@@ -601,6 +650,154 @@ pub fn set_agent_management(state: State<AppState>, agent_id: String, enabled: b
     Ok(state.config.lock().unwrap().clone())
 }
 
+/// 设置单个 Agent 的技能部署方式：""（跟随全局默认）| "junction"（软连接）| "copy"（直接复制）
+#[tauri::command]
+pub fn set_agent_deploy_mode(state: State<AppState>, agent_id: String, mode: String) -> Result<AppConfig, String> {
+    let _io = SKILL_IO.lock().unwrap();
+    let mode = mode.trim().to_string();
+    if !matches!(mode.as_str(), "" | "junction" | "copy") {
+        return Err("部署方式仅支持 junction（软连接）、copy（直接复制）或跟随默认".into());
+    }
+    {
+        let mut cfg = state.config.lock().unwrap();
+        cfg.agent_preferences.entry(agent_id).or_default().deploy_mode = mode;
+        if let Some(inventory) = state.inventory.lock().unwrap().as_mut() {
+            agent_policy::annotate(&cfg, inventory);
+        }
+    }
+    save_config(&state)?;
+    Ok(state.config.lock().unwrap().clone())
+}
+
+/// 设置全局默认技能部署方式："junction"（软连接）| "copy"（直接复制）
+#[tauri::command]
+pub fn set_default_deploy_mode(state: State<AppState>, mode: String) -> Result<AppConfig, String> {
+    let _io = SKILL_IO.lock().unwrap();
+    let mode = mode.trim().to_string();
+    if !matches!(mode.as_str(), "junction" | "copy") {
+        return Err("默认部署方式仅支持 junction（软连接）或 copy（直接复制）".into());
+    }
+    {
+        let mut cfg = state.config.lock().unwrap();
+        cfg.default_deploy_mode = mode;
+        if let Some(inventory) = state.inventory.lock().unwrap().as_mut() {
+            agent_policy::annotate(&cfg, inventory);
+        }
+    }
+    save_config(&state)?;
+    Ok(state.config.lock().unwrap().clone())
+}
+
+/// 保存或更新技能包；id 为空时新建，name 必填。
+#[tauri::command]
+pub fn save_preset(
+    state: State<AppState>,
+    id: String,
+    name: String,
+    skills: Vec<String>,
+    categories: Vec<String>,
+) -> Result<AppConfig, String> {
+    let name = name.trim().to_string();
+    if name.is_empty() {
+        return Err("技能包名称不能为空".into());
+    }
+    let mut skills: Vec<String> = skills
+        .into_iter()
+        .map(|k| k.trim().trim_matches(['/', '\\']).replace('\\', "/"))
+        .filter(|k| !k.is_empty())
+        .collect();
+    skills.sort();
+    skills.dedup();
+    let mut categories: Vec<String> = categories
+        .into_iter()
+        .map(|c| c.trim().trim_matches(['/', '\\']).replace('\\', "/"))
+        .filter(|c| !c.is_empty())
+        .collect();
+    categories.sort();
+    categories.dedup();
+    {
+        let mut cfg = state.config.lock().unwrap();
+        if cfg.presets.iter().any(|p| p.name == name && p.id != id) {
+            return Err(format!("已有同名技能包「{name}」"));
+        }
+        let preset = crate::models::SkillPreset {
+            id: if id.trim().is_empty() {
+                format!("preset-{}-{}", crate::commands::now_ts(), cfg.presets.len())
+            } else {
+                id.trim().to_string()
+            },
+            name,
+            skills,
+            categories,
+            updated_ts: crate::commands::now_ts(),
+        };
+        match cfg.presets.iter_mut().find(|p| p.id == preset.id) {
+            Some(existing) => *existing = preset,
+            None => cfg.presets.push(preset),
+        }
+    }
+    save_config(&state)?;
+    Ok(state.config.lock().unwrap().clone())
+}
+
+/// 删除技能包（只删组合定义，不改动已分配到 Agent 的技能）。
+#[tauri::command]
+pub fn delete_preset(state: State<AppState>, id: String) -> Result<AppConfig, String> {
+    {
+        let mut cfg = state.config.lock().unwrap();
+        cfg.presets.retain(|p| p.id != id);
+    }
+    save_config(&state)?;
+    Ok(state.config.lock().unwrap().clone())
+}
+
+/// 将指定 Agent 下已有受管技能按需转换为软连接或直接复制（可指定单个 skill_key 或全量转换）
+#[tauri::command]
+pub fn convert_agent_deploy_mode(
+    state: State<AppState>,
+    agent_id: String,
+    mode: String,
+    skill_key: Option<String>,
+) -> Result<DeployResult, String> {
+    let _io = SKILL_IO.lock().unwrap();
+    let mode = mode.trim().to_string();
+    if !matches!(mode.as_str(), "junction" | "copy") {
+        return Err("目标部署方式仅支持 junction（软连接）或 copy（直接复制）".into());
+    }
+    let only = skill_key
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let mut result = {
+        let cfg = state.config.lock().unwrap();
+        let agent = configurable_agent(&cfg, &state, &agent_id)?;
+        deploy::convert_deploy_mode(agent, &cfg, &mode, only)
+    };
+    if !result.actions.is_empty() {
+        let entry = AuditEntry {
+            id: format!("{}-convert-{}", now_ts(), agent_id),
+            ts: now_ts(),
+            action: "deploy".into(),
+            agent_id: agent_id.clone(),
+            detail: result.summary.clone(),
+            actions: result.actions.clone(),
+        };
+        {
+            let mut cfg = state.config.lock().unwrap();
+            push_audit(&mut cfg, entry);
+        }
+        save_config(&state)?;
+    }
+    {
+        let cfg = state.config.lock().unwrap();
+        if let Some(agent) = find_agent(&cfg, &agent_id) {
+            let st = deploy::agent_status(agent, &cfg);
+            result.summary = format!("{}｜{}", result.summary, st.message);
+        }
+    }
+    Ok(result)
+}
+
 /// 自定义确认是明确的用户操作；有效程序文件或已存在技能目录至少提供一项。
 #[tauri::command]
 pub fn save_custom_agent(state: State<AppState>, agent: AgentDef, executable_path: String, enabled: bool) -> Result<AppConfig, String> {
@@ -626,7 +823,20 @@ pub fn save_custom_agent(state: State<AppState>, agent: AgentDef, executable_pat
         let id = agent.id.clone();
         if let Some(existing) = cfg.agents.iter_mut().find(|a| a.id == id) { *existing = agent; }
         else { cfg.agents.push(agent); }
-        cfg.agent_preferences.insert(id.clone(), AgentPreference { enabled, executable_path, manual_confirmed:true });
+        let deploy_mode = cfg
+            .agent_preferences
+            .get(&id)
+            .map(|p| p.deploy_mode.clone())
+            .unwrap_or_default();
+        cfg.agent_preferences.insert(
+            id.clone(),
+            AgentPreference {
+                enabled,
+                executable_path,
+                manual_confirmed: true,
+                deploy_mode,
+            },
+        );
         cfg.agent_configs.entry(id).or_default();
         // 修改路径后使旧扫描失效，后续写入必须等待新扫描，不能沿用旧路径证据。
         *state.inventory.lock().unwrap() = None;
@@ -674,11 +884,11 @@ pub fn market_add_source(
     subpath: String,
 ) -> Result<AppConfig, String> {
     let repo = repo.trim().trim_matches('/').to_string();
-    if !repo.contains('/') || repo.matches('/').count() != 1 {
+    if !market::skills_sh::valid_repo(&repo) {
         return Err("仓库格式应为 owner/repo".into());
     }
-    {
-        let mut cfg = state.config.lock().unwrap();
+    scan::validate_category_path(subpath.trim().trim_matches('/'))?;
+    update_market_config(&state, |cfg| {
         let id = format!("github:{repo}");
         if cfg.market_sources.iter().any(|s| s.id == id) {
             return Err("该仓库源已存在".into());
@@ -690,23 +900,52 @@ pub fn market_add_source(
             repo,
             subpath: subpath.trim().trim_matches('/').to_string(),
         });
-    }
-    save_config(&state)?;
-    Ok(state.config.lock().unwrap().clone())
+        Ok(())
+    })
+}
+
+fn persist_market_config(current: &mut AppConfig, next: AppConfig, path: &std::path::Path) -> Result<AppConfig, String> {
+    let bytes = serde_json::to_vec_pretty(&next).map_err(|e| e.to_string())?;
+    mcp::write_recoverable(path, &bytes)?;
+    *current = next;
+    Ok(current.clone())
+}
+
+fn update_market_config(state: &AppState, update: impl FnOnce(&mut AppConfig) -> Result<(), String>) -> Result<AppConfig, String> {
+    let dir = state.handle.path().app_config_dir().map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let mut current = state.config.lock().unwrap();
+    let mut next = current.clone();
+    update(&mut next)?;
+    // 先完成可恢复的配置写入，再发布到内存，避免失败变更被下次保存意外提交。
+    persist_market_config(&mut current, next, &dir.join("config.json"))
+}
+
+/// 保存 GitHub 技能源或网站目录。内置源不可覆盖；已安装技能不随源设置改变。
+#[tauri::command]
+pub fn market_save_source(state: State<AppState>, source: MarketSource) -> Result<AppConfig, String> {
+    let source = market::validate_source(source)?;
+    update_market_config(&state, |cfg| {
+        if let Some(existing) = cfg.market_sources.iter_mut().find(|s| s.id == source.id) {
+            *existing = source;
+        } else {
+            if cfg.market_sources.len() >= 30 { return Err("最多保存 30 个技能源".into()); }
+            cfg.market_sources.push(source);
+        }
+        Ok(())
+    })
 }
 
 /// 删除市场源（内置 clawhub 源不可删）
 #[tauri::command]
 pub fn market_remove_source(state: State<AppState>, id: String) -> Result<AppConfig, String> {
-    {
-        let mut cfg = state.config.lock().unwrap();
-        if id == "clawhub" {
-            return Err("内置 ClawHub 源不可删除".into());
+    update_market_config(&state, |cfg| {
+        if ["clawhub", "tencent-skillhub", "skills-sh", "skillsmp"].contains(&id.as_str()) {
+            return Err("内置技能源不可删除".into());
         }
         cfg.market_sources.retain(|s| s.id != id);
-    }
-    save_config(&state)?;
-    Ok(state.config.lock().unwrap().clone())
+        Ok(())
+    })
 }
 
 /// 浏览市场（带错误信息的版本，供前端提示）。
@@ -721,6 +960,7 @@ pub async fn market_list_ex(
     query: String,
     page: u32,
 ) -> Result<Vec<MarketSkill>, String> {
+    let skillsmp_key = if source_id == "skillsmp" { market::skillsmp::access_key(&state)? } else { zeroize::Zeroizing::new(String::new()) };
     let task = {
         let cfg = state.config.lock().unwrap();
         let skills_root = cfg.skills_root.clone();
@@ -743,6 +983,9 @@ pub async fn market_list_ex(
                 }
                 "skillhub" => market::skillhub_search(&query, &skills_root, page),
                 "github" => market::github_list(&repo, &subpath, &skills_root),
+                "skills-sh" => market::skills_sh::browse(&query, &skills_root),
+                "skillsmp" => market::skillsmp::browse(&query, page, &skills_root, &skillsmp_key).map(|page|page.skills),
+                "directory" => Err("此来源是网站目录，请使用「打开目录」浏览，取得仓库地址后添加 GitHub 源安装".into()),
                 _ => Err(format!("未知源类型: {kind}")),
             }
         }
@@ -929,19 +1172,7 @@ pub async fn translate_text(state: State<'_, AppState>, text: String) -> Result<
             .map_err(|e| format!("调用翻译接口失败: {e}"))?;
         let v: serde_json::Value = serde_json::from_slice(&out.stdout)
             .map_err(|e| format!("解析翻译响应失败: {e}"))?;
-        let translated = v
-            .pointer("/responseData/translatedText")
-            .and_then(|x| x.as_str())
-            .unwrap_or("")
-            .to_string();
-        // MyMemory 出错时会把错误文本塞进 translatedText（如 MYMEMORY WARNING / QUERY LENGTH LIMIT）
-        if translated.is_empty()
-            || translated.to_uppercase().contains("MYMEMORY")
-            || translated.to_uppercase().contains("WARNING")
-        {
-            return Err("翻译服务暂不可用".into());
-        }
-        Ok(translated)
+        translation_from_response(&v)
     })
     .await
     .map_err(|e| format!("翻译任务异常: {e}"))
@@ -950,6 +1181,36 @@ pub async fn translate_text(state: State<'_, AppState>, text: String) -> Result<
         let _ = translation_cache_put(&state, &cache_key, t);
     }
     task
+}
+
+// MyMemory 可能把长度限制/额度错误放在 translatedText 中，不能当译文缓存。
+fn translation_text_is_valid(text: &str) -> bool {
+    let upper = text.trim().to_ascii_uppercase();
+    !upper.is_empty()
+        && !upper.contains("MYMEMORY")
+        && !upper.contains("WARNING")
+        && !upper.contains("QUERY LENGTH LIMIT")
+        && !upper.contains("YOU USED ALL AVAILABLE FREE TRANSLATIONS")
+}
+
+fn translation_from_response(value: &serde_json::Value) -> Result<String, String> {
+    let translated = value
+        .pointer("/responseData/translatedText")
+        .and_then(|text| text.as_str())
+        .unwrap_or("");
+    let status = value.get("responseStatus").and_then(|status| {
+        status.as_u64().or_else(|| status.as_str()?.parse::<u64>().ok())
+    });
+    if status == Some(200) && translation_text_is_valid(translated) {
+        return Ok(translated.to_string());
+    }
+    let detail = value
+        .get("responseDetails")
+        .and_then(|detail| detail.as_str())
+        .filter(|detail| !detail.trim().is_empty())
+        .or_else(|| (!translated.trim().is_empty()).then_some(translated))
+        .unwrap_or("响应状态或译文无效");
+    Err(format!("翻译服务暂不可用: {detail}"))
 }
 
 fn translation_cache_path(state: &State<'_, AppState>) -> Option<std::path::PathBuf> {
@@ -965,7 +1226,7 @@ fn translation_cache_get(state: &State<'_, AppState>, key: &str) -> Option<Strin
     let path = translation_cache_path(state)?;
     let content = std::fs::read_to_string(path).ok()?;
     let map: std::collections::HashMap<String, String> = serde_json::from_str(&content).ok()?;
-    map.get(key).cloned()
+    map.get(key).filter(|text| translation_text_is_valid(text)).cloned()
 }
 
 fn translation_cache_put(state: &State<'_, AppState>, key: &str, val: &str) -> Result<(), String> {
@@ -1105,10 +1366,20 @@ pub async fn token_stats(state: State<'_, AppState>) -> Result<Vec<AgentTokenSta
         agent_policy::active_config(&full, state.inventory.lock().unwrap().as_ref())
     };
     tauri::async_runtime::spawn_blocking(move || {
+        // 仅当存在失效的旧分类 key 时才扫描全库建立 basename 索引。
+        let stale = cfg.agents.iter().any(|agent| {
+            cfg.agent_configs
+                .get(&agent.id)
+                .map(|c| c.enabled_skills.iter().any(|key| {
+                    scan::resolve_skill_target(&cfg.skills_root, key).is_none()
+                }))
+                .unwrap_or(false)
+        });
+        let index = stale.then(|| tokens::skill_index(&cfg.skills_root));
         Ok(cfg
             .agents
             .iter()
-            .map(|a| tokens::agent_token_stats(a, &cfg))
+            .map(|a| tokens::agent_token_stats_with_index(a, &cfg, index.as_ref()))
             .collect())
     })
     .await
@@ -1180,9 +1451,7 @@ pub fn reveal_path(path: String) -> Result<(), String> {
     if !target.is_absolute() || !target.exists() {
         return Err(format!("路径不存在: {path}"));
     }
-    let mut command = hidden_command("explorer.exe");
-    if !target.is_dir() { command.arg("/select,"); }
-    command.arg(path).spawn().map(|_| ()).map_err(|e| format!("打开资源管理器失败: {e}"))
+    native::reveal(&target)
 }
 
 /// 测试专用的干净临时目录：名字带 pid，避免并发/多进程跑测试时互相踩；
@@ -1197,6 +1466,71 @@ pub(crate) fn test_scratch(tag: &str) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn market_source_save_failure_keeps_memory_and_existing_file() {
+        let dir = test_scratch("market_source_write_failure");
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut current = AppConfig::default();
+        current.skills_root = "unchanged-library".into();
+        let mut next = current.clone();
+        next.market_sources = market::default_market_sources();
+        let blocked = dir.join("not-a-file");
+        std::fs::create_dir(&blocked).unwrap();
+        assert!(persist_market_config(&mut current, next.clone(), &blocked).is_err());
+        assert!(current.market_sources.is_empty());
+        assert_eq!(current.skills_root, "unchanged-library");
+        assert!(blocked.is_dir());
+        let file = dir.join("config.json");
+        persist_market_config(&mut current, next, &file).unwrap();
+        let saved: AppConfig = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+        assert_eq!(saved.market_sources.len(), current.market_sources.len());
+        assert_eq!(saved.skills_root, "unchanged-library");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn translation_response_requires_success_status() {
+        for status in [serde_json::json!(200), serde_json::json!("200")] {
+            assert_eq!(translation_from_response(&serde_json::json!({
+                "responseStatus": status,
+                "responseData": { "translatedText": "技能描述" }
+            })), Ok("技能描述".into()));
+        }
+        assert!(translation_from_response(&serde_json::json!({
+            "responseData": { "translatedText": "没有成功状态" }
+        })).is_err());
+        assert!(translation_from_response(&serde_json::json!({
+            "responseStatus": 200,
+            "responseData": { "translatedText": "  " }
+        })).is_err());
+    }
+
+    #[test]
+    fn translation_response_rejects_service_errors_and_keeps_detail() {
+        let error = "QUERY LENGTH LIMIT EXCEEDED. MAX ALLOWED QUERY : 500 CHARS";
+        for status in [200, 403] {
+            let result = translation_from_response(&serde_json::json!({
+                "responseStatus": status,
+                "responseData": { "translatedText": error }
+            }));
+            assert!(result.unwrap_err().contains(error));
+        }
+        let result = translation_from_response(&serde_json::json!({
+            "responseStatus": 429,
+            "responseDetails": "Daily quota exhausted",
+            "responseData": { "translatedText": "看似有效的文本也不是成功响应" }
+        }));
+        assert!(result.unwrap_err().contains("Daily quota exhausted"));
+    }
+
+    #[test]
+    fn translation_cached_text_rejects_previously_cached_errors() {
+        for text in ["", "  ", "MYMEMORY WARNING: quota exceeded", "QUERY LENGTH LIMIT EXCEEDED. MAX ALLOWED QUERY : 500 CHARS", "YOU USED ALL AVAILABLE FREE TRANSLATIONS FOR TODAY"] {
+            assert!(!translation_text_is_valid(text), "错误文本不能作为缓存命中: {text}");
+        }
+        assert!(translation_text_is_valid("用于管理 Agent 和技能的界面"));
+    }
 
     #[test]
     fn default_agents_follow_current_user() {

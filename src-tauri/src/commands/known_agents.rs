@@ -337,7 +337,7 @@ pub const KNOWN_AGENTS: &[KnownAgent] = &[
         id: "antigravity",
         name: "Google Antigravity",
         root: Root::Home,
-        rel: &[".gemini", "antigravity", "skills"],
+        rel: &[".gemini", "config", "skills"],
     },
     KnownAgent {
         id: "copilot",

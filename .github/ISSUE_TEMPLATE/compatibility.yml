@@ -1,0 +1,16 @@
+name: 平台或 Agent 兼容性 / Compatibility
+description: 提供系统、Agent 目录和实际加载证据。
+labels: [compatibility, help wanted]
+body:
+  - type: input
+    id: system
+    attributes: { label: 系统、架构、桌面环境, placeholder: Ubuntu 24.04 x64 / GNOME Wayland }
+    validations: { required: true }
+  - type: input
+    id: agent
+    attributes: { label: Agent 名称与版本 }
+    validations: { required: true }
+  - type: textarea
+    id: evidence
+    attributes: { label: 问题、脱敏路径和验证证据, description: 区分编译、部署、目标 Agent 实际读取三个阶段；可附官方文档链接。 }
+    validations: { required: true }

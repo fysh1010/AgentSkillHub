@@ -1,224 +1,216 @@
 <script setup lang="ts">
-import { onMounted, ref, watch } from "vue";
-import { store, loadAll, toast, ui } from "../store";
-import { setSkillsRoot, gitBackup, setTokenBudget, exportManifest, importManifest, latestManifest } from "../api/tauri";
-import AgentManager from "../components/AgentManager.vue";
-import BuiltinSkills from "../components/BuiltinSkills.vue";
-import SkillSync from "../components/SkillSync.vue";
-import SkillBackup from "../components/SkillBackup.vue";
+import { ref, watch } from "vue";
+import { store, loadAll, toast, ui, type SettingsTab } from "../store";
+import { prefs, type FontScale } from "../composables/usePreferences";
+import { appearanceOptions, useAppearance, type Appearance } from "../composables/useAppearance";
+import { setDefaultDeployMode, setTrayEnabled } from "../api/tauri";
+import { openUpdateLink } from "../api/maintenance";
 import UpdateSettings from "../components/UpdateSettings.vue";
 import pkg from "../../package.json";
-const tabs = [{id:"agents",name:"Agent 工具"},{id:"builtin",name:"工具技能"},{id:"general",name:"通用设置"},{id:"data",name:"数据与备份"}];
-const root = ref(store.config?.skills_root || "");
-watch(() => store.config?.skills_root, (value, previous) => {
-  if (!root.value || root.value === previous) root.value = value || "";
-});
-const backing = ref(false);
-const backupMsg = ref("");
-const backupMsgOut = ref("");
-const backupOk = ref(false);
 
-async function doBackup() {
-  if (backing.value) return;
-  backing.value = true;
-  backupMsgOut.value = "";
-  try {
-    const out = await gitBackup(backupMsg.value);
-    backupOk.value = true;
-    backupMsgOut.value = `✅ ${out}`;
-    backupMsg.value = "";
-  } catch (e) {
-    backupOk.value = false;
-    backupMsgOut.value = String(e);
-  } finally {
-    backing.value = false;
-  }
+const REPO_URL = "https://github.com/fysh1010/AgentSkillHub";
+const tabs: { id: SettingsTab; name: string }[] = [
+  { id: "general", name: "通用" },
+  { id: "about", name: "关于" },
+];
+watch(() => ui.settingsTab, tab => {
+  try { localStorage.setItem("ash.settingsTab", tab); } catch { /* 本地存储不可用时忽略。 */ }
+}, { immediate: true });
+
+const { appearance, setAppearance } = useAppearance();
+function chooseAppearance(event: Event) {
+  setAppearance((event.target as HTMLSelectElement).value as Appearance);
+}
+function themeKeydown(event: KeyboardEvent, index: number) {
+  const last = appearanceOptions.length - 1;
+  let next: number;
+  if (event.key === 'ArrowRight' || event.key === 'ArrowDown') next = (index + 1) % appearanceOptions.length;
+  else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') next = (index + last) % appearanceOptions.length;
+  else if (event.key === 'Home') next = 0;
+  else if (event.key === 'End') next = last;
+  else return;
+  event.preventDefault();
+  setAppearance(appearanceOptions[next].id);
+  (event.currentTarget as HTMLElement).parentElement?.querySelector<HTMLElement>(`[data-theme="${appearanceOptions[next].id}"]`)?.focus();
 }
 
-async function saveRoot() {
-  if (!root.value.trim()) {
-    toast("技能库目录不能为空", "error");
-    return;
-  }
+const deployModeSaving = ref(false);
+async function chooseDefaultDeployMode(mode: "junction" | "copy") {
+  if (deployModeSaving.value || (store.config?.default_deploy_mode || "junction") === mode) return;
+  deployModeSaving.value = true;
   try {
-    await setSkillsRoot(root.value.trim());
-    await loadAll();
-    toast("技能库目录已更新", "success");
-  } catch (e) {
-    toast(String(e), "error");
-  }
+    await setDefaultDeployMode(mode);
+    await loadAll(true);
+    toast(mode === "copy" ? "默认部署方式已设为「直接复制」" : "默认部署方式已设为「软连接（Junction）」", "success");
+  } catch (e) { toast(String(e), "error"); } finally { deployModeSaving.value = false; }
 }
 
-const budget = ref<number>(store.config?.token_budget || 8000);
-
-async function doSetBudget() {
-  const v = Number(budget.value);
-  if (!Number.isFinite(v) || v < 1000) {
-    toast("预算不能低于 1000 tokens", "error");
-    return;
-  }
+// ---------- 外观 / 托盘 ----------
+const fontScales: { id: FontScale; name: string }[] = [
+  { id: "small", name: "小" }, { id: "normal", name: "标准" }, { id: "large", name: "大" },
+];
+const traySaving = ref(false);
+async function toggleTray() {
+  if (traySaving.value) return;
+  traySaving.value = true;
   try {
-    store.config = await setTokenBudget(v);
-    toast(`上下文预算已设为 ${v} tokens`, "success");
-  } catch (e) {
-    toast(String(e), "error");
-  }
+    store.config = await setTrayEnabled(store.config?.tray_enabled === false);
+    toast(store.config?.tray_enabled === false ? "已关闭系统托盘图标" : "已启用系统托盘图标", "success");
+  } catch (e) { toast(String(e), "error"); } finally { traySaving.value = false; }
 }
 
-// ---------- 环境清单导出/导入 ----------
-
-const exportMsg = ref("");
-const manifestPath = ref("");
-const importMsg = ref("");
-const missingSkills = ref(0);
-const exporting = ref(false);
-const importing = ref(false);
-
-async function doExport() {
-  if (exporting.value) return;
-  exporting.value = true;
-  exportMsg.value = "";
-  try {
-    const path = await exportManifest();
-    exportMsg.value = `清单已导出：${path}`;
-    toast("环境清单已导出", "success");
-  } catch (e) {
-    toast(String(e), "error");
-    exportMsg.value = String(e);
-  } finally { exporting.value = false; }
+async function openRepo() {
+  try { await openUpdateLink(REPO_URL); } catch (e) { toast(String(e), "error"); }
 }
-
-async function doImport() {
-  if (importing.value) return;
-  if (!manifestPath.value.trim()) {
-    toast("请输入清单文件路径", "error");
-    return;
-  }
-  if (!confirm("导入清单将覆盖已允许配置的 Agent 的技能分配关系，是否继续？")) return;
-  importMsg.value = "";
-  importing.value = true;
-  try {
-    const r = await importManifest(manifestPath.value.trim());
-    if (r.ok) {
-      await loadAll();
-      missingSkills.value = r.missing_skills;
-      importMsg.value = `✅ ${r.message}${r.missing_skills > 0 ? `（${r.missing_skills} 条指向缺失技能，将显示为已失效）` : ""}`;
-      toast("清单已导入", "success");
-    } else {
-      toast("导入失败：请确保路径正确", "error");
-    }
-  } catch (e) {
-    toast(String(e), "error");
-    importMsg.value = `❌ ${e}`;
-  } finally { importing.value = false; }
-}
-
-async function loadLatestManifest() {
-  try {
-    const p = await latestManifest();
-    if (p) manifestPath.value = p;
-  } catch { /* 无清单是正常情况 */ }
-}
-
-onMounted(loadLatestManifest);
 </script>
+
 <template>
   <div class="settings">
-    <header class="page-head"><div><h1>设置</h1><p class="sub">发现本机工具，决定哪些 Agent 可以由这里管理。</p></div></header>
-    <nav class="settings-tabs" aria-label="设置分类"><button v-for="tab in tabs" :key="tab.id" :class="{active:ui.settingsTab === tab.id}" @click="ui.settingsTab = tab.id">{{ tab.name }}</button></nav>
-    <AgentManager v-if="ui.settingsTab === 'agents'" />
-    <BuiltinSkills v-else-if="ui.settingsTab === 'builtin'" />
-    <div v-else-if="ui.settingsTab === 'general'" class="settings-section">
-    <!-- 技能库 -->
-    <section class="card block">
-      <div class="block-head">
-        <h3>技能库根目录</h3>
-        <span class="badge blue">可自定义</span>
-      </div>
-      <p class="block-desc">所有技能的存放根目录。工具从这里扫描 SKILL.md，并按此目录部署链接。</p>
-      <div class="row">
-        <input v-model="root" class="input" placeholder="技能库的绝对路径，默认跟随当前用户目录" />
-        <button class="btn primary" @click="saveRoot()">保存并重新扫描</button>
-      </div>
-      <div class="hint">当前技能数：{{ store.skills.length }} ｜ 技能库：{{ store.config?.skills_root }}</div>
-    </section>
+    <header class="page-head">
+      <div><h1>设置</h1><p class="sub">外观、默认部署方式与应用信息；Agent 工具与路径在「Agents」页管理。</p></div>
+    </header>
+    <nav class="settings-tabs" aria-label="设置分类">
+      <button v-for="tab in tabs" :key="tab.id" :class="{ active: ui.settingsTab === tab.id }" @click="ui.settingsTab = tab.id">{{ tab.name }}</button>
+    </nav>
 
-    <!-- 上下文预算 -->
-    <section class="card block">
+    <section v-if="ui.settingsTab === 'general'" class="card block theme-gallery" aria-labelledby="theme-gallery-title">
       <div class="block-head">
-        <h3>上下文预算</h3>
-        <button class="btn primary" :disabled="!budget" @click="doSetBudget()">保存</button>
+        <div><h3 id="theme-gallery-title">主题风格</h3><p class="theme-hint">选择后立即应用，并在下次启动时保留。</p></div>
+        <select id="settings-appearance" class="input theme-select" :value="appearance" aria-label="界面主题" @change="chooseAppearance">
+          <option v-for="option in appearanceOptions" :key="option.id" :value="option.id">{{ option.name }}</option>
+        </select>
       </div>
-      <p class="block-desc">
-        每个 Agent 启用技能的 SKILL.md frontmatter（name + description）会常驻上下文，建议控制在 8000 tokens 以内。
-      </p>
-      <div class="row">
-        <input
-          v-model.number="budget"
-          type="number"
-          min="1000"
-          step="500"
-          class="input"
-          style="width: 160px"
-          placeholder="8000"
-        />
-        <span style="color: var(--muted); font-size: 12.5px; align-self: center">
-          当前 Agent 常驻上下文上限（tokens，≥1000）
-        </span>
-      </div>
-    </section>
-
-<UpdateSettings />
-<section class="card block"><h3>关于 AgentSkillHub</h3><p class="block-desc">v{{ pkg.version }} · 本地技能管理。路径跟随当前用户，统一使用黑白或蓝白配色。</p></section>
-    </div><div v-else class="settings-section">
-    <SkillBackup />
-    <SkillSync />
-    <!-- Git 备份 -->
-    <section class="card block">
-      <div class="block-head">
-        <h3>技能库 Git 备份</h3>
-        <button class="btn primary" :disabled="backing" @click="doBackup()">
-          {{ backing ? "备份中…" : "立即备份快照" }}
+      <div class="theme-grid" role="radiogroup" aria-label="选择主题风格">
+        <button v-for="(option, index) in appearanceOptions" :key="option.id" class="theme-option" :class="{ active: appearance === option.id }" :data-theme="option.id" type="button" role="radio" :aria-checked="appearance === option.id" :tabindex="appearance === option.id ? 0 : -1" @click="setAppearance(option.id)" @keydown="themeKeydown($event, index)">
+          <span class="theme-sample" :data-appearance="option.id" aria-hidden="true">
+            <span class="sample-sidebar"><i></i><i></i><i></i></span>
+            <span class="sample-main"><span class="sample-heading"></span><span class="sample-cards"><i></i><i></i></span><span class="sample-list"><i></i><i></i></span><span class="sample-action"></span></span>
+          </span>
+          <span class="theme-name">{{ option.name }}<span class="theme-check" aria-hidden="true">{{ appearance === option.id ? '✓' : '' }}</span></span>
+          <span class="theme-description">{{ option.description }}</span>
         </button>
       </div>
-      <p class="block-desc">
-        把技能库当前状态提交到本地 Git 仓库（{{ store.config?.skills_root }}，无仓库时自动初始化）。
-        删错 / 改坏技能后可随时用 git 回滚到任意快照。
-      </p>
-      <input
-        v-model="backupMsg"
-        class="input"
-        style="margin-bottom: 8px"
-        placeholder="快照说明（可选，如：更新 xxx 前备份）"
-      />
-      <div v-if="backupMsgOut" class="hint" :class="backupOk ? 'green' : ''">{{ backupMsgOut }}</div>
     </section>
 
-    <!-- 环境清单 -->
-    <section class="card block">
-      <div class="block-head">
-        <h3>环境清单</h3>
-        <div style="display: flex; gap: 8px">
-          <button class="btn primary" :disabled="exporting" @click="doExport">导出清单</button>
+    <!-- 通用 -->
+    <div v-if="ui.settingsTab === 'general'" class="settings-section">
+      <section class="card block appearance-card">
+        <div class="block-head">
+          <h3>外观与体验</h3>
         </div>
-      </div>
-      <p class="block-desc">
-        把当前「技能库配置 + Agent 分配 + 收藏标签」导出为 JSON 清单，可在新机器或重装后一键恢复。
-        不含技能文件内容与审计日志；导入只覆盖已允许配置的 Agent；新工具需在本机确认并开启。
-      </p>
-      <div v-if="exportMsg" class="hint" :class="exportMsg.startsWith('✅') ? 'green' : ''" style="word-break: break-all">{{ exportMsg }}</div>
-      <div class="row" style="margin-top: 12px">
-        <input v-model="manifestPath" class="input" placeholder="清单文件路径" />
-        <button class="btn"  @click="loadLatestManifest()">探测最新</button>
-        <button class="btn primary" :disabled="importing" @click="doImport()">校验并导入</button>
-      </div>
-      <div v-if="importMsg" class="hint" :class="importMsg.startsWith('✅') ? 'green' : ''" style="word-break: break-all">{{ importMsg }}</div>
-    </section>
+        <div class="pref-row">
+          <div><b>界面字号</b><p>影响整个应用的字号与密度。</p></div>
+          <div class="segmented" role="radiogroup" aria-label="界面字号">
+            <button v-for="scale in fontScales" :key="scale.id" :class="{ active: prefs.fontScale === scale.id }" :aria-checked="prefs.fontScale === scale.id" @click="prefs.fontScale = scale.id">{{ scale.name }}</button>
+          </div>
+        </div>
+        <div class="pref-row">
+          <div><b>英文描述自动翻译</b><p>技能描述自动转中文；关闭可减少网络请求，完全离线使用。</p></div>
+          <label class="pref-toggle"><input v-model="prefs.autoTranslate" type="checkbox" /> 自动翻译</label>
+        </div>
+        <div class="pref-row">
+          <div><b>系统托盘图标</b><p>关闭窗口后可从托盘重新打开；关闭后不显示图标。</p></div>
+          <button class="btn" :disabled="traySaving" @click="toggleTray">{{ store.config?.tray_enabled === false ? '已关闭 · 点击开启' : '已开启 · 点击关闭' }}</button>
+        </div>
+      </section>
 
-</div></div>
+      <section class="card block">
+        <div class="block-head">
+          <h3>默认技能部署方式</h3>
+          <span class="badge blue">可按 Agent 单独覆盖</span>
+        </div>
+        <p class="block-desc">全局默认。单个 Agent 可在「Agents」页单独选择；Google 系 Agent（Gemini、Antigravity 等）可能跳过 Junction，请改用直接复制。</p>
+        <div class="mode-cards" role="radiogroup" aria-label="默认技能部署方式">
+          <button type="button" class="mode-card" role="radio" :aria-checked="(store.config?.default_deploy_mode || 'junction') === 'junction'" :class="{ active: (store.config?.default_deploy_mode || 'junction') === 'junction' }" :disabled="deployModeSaving" @click="chooseDefaultDeployMode('junction')">
+            <div class="mode-card-head"><b>软连接（Junction）</b><span class="badge green">推荐</span></div>
+            <p>零额外磁盘占用，源文件改动实时生效。大多 Windows Agent 可用。</p>
+          </button>
+          <button type="button" class="mode-card" role="radio" :aria-checked="store.config?.default_deploy_mode === 'copy'" :class="{ active: store.config?.default_deploy_mode === 'copy' }" :disabled="deployModeSaving" @click="chooseDefaultDeployMode('copy')">
+            <div class="mode-card-head"><b>直接复制（Copy）</b><span class="badge blue">兼容性最佳</span></div>
+            <p>完整复制到 Agent 目录，兼容不支持链接的工具；更新技能后需重新部署。</p>
+          </button>
+        </div>
+      </section>
+    </div>
+
+    <!-- 关于 -->
+    <div v-else class="settings-section">
+      <UpdateSettings />
+      <section class="card block about-card">
+        <div class="about-head">
+          <img src="/app-icon.svg" alt="" class="about-icon" />
+          <div><h3>AgentSkillHub</h3><p class="about-version">v{{ pkg.version }} · MIT License</p></div>
+        </div>
+        <p class="block-desc">本地 AI Agent 技能与 MCP 统一管理台。技能存放在中央仓库，按全局或项目分配给 Agent；支持软连接与直接复制。</p>
+        <div class="about-links">
+          <button class="btn" @click="openRepo">GitHub 开源仓库 ↗</button>
+          <button class="btn" @click="openRepo">开源协议：MIT ↗</button>
+        </div>
+      </section>
+    </div>
+  </div>
 </template>
+
 <style scoped>
-.settings { max-width:1200px; }.page-head { margin-bottom:24px; }.sub { color:var(--muted); font-size:13px; margin-top:6px; }
-.settings-tabs { display:flex; gap:28px; border-bottom:1px solid var(--border); margin-bottom:28px; }.settings-tabs button { padding:0 0 14px; border:0; border-bottom:2px solid transparent; background:none; color:var(--muted); font-size:13px; cursor:pointer; }.settings-tabs button.active { color:var(--text); border-color:var(--accent); font-weight:600; }
-.settings-section { max-width:980px; }.block { margin-bottom:18px; }.block-head { display:flex; align-items:center; justify-content:space-between; gap:16px; margin-bottom:8px; }.block h3 { font-size:15px; }.block-desc { color:var(--muted); font-size:12px; line-height:1.8; margin:8px 0 14px; }.row { display:flex; gap:10px; }.row .input { flex:1; min-width:0; }.hint { color:var(--faint); font-size:12px; margin-top:12px; }.hint.green { color:var(--green); }
+.settings { width: 100%; min-width: 0; container-type: inline-size; }
+.page-head { margin-bottom: 24px; }
+h1 { font-size: 26px; font-weight: 700; }
+.sub { color: var(--muted); font-size: 12.5px; margin-top: 3px; }
+.settings-tabs { display: flex; gap: 28px; border-bottom: 1px solid var(--border); margin-bottom: 26px; }
+.settings-tabs button { padding: 0 0 13px; border: 0; border-bottom: 2.5px solid transparent; background: none; color: var(--muted); font-size: 13.5px; cursor: pointer; transition: color 0.15s; }
+.settings-tabs button:hover { color: var(--text); }
+.settings-tabs button.active { color: var(--text); border-color: var(--accent); font-weight: 650; }
+.settings-section { width: 100%; min-width: 0; }
+.block { margin-bottom: 18px; min-width: 0; }
+.block-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px 16px; margin-bottom: 8px; }
+.block h3 { font-size: 15px; }
+.block-desc { color: var(--muted); font-size: 12px; line-height: 1.8; margin: 8px 0 14px; }
+.theme-select { width: 156px; max-width: 100%; padding: 6px 10px; font-size: 12px; }
+.theme-hint { color: var(--muted); font-size: 11.5px; margin-top: 3px; }
+.theme-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; margin-top: 16px; }
+.theme-option { display: flex; flex-direction: column; min-width: 0; padding: 7px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--panel-solid); color: var(--text); text-align: left; cursor: pointer; font: inherit; transition: border-color .15s, box-shadow .15s; }
+.theme-option:hover { border-color: var(--accent); box-shadow: var(--shadow-sm); }
+.theme-option.active { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.theme-option:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.theme-name { display: flex; justify-content: space-between; align-items: center; gap: 5px; padding: 8px 3px 1px; font-size: 12px; font-weight: 600; }
+.theme-check { color: var(--accent); min-width: 14px; }
+.theme-description { padding: 1px 3px 3px; color: var(--muted); font-size: 10.5px; line-height: 1.6; }
+.theme-sample { display: flex; height: 86px; width: 100%; overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg); background-image: var(--bg-mesh); }
+.sample-sidebar { display: flex; flex-direction: column; gap: 5px; width: 24%; padding: 12px 6px; background: var(--sidebar-bg); border-right: 1px solid var(--border); }
+.sample-sidebar i { height: 5px; border-radius: 2px; background: var(--border); }
+.sample-sidebar i:first-child { background: var(--accent); }
+.sample-main { display: flex; flex-direction: column; flex: 1; min-width: 0; padding: 9px; gap: 6px; }
+.sample-heading { width: 34%; height: 4px; border-radius: 1px; background: var(--text); }
+.sample-cards { display: flex; gap: 6px; }
+.sample-cards i { flex: 1; height: 20px; border: 1px solid var(--border); border-radius: min(var(--radius), 8px); background: var(--panel); box-shadow: var(--shadow-sm); }
+.sample-list { display: flex; flex-direction: column; gap: 5px; padding: 5px; border: 1px solid var(--border-soft); border-radius: min(var(--radius), 6px); background: var(--panel); }
+.sample-list i { height: 2px; width: 75%; background: var(--border); }
+.sample-action { align-self: flex-end; width: 25%; height: 6px; border-radius: 2px; background: var(--grad); }
+.pref-toggle { display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--muted); cursor: pointer; }
+.pref-toggle input { accent-color: var(--accent); width: 15px; height: 15px; }
+.pref-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px 20px; padding: 13px 0; border-top: 1px solid var(--border-soft); }
+.pref-row > div:first-child { flex: 1 1 220px; min-width: 0; }
+.pref-row:first-of-type { border-top: 0; }
+.pref-row b { font-size: 13px; font-weight: 600; }
+.pref-row p { margin: 4px 0 0; color: var(--muted); font-size: 11.5px; line-height: 1.65; }
+.segmented { display: inline-flex; padding: 3px; border: 1px solid var(--border); border-radius: 9px; background: var(--bg-soft); flex-shrink: 0; }
+.segmented button { padding: 5px 14px; border: 0; border-radius: 6px; background: none; color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; }
+.segmented button.active { background: var(--panel-solid); color: var(--text); font-weight: 600; box-shadow: var(--shadow-sm); }
+.mode-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.mode-card { text-align: left; padding: 14px 16px; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--panel-2); color: var(--text); cursor: pointer; transition: border-color 0.16s, background-color 0.16s, box-shadow 0.16s, transform 0.14s; box-shadow: var(--glass-highlight); }
+.mode-card:hover:not(:disabled) { border-color: var(--accent); transform: translateY(-1px); }
+.mode-card.active { border-color: var(--accent); background: var(--nav-active-bg); box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 42%, transparent), var(--shadow-sm), var(--glass-highlight); }
+.mode-card:disabled { opacity: 0.65; cursor: wait; }
+.mode-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; font-size: 13px; }
+.mode-card p { margin: 0; color: var(--muted); font-size: 11.5px; line-height: 1.65; }
+.about-head { display: flex; align-items: center; gap: 14px; margin-bottom: 10px; }
+.about-icon { width: 44px; height: 44px; border-radius: 12px; box-shadow: var(--shadow-sm); }
+.about-version { margin: 4px 0 0; color: var(--faint); font-size: 11.5px; }
+.about-links { display: flex; gap: 10px; flex-wrap: wrap; }
+@container (min-width: 1180px) {
+  .settings-section { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; align-items: start; }
+  .settings-section > .block, .settings-section :deep(.updates-card) { min-width: 0; margin-bottom: 0; }
+}
+@container (max-width: 780px) { .theme-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 720px) { .mode-cards { grid-template-columns: 1fr; } .pref-row { align-items: flex-start; flex-direction: column; gap: 10px; } .pref-row > div:first-child { flex: none; } }
 </style>
