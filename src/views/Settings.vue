@@ -3,10 +3,20 @@ import { ref, watch } from "vue";
 import { store, loadAll, toast, ui, type SettingsTab } from "../store";
 import { prefs, type FontScale } from "../composables/usePreferences";
 import { appearanceOptions, useAppearance, type Appearance } from "../composables/useAppearance";
-import { setDefaultDeployMode, setTrayEnabled } from "../api/tauri";
-import { openUpdateLink } from "../api/maintenance";
+import { openMarketLink, setDefaultDeployMode, setTrayEnabled } from "../api/tauri";
 import UpdateSettings from "../components/UpdateSettings.vue";
 import pkg from "../../package.json";
+import projectLicense from "../../LICENSE?raw";
+import thirdPartyNotices from "../../THIRD_PARTY_NOTICES.md?raw";
+import dependencyLicenses from "../../THIRD_PARTY_LICENSES.txt?raw";
+import lobeLicense from "../../public/agent-icons/LICENSE.lobe-icons?raw";
+import magpieLicense from "../../public/agent-icons/LICENSE.magpie?raw";
+
+const licenseText = [projectLicense, thirdPartyNotices, lobeLicense, magpieLicense, dependencyLicenses].join("\n\n");
+const licenseOpen = ref(false);
+function toggleLicenseDetails(event: Event) {
+  licenseOpen.value = (event.target as HTMLDetailsElement).open;
+}
 
 const REPO_URL = "https://github.com/fysh1010/AgentSkillHub";
 const tabs: { id: SettingsTab; name: string }[] = [
@@ -59,8 +69,8 @@ async function toggleTray() {
   } catch (e) { toast(String(e), "error"); } finally { traySaving.value = false; }
 }
 
-async function openRepo() {
-  try { await openUpdateLink(REPO_URL); } catch (e) { toast(String(e), "error"); }
+async function openProjectPage(path = "") {
+  try { await openMarketLink(REPO_URL + path); } catch (e) { toast(String(e), "error"); }
 }
 </script>
 
@@ -143,9 +153,14 @@ async function openRepo() {
         </div>
         <p class="block-desc">本地 AI Agent 技能与 MCP 统一管理台。技能存放在中央仓库，按全局或项目分配给 Agent；支持软连接与直接复制。</p>
         <div class="about-links">
-          <button class="btn" @click="openRepo">GitHub 开源仓库 ↗</button>
-          <button class="btn" @click="openRepo">开源协议：MIT ↗</button>
+          <button class="btn" @click="openProjectPage()">GitHub 开源仓库 ↗</button>
+          <button class="btn" @click="openProjectPage('/blob/main/LICENSE')">开源协议：MIT ↗</button>
+          <button class="btn" @click="openProjectPage('/blob/main/COPYRIGHT.md')">版权与资源来源 ↗</button>
         </div>
+        <details class="license-notices" @toggle="toggleLicenseDetails">
+          <summary>开源许可与第三方声明（离线）</summary>
+          <pre v-if="licenseOpen">{{ licenseText }}</pre>
+        </details>
       </section>
     </div>
   </div>
@@ -165,6 +180,9 @@ h1 { font-size: 26px; font-weight: 700; }
 .block-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px 16px; margin-bottom: 8px; }
 .block h3 { font-size: 15px; }
 .block-desc { color: var(--muted); font-size: 12px; line-height: 1.8; margin: 8px 0 14px; }
+.license-notices { margin-top: 16px; color: var(--muted); font-size: 12px; }
+.license-notices summary { cursor: pointer; color: var(--text); padding: 6px 0; }
+.license-notices pre { max-height: 320px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding: 12px; background: var(--bg-soft); border: 1px solid var(--border); border-radius: var(--radius); font-size: 11px; line-height: 1.6; }
 .theme-select { width: 156px; max-width: 100%; padding: 6px 10px; font-size: 12px; }
 .theme-hint { color: var(--muted); font-size: 11.5px; margin-top: 3px; }
 .theme-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; margin-top: 16px; }

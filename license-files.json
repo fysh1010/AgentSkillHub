@@ -1,0 +1,10 @@
+{
+  "LICENSE.txt": "LICENSE",
+  "COPYRIGHT.md": "COPYRIGHT.md",
+  "THIRD_PARTY_NOTICES.md": "THIRD_PARTY_NOTICES.md",
+  "THIRD_PARTY_LICENSES.txt": "THIRD_PARTY_LICENSES.txt",
+  "LICENSE.lobe-icons": "public/agent-icons/LICENSE.lobe-icons",
+  "LICENSE.magpie": "public/agent-icons/LICENSE.magpie",
+  "ASSET_SOURCES.json": "docs/ASSET_SOURCES.json",
+  "DEPENDENCIES.json": "docs/DEPENDENCIES.json"
+}

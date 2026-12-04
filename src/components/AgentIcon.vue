@@ -11,9 +11,6 @@ const icons: Record<string, string> = {
   kimi: "kimi.svg", openclaw: "openclaw.svg", clawdbot: "openclaw.svg", factory: "factory.svg",
   droid: "factory.svg", goose: "goose.svg", doubao: "doubao-color.svg", grok: "grok.svg",
   zcode: "zcode.png", hermes: "hermes.svg",
-  lingma: "lingma.png",
-  marvis: "marvis.png",
-  "meituan-catpaw": "catpaw.png",
 };
 const src = computed(() => {
   const id = props.id.toLowerCase();

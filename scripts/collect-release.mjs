@@ -10,8 +10,8 @@ async function walk(dir) {
   return (await Promise.all(entries.map(entry => entry.isDirectory() ? walk(path.join(dir, entry.name)) : [path.join(dir, entry.name)]))).flat();
 }
 if (process.argv[2] === '--checksums') {
-  const names = (await readdir(output)).filter(name => !name.endsWith('.txt')).sort();
-  for (const label of ['windows-x64-portable', 'windows-x64-setup', 'macos-arm64', 'macos-x64', 'linux-x64']) {
+  const names = (await readdir(output)).filter(name => name !== 'SHA256SUMS.txt').sort();
+  for (const label of ['windows-x64-portable', 'windows-x64-setup', 'macos-arm64', 'macos-x64', 'linux-x64', 'licenses']) {
     if (!names.some(name => name.includes(label))) throw new Error(`Missing release platform: ${label}`);
   }
   const checksums = [];
@@ -21,6 +21,22 @@ if (process.argv[2] === '--checksums') {
 } else {
   const [target, label] = process.argv.slice(2);
   if (!target || !label) throw new Error('Usage: collect-release.mjs <target> <platform-label>');
+  const releaseRoot = path.join('src-tauri/target', target, 'release');
+  const noticeFiles = JSON.parse(await readFile('license-files.json', 'utf8'));
+  const installedFiles = [
+    ...await walk(path.join(releaseRoot, 'licenses')),
+    ...await walk(path.join(releaseRoot, 'bundle')),
+  ];
+  const noticeDirectories = [...new Set(installedFiles.filter(file => file.endsWith(path.join('licenses', 'DEPENDENCIES.json'))).map(file => path.dirname(file)))];
+  if (!noticeDirectories.length) throw new Error('Built desktop application has no licenses directory');
+  for (const directory of noticeDirectories) {
+    for (const [name, source] of Object.entries(noticeFiles)) {
+      const actual = await readFile(path.join(directory, name));
+      const expected = await readFile(source);
+      if (!actual.equals(expected)) throw new Error(`Bundled license differs from source: ${directory}/${name}`);
+    }
+    console.log(`Verified ${Object.keys(noticeFiles).length} rights files in ${directory}`);
+  }
   const bundles = await walk(path.join('src-tauri/target', target, 'release/bundle'));
   const extensions = label.startsWith('windows') ? ['.exe'] : label.startsWith('macos') ? ['.dmg'] : ['.deb', '.AppImage'];
   for (const extension of extensions) {

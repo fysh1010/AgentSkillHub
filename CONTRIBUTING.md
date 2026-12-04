@@ -26,6 +26,8 @@ npm run tauri -- dev
 - 网络探测只做 MCP 握手和工具清单，不执行业务工具。系统/内置来源保持只读。
 - 新平台行为需要相应平台的测试证据，不能只凭编译成功宣布完整兼容。
 - 界面变更附截图；不要提交用户名、真实路径、令牌、个人配置或私有仓库数据。
+- 第三方代码或图片须注明固定来源、版本、适用许可和修改情况，保留版权与 NOTICE；官网可下载、公开仓库或学习用途不能单独作为授权证明。不明确时使用自己编写的实现或文字占位。
+- 修改依赖时同步更新 `docs/DEPENDENCIES.json` 与 `THIRD_PARTY_LICENSES.txt`，修改图标时同步 `docs/ASSET_SOURCES.json`。发行包必须保留 `license-files.json` 列出的许可文件。
 
 ## 提交 PR
 
@@ -35,5 +37,7 @@ npm run tauri -- dev
 4. 维护者可使用 squash merge；不要求贡献者提供发布权限或长期承诺。
 
 提交贡献表示你同意按项目 MIT 许可发布相应代码；请确认代码和图片的使用权。第三方品牌资源需补充来源和许可。漏洞不要公开发完整利用过程，见 [SECURITY.md](SECURITY.md)。
+
+此约定不要求转让你的著作权，也不会改变第三方材料原有的许可。提交者确认自己有权作出相应授权，未经权利人许可不得提交雇主、客户或第三方的保密与受限内容。具体规则和权利反馈方式见 [COPYRIGHT.md](COPYRIGHT.md)。
 
 We welcome small, reviewable pull requests. Please describe the problem and final behavior, include relevant validation, and keep user data out of fixtures and screenshots. Platform claims need platform evidence. Contributions are distributed under the MIT license.

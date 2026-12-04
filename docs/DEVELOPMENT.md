@@ -22,7 +22,7 @@ npm run tauri -- dev
 npm run tauri -- build --ci -- --locked
 ```
 
-`npm run check` 检查三个版本声明一致、Vue/TypeScript 类型、命令解析、分类、Agent 状态、Markdown 和翻译队列。生产构建不等于自动类型检查。不要在普通清理任务全局安装/升级工具链。
+`npm run check` 检查版本声明一致、Vue/TypeScript 类型、命令解析、分类、Agent 状态、Markdown、翻译队列，以及文档链接、资源来源、依赖许可清单和安装包声明配置。生产构建不等于自动类型检查。不要在普通清理任务全局安装/升级工具链。
 
 ## 目录结构
 
@@ -61,6 +61,18 @@ node scripts/verify-mcp.mjs --build --offline
 
 版本同时修改 `package.json`、`package-lock.json`、Cargo 包/锁、Tauri 配置，并写 `docs/releases/vX.Y.Z.md`。标签 `vX.Y.Z` 触发三个系统的原生 runner，包含 Windows x64、macOS ARM64/x64、Linux x64。所有目标成功后才发布 Release。
 
-Windows 发布 NSIS 安装包与校验过的单 EXE 便携 ZIP，macOS 发布两个 DMG，Linux 发布 DEB/AppImage。`scripts/collect-release.mjs` 汇总并生成 SHA-256；GitHub Release 资产不进源码仓库。签名和 Apple 公证目前未配置，不能写成已认证。
+Windows 发布 NSIS 安装包与便携 ZIP（EXE 加 `licenses` 目录），macOS 发布两个 DMG，Linux 发布 DEB/AppImage。所有安装包携带同一套版权与依赖声明，Release 另附 `*-licenses.zip`。`license-files.json` 是声明文件清单，修改时同步 Tauri resources；便携打包脚本逐文件校验 SHA-256。`scripts/collect-release.mjs` 汇总并生成 SHA-256；GitHub Release 资产不进源码仓库。签名和 Apple 公证目前未配置，不能写成已认证。
+
+### 依赖与版权材料
+
+修改锁文件或图标后，必须同步许可记录。已提交的许可全文允许普通 CI 离线检查；重新生成需要下载锁定的各平台 Cargo 源包和安装 npm 依赖：
+
+```bash
+cargo metadata --manifest-path src-tauri/Cargo.toml --locked --format-version 1 > cargo-metadata.json
+python scripts/generate-license-notices.py --metadata cargo-metadata.json
+npm run check
+```
+
+PowerShell 5.1 重定向可能生成 UTF-16，请使用 PowerShell 7 或显式 UTF-8 输出。生成器仅读取包源文件，不运行依赖代码或构建脚本。缺少许可全文时会停止；人工核对固定上游来源后，才将补充文件和出处加入 `licenses/overrides.json`。不要凭依赖名推断许可，不删除上游版权和 NOTICE。资产要求逐文件固定上游提交并记录哈希；未确认授权使用文字占位。
 
 普通 PR CI 使用只读权限；只有标签发布任务可写 Release。自动 CI 不能证明每个桌面/Agent 的实际使用成功，应记录平台验证边界。

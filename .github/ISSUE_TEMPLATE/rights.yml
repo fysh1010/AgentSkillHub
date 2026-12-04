@@ -1,0 +1,27 @@
+name: 版权与资源来源 / Rights and attribution
+description: 反馈具体文件的版权、许可、署名或商标问题。
+title: "[版权] "
+labels: [rights]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        请只提交可公开的信息。不要上传身份证件、住址、签名扫描件或其他敏感证明；需要私下材料时，先请求维护者提供私密沟通方式。请勿使用此表单公开报告安全漏洞。
+  - type: input
+    id: resource
+    attributes:
+      label: 涉及的资源
+      description: 仓库文件路径、Release 文件名或界面位置。
+    validations: { required: true }
+  - type: textarea
+    id: basis
+    attributes:
+      label: 公开的权利或许可依据
+      description: 原始来源、许可链接、权利人或代理关系的可公开说明，以及具体疑问。
+    validations: { required: true }
+  - type: textarea
+    id: request
+    attributes:
+      label: 希望采取的措施
+      description: 例如补充署名、核对授权、替换或移除资源。
+    validations: { required: true }

@@ -1,0 +1,9 @@
+* text=auto eol=lf
+*.ps1 text eol=crlf
+*.png binary
+*.ico binary
+*.icns binary
+*.zip binary
+# Keep the formatting of verbatim upstream notices.
+licenses/** -whitespace
+THIRD_PARTY_LICENSES.txt -whitespace

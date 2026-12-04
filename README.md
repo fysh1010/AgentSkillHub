@@ -11,7 +11,7 @@ Skills · MCP · 项目工作区 · 技能市场 · 加密备份
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Contributions welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
 
-[下载](https://github.com/fysh1010/AgentSkillHub/releases/latest) · [使用指南](docs/USAGE.md) · [English](README.en.md) · [参与维护](CONTRIBUTING.md) · [交流讨论](https://github.com/fysh1010/AgentSkillHub/discussions)
+[下载](https://github.com/fysh1010/AgentSkillHub/releases/latest) · [使用指南](docs/USAGE.md) · [English](README.en.md) · [参与维护](CONTRIBUTING.md) · [帮助反馈](SUPPORT.md) · [版权说明](COPYRIGHT.md)
 
 </div>
 
@@ -20,6 +20,8 @@ Skills · MCP · 项目工作区 · 技能市场 · 加密备份
 同时使用 Claude Code、Codex、Cursor、Gemini CLI 或其他 Agent 时，技能文件往往散落在多个目录，分配、更新和排查都要重复操作。AgentSkillHub 把技能集中到中央仓库，按全局或项目分配给指定 Agent，并把 MCP 配置、市场和备份放在同一个桌面界面中。
 
 这是一款本地管理工具。技能与配置保存在自己的电脑上；市场、英文描述翻译、版本检查、Git 同步和 WebDAV 会按相应操作联网。它不替代 Agent 本身，也不提供模型账号或推理服务。
+
+项目面向学习、研究与技能管理实践，按 **MIT** 开源。学习用途不替代第三方授权；MIT 允许商业使用，分发时仍须保留版权与许可声明。第三方技能、依赖和品牌标识各自适用其权利与许可，详见 [版权说明](COPYRIGHT.md)。
 
 ## 界面预览
 
@@ -52,6 +54,15 @@ macOS 包目前没有 Developer ID 签名或 Apple 公证。请遵循系统的�
 
 下载后可使用同一 Release 中的 `SHA256SUMS.txt` 校验文件。便携包不代表配置与技能文件跟随 EXE 移动；数据位置见使用指南。
 
+从 `v1.3.1` 起，便携包及安装包附带 `licenses` 目录，应用“设置 → 关于”可离线查看许可。Release 另附 `*-licenses.zip`。解压后请保留许可目录，勿只转发 EXE。
+
+<details>
+<summary>查看关于页与离线许可入口</summary>
+
+![关于页与离线许可入口](docs/images/about.png)
+
+</details>
+
 ## 快速上手
 
 1. 在侧栏底部 **中央仓库** 设置技能目录。默认是当前用户主目录下的 `.agents/skills`。
@@ -64,7 +75,7 @@ macOS 包目前没有 Developer ID 签名或 Apple 公证。请遵循系统的�
 ## 已实现功能
 
 - **技能库**：解析 `SKILL.md`、多层目录识别、两层分类展示、列表/三列/四列布局、48 项分页、搜索、收藏与标签、Markdown 预览、编辑、移动和重命名。
-- **直接分配**：常驻 Agent 品牌图标，支持单项及批量分配；Windows Junction、macOS/Linux 目录符号链接，或带托管标记的复制部署。
+- **直接分配**：常驻 Agent 识别图标，授权来源不明的图片使用文字占位；支持单项及批量分配、Windows Junction、macOS/Linux 目录符号链接，或带托管标记的复制部署。
 - **批量删除**：核对完整目录与分配影响后移入应用内回收站，清理托管关系，支持还原及部分失败重试。
 - **Agent 管理**：只读发现、逐 Agent 配置开关、自定义路径、部署差异、干跑、确认、回滚和审计。
 - **项目与场景包**：项目级分配与全局独立；把当前筛选结果保存为场景包，预览后应用。
@@ -89,6 +100,19 @@ npm run tauri -- dev
 
 生产包由三个系统的原生 CI 构建，macOS 同时生成两种架构。完整系统依赖、目录结构、原生集成验证、磁盘清理和发行流程见 [开发指南](docs/DEVELOPMENT.md)。
 
+## 文档导航
+
+| 需要做什么 | 文档 |
+| --- | --- |
+| 安装、设置技能目录、分配与恢复 | [使用指南](docs/USAGE.md) |
+| 核对系统、Agent 与 MCP 边界 | [兼容说明](docs/COMPATIBILITY.md) |
+| 构建、验证、截图与打包 | [开发指南](docs/DEVELOPMENT.md) |
+| 理解本地文件与配置的数据流 | [架构说明](docs/ARCHITECTURE.md) |
+| 查看版本变化与已发布文件 | [版本记录](CHANGELOG.md) |
+| 提问、反馈或参与维护 | [帮助反馈](SUPPORT.md)、[贡献指南](CONTRIBUTING.md) |
+| 核对授权、资源来源与依赖 | [版权说明](COPYRIGHT.md)、[第三方声明](THIRD_PARTY_NOTICES.md) |
+| 核对开源仓库配套配置 | [仓库维护检查表](docs/REPOSITORY_CHECKLIST.md) |
+
 ## 一起维护
 
 欢迎直接提交 PR，也欢迎先开 Issue / Discussion 认领任务。优先需要 macOS/Linux 实机验证、Agent 目录和 MCP 适配、Vue 界面与无障碍、自动化测试、文档与翻译方面的贡献。
@@ -112,4 +136,6 @@ npm run tauri -- dev
 
 ## 安全与许可
 
-代码采用 [MIT License](LICENSE)。品牌图标及第三方资源说明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。漏洞请通过 [Security Advisories](https://github.com/fysh1010/AgentSkillHub/security/advisories/new) 私下报告，见 [安全政策](SECURITY.md)。
+原创代码采用 [MIT License](LICENSE)，第三方版权不因本项目开源而改变。图标固定来源及哈希见 [资源清单](docs/ASSET_SOURCES.json)；依赖版本、许可与源码链接见 [依赖清单](docs/DEPENDENCIES.json)，许可全文见 [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt)。
+
+产品名称与标识仅用于说明兼容对象，不表示相应厂商授权、合作或背书，不授予商标权。市场内容和用户导入技能按其来源许可使用。权利问题请使用 [版权反馈](https://github.com/fysh1010/AgentSkillHub/issues/new?template=rights.yml)；漏洞按 [安全政策](SECURITY.md) 私下报告。完整范围见 [COPYRIGHT.md](COPYRIGHT.md)。

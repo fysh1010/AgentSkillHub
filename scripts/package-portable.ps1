@@ -21,22 +21,35 @@ New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null
 $zipPath = Join-Path ([System.IO.Path]::GetFullPath($OutputDirectory)) "AgentSkillHub-v$version-portable.zip"
 if (Test-Path -LiteralPath $zipPath) { throw "Archive already exists: $zipPath" }
 
-# The same portable package is produced locally and in CI.
+# Preserve third-party notices beside the executable in portable distributions.
+$licenseFiles = Get-Content -LiteralPath (Join-Path $projectRoot "license-files.json") -Raw -Encoding utf8 | ConvertFrom-Json
+$archiveFiles = @{ "AgentSkillHub.exe" = $program.FullName }
+foreach ($license in $licenseFiles.PSObject.Properties) {
+    $licenseSource = Join-Path $projectRoot $license.Value
+    if (-not (Test-Path -LiteralPath $licenseSource -PathType Leaf)) { throw "Missing license source: $($license.Value)" }
+    $archiveFiles["licenses/$($license.Name)"] = $licenseSource
+}
 $archive = [System.IO.Compression.ZipFile]::Open($zipPath, [System.IO.Compression.ZipArchiveMode]::Create)
 try {
-    [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $program.FullName, "AgentSkillHub.exe", [System.IO.Compression.CompressionLevel]::Optimal) | Out-Null
+    foreach ($name in ($archiveFiles.Keys | Sort-Object)) {
+        [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $archiveFiles[$name], $name, [System.IO.Compression.CompressionLevel]::Optimal) | Out-Null
+    }
 } finally { $archive.Dispose() }
 
 $sourceHash = (Get-FileHash -LiteralPath $program.FullName -Algorithm SHA256).Hash
 $archive = [System.IO.Compression.ZipFile]::OpenRead($zipPath)
 try {
-    if ($archive.Entries.Count -ne 1 -or $archive.Entries[0].FullName -ne "AgentSkillHub.exe") { throw "Unexpected archive contents" }
-    $stream = $archive.Entries[0].Open()
-    $hasher = [System.Security.Cryptography.SHA256]::Create()
-    try {
-        $entryHash = [BitConverter]::ToString($hasher.ComputeHash($stream)).Replace("-", "")
-        if ($entryHash -ne $sourceHash) { throw "EXE SHA-256 verification failed" }
-    } finally { $stream.Dispose(); $hasher.Dispose() }
+    if ($archive.Entries.Count -ne $archiveFiles.Count) { throw "Unexpected archive contents" }
+    foreach ($entry in $archive.Entries) {
+        if (-not $archiveFiles.ContainsKey($entry.FullName)) { throw "Unexpected archive entry: $($entry.FullName)" }
+        $stream = $entry.Open()
+        $hasher = [System.Security.Cryptography.SHA256]::Create()
+        try {
+            $entryHash = [BitConverter]::ToString($hasher.ComputeHash($stream)).Replace("-", "")
+            $expectedHash = (Get-FileHash -LiteralPath $archiveFiles[$entry.FullName] -Algorithm SHA256).Hash
+            if ($entryHash -ne $expectedHash) { throw "Archive SHA-256 verification failed: $($entry.FullName)" }
+        } finally { $stream.Dispose(); $hasher.Dispose() }
+    }
 } finally { $archive.Dispose() }
 
 [PSCustomObject]@{ Path = $zipPath; Bytes = (Get-Item -LiteralPath $zipPath).Length; ExecutableSHA256 = $sourceHash }

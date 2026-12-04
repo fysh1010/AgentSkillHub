@@ -708,6 +708,38 @@ try {
   assert(await dom(() => document.body.innerText.includes("系统托盘") && [...document.querySelectorAll("button")].some(b => b.textContent.includes("点击开启"))));
   await click("关于");
   await wait(() => document.body.innerText.includes("GitHub 开源仓库") && document.body.innerText.includes("MIT"), "关于页缺少仓库/协议");
+  await cdp('Network.emulateNetworkConditions', { offline: true, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+  try {
+    await click('开源许可与第三方声明（离线）');
+    await wait(() => !!document.querySelector('.license-notices[open] pre'), '离线许可展开后应挂载全文');
+    const notices = await dom(() => document.querySelector('.license-notices[open] pre')?.textContent || '');
+    for (const required of ['Copyright (c) 2026 fysh1010', 'Copyright (c) 2023 LobeHub', 'Copyright (c) 2026 yetone', 'cargo:tauri@', 'npm:vue@', 'Unmodified upstream source:']) assert(notices.includes(required), `离线许可缺少 ${required}`);
+    await click('开源许可与第三方声明（离线）');
+  } finally {
+    await cdp('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+  }
+  await dom(() => {
+    window.fixtureProjectLinks = [];
+    window.fixtureOriginalFetch = window.fetch;
+    window.fetch = (input, options, ...rest) => {
+      const url = String(input);
+      if (/^https?:\/\/ipc\.localhost\/open_(market|update)_link$/.test(url)) {
+        const command = url.split('/').at(-1), args = JSON.parse(options.body);
+        window.fixtureProjectLinks.push({command, url:args.url});
+        return Promise.resolve(new Response('null', {headers:{'Content-Type':'application/json','Tauri-Response':'ok'}}));
+      }
+      return window.fixtureOriginalFetch(input, options, ...rest);
+    };
+  });
+  try {
+    await click('GitHub 开源仓库 ↗');
+    await click('开源协议：MIT ↗');
+    await click('版权与资源来源 ↗');
+    const links = await dom(() => window.fixtureProjectLinks);
+    assert.deepEqual(links, ['', '/blob/main/LICENSE', '/blob/main/COPYRIGHT.md'].map(suffix => ({ command:'open_market_link', url:'https://github.com/fysh1010/AgentSkillHub' + suffix })), '关于页链接应使用允许普通 HTTPS 页面的接口并指向相应文档');
+  } finally { await dom(() => { window.fetch = window.fixtureOriginalFetch; delete window.fixtureOriginalFetch; delete window.fixtureProjectLinks; }); }
+  checks.push('关于页离线显示本项目、图标及依赖许可与源码地址；仓库、MIT、版权按钮分别指向正确页面');
+  await writeFile(path.resolve('_tmp/ui-license-about.png'), Buffer.from((await cdp('Page.captureScreenshot', {format:'png'})).data, 'base64'));
   await click("通用");
   checks.push("十种主题实景预览与实际变量一致，卡片/下拉/侧栏同步且刷新后保留；字号和托盘可用，大字号不裁切设置/仓库入口");
 
