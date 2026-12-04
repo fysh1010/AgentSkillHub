@@ -63,6 +63,8 @@ node scripts/verify-mcp.mjs --build --offline
 
 Windows 发布 NSIS 安装包与便携 ZIP（EXE 加 `licenses` 目录），macOS 发布两个 DMG，Linux 发布 DEB/AppImage。所有安装包携带同一套版权与依赖声明，Release 另附 `*-licenses.zip`。`license-files.json` 是声明文件清单，修改时同步 Tauri resources；便携打包脚本逐文件校验 SHA-256。`scripts/collect-release.mjs` 汇总并生成 SHA-256；GitHub Release 资产不进源码仓库。签名和 Apple 公证目前未配置，不能写成已认证。
 
+Windows 发行校验使用 runner 预装的 7-Zip 解包 NSIS，逐文件核对安装包中的许可；本地运行相同收集脚本时也需已有 7-Zip。macOS 同时构建 `app,dmg`，保留用于 DMG 的应用目录以检查资源；Linux 解开 DEB 与 AppImage，分别核对许可。不要依赖打包器可能已删除的暂存目录。
+
 ### 依赖与版权材料
 
 修改锁文件或图标后，必须同步许可记录。已提交的许可全文允许普通 CI 离线检查；重新生成需要下载锁定的各平台 Cargo 源包和安装 npm 依赖：
