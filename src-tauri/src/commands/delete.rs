@@ -23,6 +23,7 @@ use std::time::{Duration, Instant};
 /// 回收站脚本：纯 ASCII，待删路径通过环境变量 ASH_DELETE_PATH 传入，
 /// 避免把中文 / 特殊字符路径拼进命令行引发编码与转义问题。
 /// 策略一：.NET 官方 API；策略二（兜底）：资源管理器 Shell COM 的静默 MoveHere。
+#[cfg(windows)]
 const RECYCLE_PS: &str = "$ErrorActionPreference='Stop'; $p=$env:ASH_DELETE_PATH; $done=$false; try { Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory($p,[Microsoft.VisualBasic.FileIO.UIOption]::OnlyErrorDialogs,[Microsoft.VisualBasic.FileIO.RecycleOption]::SendToRecycleBin); $done = -not (Test-Path -LiteralPath $p) } catch { $done=$false }; if (-not $done) { try { $sh=New-Object -ComObject Shell.Application; $sh.NameSpace(10).MoveHere($p,(4 -bor 16 -bor 1024)); $done = -not (Test-Path -LiteralPath $p) } catch { $done=$false } }; if ($done) { Write-Output 'OK' } else { Write-Output 'FAIL' }";
 
 /// 技能库路径比较：Windows 大小写不敏感 + 统一分隔符

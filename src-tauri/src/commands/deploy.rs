@@ -258,9 +258,14 @@ pub(crate) fn within_root(root: &str, p: &Path) -> bool {
 }
 
 pub(crate) fn normalize(p: &Path) -> PathBuf {
-    let s = p.to_string_lossy().replace('/', "\\");
-    let s = s.trim_start_matches(r"\\?\").trim_end_matches('\\');
-    PathBuf::from(if cfg!(windows) { s.to_lowercase() } else { s.to_string() })
+    #[cfg(windows)]
+    {
+        let s = p.to_string_lossy().replace('/', "\\");
+        let s = s.trim_start_matches(r"\\?\").trim_end_matches('\\');
+        PathBuf::from(s.to_lowercase())
+    }
+    #[cfg(not(windows))]
+    p.to_path_buf()
 }
 
 pub(crate) fn same_target(a: &Path, b: &Path) -> bool {
@@ -1156,6 +1161,18 @@ pub(crate) fn find_key_by_path(skills: &[SkillInfo], p: &Path) -> Option<String>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn library_boundary_uses_native_path_components() {
+        let root = std::env::temp_dir().join("ash-boundary");
+        assert!(within_root(&root.to_string_lossy(), &root.join("category/skill")));
+        assert!(!within_root(&root.to_string_lossy(), &root.with_file_name("ash-boundary-other").join("skill")));
+        #[cfg(unix)]
+        {
+            assert_ne!(normalize(&root.join("Skill")), normalize(&root.join("skill")));
+            assert_ne!(normalize(&root.join("category\\skill")), normalize(&root.join("category/skill")));
+        }
+    }
 
     #[cfg(unix)]
     #[test]

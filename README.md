@@ -96,7 +96,7 @@ npm run tauri -- dev
 - [贡献指南](CONTRIBUTING.md)：开发步骤、提交范围与验证要求。
 - [good first issue](https://github.com/fysh1010/AgentSkillHub/labels/good%20first%20issue) / [help wanted](https://github.com/fysh1010/AgentSkillHub/labels/help%20wanted)：可认领任务。
 - [问题反馈](https://github.com/fysh1010/AgentSkillHub/issues/new/choose)：缺陷、功能建议与兼容性报告。
-- [维护者招募](docs/MAINTAINERS.md)：方向与协作方式。参与贡献不要求预先拥有写权限。
+- [维护者招募帖](https://github.com/fysh1010/AgentSkillHub/discussions/2)：方向与[协作方式](docs/MAINTAINERS.md)。参与贡献不要求预先拥有写权限。
 
 ## 常见问题
 
@@ -110,8 +110,7 @@ npm run tauri -- dev
 
 **可以提 PR 吗？** 可以。Fork 后提交分支与 PR，自动检查会运行；维护者审阅后合并。
 
-## 安全、许可与致谢
+## 安全与许可
 
 代码采用 [MIT License](LICENSE)。品牌图标及第三方资源说明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。漏洞请通过 [Security Advisories](https://github.com/fysh1010/AgentSkillHub/security/advisories/new) 私下报告，见 [安全政策](SECURITY.md)。
 
-文档组织参考 [CC Switch](https://github.com/farion1231/cc-switch) 和 [Skills Manager](https://github.com/xingkongliang/skills-manager) 的下载、截图、功能与贡献导航；未复制其功能声明或产品截图。Agent 技能生态参考 [Anthropic Skills](https://github.com/anthropics/skills) 与 [Vercel Skills](https://github.com/vercel-labs/skills)。

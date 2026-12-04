@@ -1,4 +1,4 @@
-# 默认仅预览。退出本项目程序并保存正式包后，由用户使用 -Apply 删除精确白名单。
+# Preview by default. Close project processes and preserve release artifacts before applying.
 [CmdletBinding(SupportsShouldProcess)]
 param([switch]$Apply, [switch]$IncludeResearchCopies)
 $ErrorActionPreference = 'Stop'
@@ -6,7 +6,7 @@ $taskRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $taskNames = @('src-tauri/target')
 if ($IncludeResearchCopies) {
     $taskNames += @('_tmp/skills-manager', '_tmp/review-vercel-agent-skills', '_tmp/review-vercel-markers', '_tmp/ui-reference-review')
-    # 原始恢复 bundle 留在各自父目录；这里只清理重复克隆和测试沙箱。
+    # Keep original recovery bundles; only remove redundant clones and test sandboxes.
     foreach ($taskBackup in @('_tmp/git-largefile-repair-20261204/original-all-refs.bundle', '_tmp/git-overwrite-20261204/remote-before.bundle', '_tmp/git-overwrite-20261204/prepared-snapshot.bundle')) {
         if (-not (Test-Path -LiteralPath (Join-Path $taskRoot $taskBackup) -PathType Leaf)) { throw "Missing recovery bundle: $taskBackup" }
     }

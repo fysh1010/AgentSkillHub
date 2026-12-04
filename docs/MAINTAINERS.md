@@ -12,7 +12,7 @@ AgentSkillHub 希望让多个 AI Agent 的技能、项目分配与 MCP 配置更
 
 ## 参与方式
 
-先在 [Discussions](https://github.com/fysh1010/AgentSkillHub/discussions) 自我介绍或回复招募帖，说明感兴趣的方向和可验证的平台。也可以直接认领 `help wanted` / `good first issue`，按 [贡献指南](../CONTRIBUTING.md) 提交小范围 PR。
+先在 [招募讨论帖](https://github.com/fysh1010/AgentSkillHub/discussions/2) 留言，说明感兴趣的方向和可验证的平台。也可以认领 [键盘与无障碍改进](https://github.com/fysh1010/AgentSkillHub/issues/3) 或参与 [跨平台实机验证](https://github.com/fysh1010/AgentSkillHub/issues/5)，按 [贡献指南](../CONTRIBUTING.md) 提交小范围 PR。
 
 项目目前由 [@fysh1010](https://github.com/fysh1010) 维护。持续贡献者可在双方有共识后逐步承担审阅或发布职责；不会因一次留言自动授予仓库写权限。没有付费、固定工时或即时响应承诺。
 

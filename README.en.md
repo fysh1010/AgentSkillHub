@@ -2,7 +2,7 @@
 
 **A desktop manager for agent skills and MCP configuration.**
 
-[简体中文](README.md) · [Download](https://github.com/fysh1010/AgentSkillHub/releases/latest) · [Contribute](CONTRIBUTING.md) · [Discussions](https://github.com/fysh1010/AgentSkillHub/discussions)
+[简体中文](README.md) · [Download](https://github.com/fysh1010/AgentSkillHub/releases/latest) · [Contribute](CONTRIBUTING.md) · [Contributors wanted](https://github.com/fysh1010/AgentSkillHub/discussions/2)
 
 ![Skills library and inline agent allocation](docs/images/skills.png)
 

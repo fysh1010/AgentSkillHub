@@ -1575,7 +1575,7 @@ mod tests {
             },
         ];
         migrate_legacy_agent_paths(&mut agents);
-        assert_eq!(agents[0].skills_dir, format!(r"{home}\.claude\skills"));
+        assert_eq!(std::path::Path::new(&agents[0].skills_dir), std::path::Path::new(&home).join(".claude").join("skills"));
         assert_eq!(agents[1].skills_dir, r"D:\custom\skills", "自建 Agent 不应被改动");
     }
 }

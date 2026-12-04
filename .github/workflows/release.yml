@@ -36,6 +36,7 @@ jobs:
           key: ${{ matrix.target }}
       - run: npm ci
       - run: npm run check
+      - run: npm run build
       - run: cargo test --manifest-path src-tauri/Cargo.toml --lib --locked
       - name: Build native packages
         run: npm run tauri -- build --ci --target ${{ matrix.target }} --bundles ${{ matrix.bundles }} -- --locked
