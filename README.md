@@ -113,4 +113,3 @@ npm run tauri -- dev
 ## 安全与许可
 
 代码采用 [MIT License](LICENSE)。品牌图标及第三方资源说明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。漏洞请通过 [Security Advisories](https://github.com/fysh1010/AgentSkillHub/security/advisories/new) 私下报告，见 [安全政策](SECURITY.md)。
-

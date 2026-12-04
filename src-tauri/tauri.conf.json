@@ -41,6 +41,9 @@
     "longDescription": "Manage a central skill library, per-agent and project assignments, MCP services, marketplaces and encrypted backups.",
     "category": "DeveloperTool",
     "copyright": "Copyright 2026 fysh1010",
+    "publisher": "fysh1010",
+    "homepage": "https://github.com/fysh1010/AgentSkillHub",
+    "license": "MIT",
     "linux": {
       "deb": {
         "depends": [
