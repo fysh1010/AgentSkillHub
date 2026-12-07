@@ -246,8 +246,8 @@ pub struct MarketSkill {
     pub stars: u64,
 }
 
-/// 腾讯 SkillHub 详情与公开文件预览（只读）。
-#[derive(Debug, Clone, Serialize)]
+/// 市场详情与公开文件预览（只读）。
+#[derive(Debug, Clone, Default, Serialize)]
 pub struct MarketSkillDetail {
     pub description: String,
     pub version: String,

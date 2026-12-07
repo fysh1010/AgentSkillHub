@@ -111,7 +111,7 @@ export interface AgentPreference {
 
 export interface MarketSource {
   id: string;
-  /** skillhub / clawhub / skills-sh / skillsmp / github / directory */
+  /** skillhub / modelscope / clawhub / skills-sh / skillsmp / github / directory */
   kind: string;
   name: string;
   /** GitHub owner/repo，或网站目录 URL。 */

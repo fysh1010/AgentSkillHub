@@ -37,8 +37,12 @@ pub fn mcp_market_sources(state: State<'_, AppState>) -> Result<Vec<market::Sour
 
 #[tauri::command]
 pub async fn mcp_market_detail(source_id: String, slug: String) -> Result<Value,String> {
-    if source_id != "builtin:mcp-so" {return Err("此来源不支持读取网站配置详情".into());}
-    tauri::async_runtime::spawn_blocking(move||super::mcpso::detail(&slug)).await.map_err(|e|e.to_string())?
+    tauri::async_runtime::spawn_blocking(move|| match source_id.as_str() {
+        "builtin:modelscope" => super::modelscope::mcp_detail(&slug),
+        "builtin:volcengine-market" => super::volcengine_market::detail(&slug),
+        "builtin:mcp-so" => super::mcpso::detail(&slug),
+        _ => Err("此来源不支持读取配置详情".into()),
+    }).await.map_err(|e|e.to_string())?
 }
 
 #[tauri::command]
@@ -52,11 +56,21 @@ pub fn mcp_save_market_sources(state: State<'_, AppState>, sources: Vec<market::
 }
 
 #[derive(Clone, Serialize, Deserialize)]
+pub struct MarketOrigin {
+    pub source_id: String,
+    pub source_url: String,
+    pub listing_id: String,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Server {
     pub name: String,
     pub config: Value,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub check_timeout_sec: Option<u64>,
+    /// 应用私有的市场关联；写入 Agent 时仅使用 config，不传播此字段。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub market_origin: Option<MarketOrigin>,
 }
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
 pub struct Binding {
@@ -984,6 +998,7 @@ fn source(b: &Binding, agent_name: &str, kind: &str) -> Source {
                     apps.keys()
                         .map(|name| Server {
                             check_timeout_sec: None,
+                            market_origin: None,
                             name: name.clone(),
                             config: json!({"_hub_hosted":true}),
                         })
@@ -1001,6 +1016,7 @@ fn source(b: &Binding, agent_name: &str, kind: &str) -> Source {
                 .filter(|(_, v)| v.is_object())
                 .map(|(name, config)| Server {
                     check_timeout_sec: None,
+                    market_origin: None,
                     name,
                     config: normalize(config, &b.format),
                 })
@@ -1078,11 +1094,13 @@ mod discovery_regressions {
     fn client_specific_schemas_round_trip_without_changing_transport() {
         let local = Server {
             check_timeout_sec: None,
+            market_origin: None,
             name: "sample".into(),
             config: json!({"command":"npx","args":["-y","sample@1.0.0"],"env":{"TOKEN":"secret"}}),
         };
         let remote = Server {
             check_timeout_sec: None,
+            market_origin: None,
             name: "remote".into(),
             config: json!({"type":"http","url":"https://example.com/mcp","headers":{"X-Key":"secret"}}),
         };
@@ -1130,6 +1148,7 @@ mod discovery_regressions {
         assert!(native(&remote, "cline").unwrap()["transport"].is_object());
         let filtered = Server {
             check_timeout_sec: None,
+            market_origin: None,
             name: "cline".into(),
             config: json!({"command":"never-run","autoApprove":["read"]}),
         };
@@ -1142,6 +1161,7 @@ mod discovery_regressions {
             .is_none());
         let private = Server {
             check_timeout_sec: None,
+            market_origin: None,
             name: "private".into(),
             config: json!({"url":"https://example.com/mcp","bearer_token_env_var":"TOKEN"}),
         };
@@ -1329,6 +1349,7 @@ fn inventory(state: &AppState) -> Result<Inventory, String> {
                 .iter()
                 .map(|(name, config)| Server {
                     check_timeout_sec: None,
+                    market_origin: None,
                     name: name.clone(),
                     config: normalize(config.clone(), &paused.binding.format),
                 })
@@ -1496,6 +1517,7 @@ pub fn mcp_adopt_source(
         }
         let server = Server {
             check_timeout_sec: None,
+            market_origin: None,
             name: target_name,
             config,
         };
@@ -1736,6 +1758,7 @@ pub fn mcp_preview_change(
             let mut updated = native(
                 &Server {
                     check_timeout_sec: None,
+                    market_origin: None,
                     name: name.clone(),
                     config: value,
                 },
@@ -2012,9 +2035,41 @@ mod tests {
     fn server(name: &str, config: Value) -> Server {
         Server {
             check_timeout_sec: None,
+            market_origin: None,
             name: name.into(),
             config,
         }
+    }
+    #[test]
+    fn market_origin_survives_storage_but_is_not_deployed() {
+        let legacy: Server = serde_json::from_value(
+            json!({"name":"legacy","config":{"command":"node","args":["server.js"]}}),
+        )
+        .unwrap();
+        assert!(legacy.market_origin.is_none());
+        let mut definition = server("renamed", legacy.config);
+        definition.market_origin = Some(MarketOrigin {
+            source_id: "fixture".into(),
+            source_url: "https://example.com/catalog".into(),
+            listing_id: "owner/original-name".into(),
+        });
+        let mut store = Store::default();
+        store.servers.insert(definition.name.clone(), definition);
+        let restored: Store = serde_json::from_slice(&serde_json::to_vec(&store).unwrap()).unwrap();
+        let definition = restored.servers.get("renamed").unwrap();
+        assert_eq!(
+            definition.market_origin.as_ref().unwrap().listing_id,
+            "owner/original-name"
+        );
+        let (plan, _) = make_plan(
+            "test".into(), b("json"), None, BTreeMap::new(), vec![definition.clone()],
+        )
+        .unwrap();
+        let deployed: Value = serde_json::from_slice(&plan.after).unwrap();
+        assert_eq!(deployed["mcpServers"]["renamed"], definition.config);
+        assert!(!String::from_utf8(plan.after)
+            .unwrap()
+            .contains("market_origin"));
     }
     #[test]
     fn preserves_unrelated_servers_and_settings() {

@@ -250,8 +250,8 @@ export function marketList(sourceId: string, query: string, page = 1): Promise<M
   return invoke("market_list_ex", { sourceId, query, page });
 }
 
-export function marketSkillDetail(slug: string): Promise<MarketSkillDetail> {
-  return invoke("market_skill_detail", { slug });
+export function marketSkillDetail(slug: string, namespace?: string): Promise<MarketSkillDetail> {
+  return invoke("market_skill_detail", { slug, namespace });
 }
 
 export function marketInstall(

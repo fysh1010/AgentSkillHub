@@ -11,20 +11,17 @@ pub struct Source {
 }
 
 pub fn sources(custom: &[Source]) -> Vec<Source> {
-    let mut out = vec![Source {
-        id: "official".into(),
-        name: "MCP 官方 Registry".into(),
-        url: "https://registry.modelcontextprotocol.io/v0.1/servers".into(),
-        kind: "registry".into(),
-    }, Source {
-        id: "builtin:mcp-so".into(), name: "MCP.so".into(),
-        url: "https://mcp.so/servers".into(), kind: "mcp-so".into(),
-    }];
+    let mut out = vec![
+        Source {id:"builtin:modelscope".into(),name:"阿里魔搭 MCP 仓库".into(),url:"https://modelscope.cn/mcp".into(),kind:"modelscope".into()},
+        Source {id:"builtin:volcengine-market".into(),name:"火山引擎 MCP 仓库".into(),url:"https://www.volcengine.com/mcp-marketplace".into(),kind:"volcengine".into()},
+        Source {id:"builtin:mcp-so".into(),name:"MCP.so 仓库".into(),url:"https://mcp.so/servers".into(),kind:"mcp-so".into()},
+        Source {id:"official".into(),name:"MCP 官方 Registry".into(),url:"https://registry.modelcontextprotocol.io/v0.1/servers".into(),kind:"registry".into()},
+    ];
     out.extend(custom.iter().filter(|s| !is_builtin(&s.id) && s.id != "builtin:skillsmp").cloned());
     out
 }
 
-fn is_builtin(id: &str) -> bool { ["official", "builtin:mcp-so", "builtin:skillsmp"].contains(&id) }
+fn is_builtin(id: &str) -> bool { id == "official" || id.starts_with("builtin:") }
 
 fn endpoint(source: &Source) -> Result<Url, String> {
     let mut url = Url::parse(source.url.trim()).map_err(|_| "请输入完整的 HTTP(S) 源地址")?;
@@ -99,7 +96,7 @@ pub fn normalize(value: Value, kind: &str, query: &str) -> Result<Value, String>
     }
     let query = query.trim().to_lowercase();
     rows.retain(|r| {
-        ["name", "title", "description"].iter().any(|key| {
+        ["name", "title", "description", "category", "provider"].iter().any(|key| {
             r["server"][key]
                 .as_str()
                 .unwrap_or_default()
@@ -111,46 +108,34 @@ pub fn normalize(value: Value, kind: &str, query: &str) -> Result<Value, String>
 }
 
 pub fn search(source: &Source, query: &str, cursor: Option<&str>) -> Result<Value, String> {
+    if source.kind == "modelscope" {
+        let page = super::super::catalog::page_number(cursor)?;
+        return super::super::modelscope::mcp_page(&super::super::modelscope::list("mcp",query,page)?,page);
+    }
+    if source.kind == "volcengine" { return super::super::volcengine_market::search(query,super::super::catalog::page_number(cursor)?); }
     if source.kind == "mcp-so" { return super::super::mcpso::search(query,cursor); }
     if source.kind == "directory" { return Err("此来源为网站目录，请在浏览器查看服务并复制 JSON 配置导入".into()); }
     let mut url = endpoint(source)?;
     if source.kind == "registry" {
         url.query_pairs_mut()
             .append_pair("version", "latest")
-            .append_pair("limit", "30")
+            .append_pair("limit", &super::super::catalog::PAGE_SIZE.to_string())
             .append_pair("search", query.trim());
         if let Some(cursor) = cursor.filter(|s| !s.is_empty()) {
             url.query_pairs_mut().append_pair("cursor", cursor);
         }
     }
-    let out = super::super::hidden_command("curl")
-        .args([
-            "--fail",
-            "--silent",
-            "--show-error",
-            "--location",
-            "--proto",
-            "=https,http",
-            "--proto-redir",
-            "=https,http",
-            "--connect-timeout",
-            "10",
-            "--max-time",
-            "25",
-            "--max-filesize",
-            "4194304",
-            url.as_str(),
-        ])
-        .output()
-        .map_err(|e| format!("无法连接 MCP 源：{e}"))?;
-    if !out.status.success() {
-        return Err(format!(
-            "无法访问 MCP 源「{}」，请检查源地址和网络后重试",
-            source.name
-        ));
-    }
-    let value = serde_json::from_slice(&out.stdout).map_err(|_| "MCP 源返回的内容不是有效 JSON")?;
-    normalize(value, &source.kind, query)
+    let value=super::super::catalog::json("GET",url.as_str(),None)?;
+    let value=normalize(value,&source.kind,query)?;
+    if source.kind=="json" { return json_page(value,super::super::catalog::page_number(cursor)?); }
+    Ok(value)
+}
+
+fn json_page(mut value:Value,page:usize)->Result<Value,String>{
+    let rows=value["servers"].as_array_mut().ok_or("JSON 清单缺少服务列表")?;
+    let total=rows.len();let size=super::super::catalog::PAGE_SIZE;let offset=(page-1)*size;
+    let selected:Vec<_>=rows.drain(..).skip(offset).take(size).collect();
+    Ok(json!({"servers":selected,"metadata":{"totalCount":total,"nextCursor":if offset+size<total{Some((page+1).to_string())}else{None}}}))
 }
 
 #[cfg(test)]
@@ -204,7 +189,25 @@ mod tests {
             Source { id: "skillsmp".into(), name: "团队源".into(), kind: "registry".into(), url: "https://example.org/v0.1/servers".into() },
         ];
         let all = sources(&custom);
-        assert_eq!(all.len(), 4);
+        assert_eq!(all.len(), sources(&[]).len() + 2);
         assert_eq!(validate_sources(all).unwrap().len(), 2);
+    }
+    #[test]
+    fn builtins_are_full_catalogs_not_individual_services() {
+        let sources = sources(&[]);
+        assert_eq!(sources.len(),4);
+        assert_eq!(sources[0].kind,"modelscope");
+        assert!(sources.iter().any(|s|s.kind=="volcengine"));
+        assert!(!sources.iter().any(|s|s.kind=="curated"));
+    }
+    #[test]
+    fn large_json_catalog_paginates_and_searches_before_slicing(){
+        let rows:Vec<_>=(0..125).map(|id|json!({"name":format!("service-{id}"),"category":if id%2==0{"database"}else{"browser"}})).collect();
+        let source=normalize(json!({"servers":rows}),"json","").unwrap();
+        let first=json_page(source.clone(),1).unwrap();let next=json_page(source.clone(),2).unwrap();
+        assert_eq!(first["servers"].as_array().unwrap().len(),60);assert_eq!(first["metadata"]["totalCount"],125);
+        assert_ne!(first["servers"][0],next["servers"][0]);assert_eq!(json_page(source,3).unwrap()["servers"].as_array().unwrap().len(),5);
+        let filtered=normalize(json!({"servers":rows}),"json","database").unwrap();
+        assert_eq!(json_page(filtered,1).unwrap()["metadata"]["totalCount"],63);
     }
 }

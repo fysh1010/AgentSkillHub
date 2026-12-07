@@ -47,9 +47,14 @@ npm run build
 node scripts/verify-skills.mjs --build
 node scripts/verify-skills.mjs --build --layouts-only
 node scripts/verify-mcp.mjs --build --offline
+node scripts/verify-mcp.mjs --build --offline --catalog-online
 ```
 
 完整验证覆盖分配/项目/预览/还原、主题、字号与多分辨率；布局验证用8个 Agent 和121项临时技能，检查48项挂载、图标不撑高卡片、批量删除及失败重试。截图位于 `_tmp/`，挑选无个人数据的真实截图加入 `docs/images/`。
+
+MCP 验证始终用本机301项 HTTP 仓库检查首屏60项、滚动分页和失败重试。Skills/MCP 额外检查1320宽4列、1920/2560宽5列、长说明悬停全文与卡片限高；延迟夹具验证慢响应提示、离屏不翻译、筛选/换列不额外翻页。指定 `--catalog-online` 会读取魔搭、火山和腾讯的真实公开目录，验证两页不同内容，并将一个魔搭技能安装到隔离的临时技能库；不会启动目录中的 MCP 或写入个人 Agent。
+
+市场安装状态回归还覆盖取消/失败不标记、保存后即时更新、改名后的来源关联、管理已有定义、重进页面、删除清除和旧配置兼容；市场关联只存本地服务库，不写入 Agent 的 MCP 配置。
 
 ## 控制磁盘占用
 

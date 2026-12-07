@@ -1,0 +1,15 @@
+import assert from 'node:assert/strict';
+import {marketCategory} from '../src/utils/marketCategories.ts';
+assert.equal(marketCategory('dev-programming', [], 'data-analysis'), '开发编程');
+assert.equal(marketCategory('office-efficiency'), '办公协作');
+assert.equal(marketCategory('github', [], 'baidu-map'), '地图与位置');
+assert.equal(marketCategory('', ['chart-visualization']), '设计与媒体');
+assert.equal(marketCategory('', [], 'volcengine-db-supabase'), '数据库');
+assert.equal(marketCategory('aiml'), 'AI 与 Agent');
+assert.equal(marketCategory('finance'), '金融财务');
+assert.equal(marketCategory('browser-automation'), '浏览器与自动化');
+assert.equal(marketCategory('大数据'), '数据分析');
+assert.equal(marketCategory('精选服务', [], 'mysql'), '数据库');
+assert.equal(marketCategory('来自上游的业务分类'), '来自上游的业务分类');
+assert.equal(marketCategory('', [], 'unknown'), '其他功能');
+console.log('市场功能分类：上游分类优先、中文名称、标签回退和未知类别通过');

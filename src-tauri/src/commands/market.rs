@@ -14,9 +14,15 @@ pub mod skills_sh;
 #[path = "skillsmp.rs"]
 pub mod skillsmp;
 
+/// 国内大型聚合技能仓库；按官方接口分页，不执行第三方安装脚本。
+pub fn official_skill_sources() -> Vec<MarketSource> {
+    vec![MarketSource { id:"builtin:modelscope-skills".into(), name:"阿里魔搭 Skills 仓库".into(),
+        kind:"modelscope".into(),repo:"https://modelscope.cn/skills".into(),subpath:String::new() }]
+}
+
 /// 默认市场源（腾讯 SkillHub 排最前）
 pub fn default_market_sources() -> Vec<MarketSource> {
-    vec![
+    let mut sources = vec![
         MarketSource {
             id: "tencent-skillhub".into(),
             kind: "skillhub".into(),
@@ -42,14 +48,16 @@ pub fn default_market_sources() -> Vec<MarketSource> {
             id: "skillsmp".into(), kind: "skillsmp".into(), name: "SkillsMP".into(),
             repo: "https://skillsmp.com/zh/categories/tools?domain=tools".into(), subpath: String::new(),
         },
-    ]
+    ];
+    sources.splice(1..1, official_skill_sources());
+    sources
 }
 
 pub fn validate_source(mut source: MarketSource) -> Result<MarketSource, String> {
     source.name = source.name.trim().into();
     source.repo = source.repo.trim().trim_end_matches('/').into();
     source.subpath = source.subpath.trim().trim_matches('/').into();
-    if source.id.is_empty() || source.id.len() > 240
+    if source.id.starts_with("builtin:") || source.id.is_empty() || source.id.len() > 240
         || ["clawhub", "tencent-skillhub", "skills-sh", "skillsmp"].contains(&source.id.as_str())
         || !source.id.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_./:".contains(&b))
         || source.name.is_empty() || source.name.len() > 200 { return Err("技能源名称或标识无效".into()); }
@@ -171,6 +179,7 @@ pub fn install_in_library(
             "skills-sh" => github_install_named(owner, None, &stage_root, name)?,
             "skillsmp" => skillsmp::install(owner, name, &stage_root)?,
             "skillhub" => skillhub_install(name, owner, &stage_root, icon_url)?,
+            "modelscope" => super::modelscope::install(owner, &stage_root)?,
             _ => return Err(format!("未知源类型: {kind}")),
         };
         before_commit()?;
@@ -212,7 +221,7 @@ fn tar_exe() -> &'static str {
 }
 
 /// 把 src 目录整体复制到 dst（dst 不能已存在）
-fn copy_dir_all(src: &Path, dst: &Path) -> Result<(), String> {
+pub(crate) fn copy_dir_all(src: &Path, dst: &Path) -> Result<(), String> {
     std::fs::create_dir_all(dst).map_err(|e| format!("创建目录失败: {e}"))?;
     let entries =
         std::fs::read_dir(src).map_err(|e| format!("读取目录失败 {}: {e}", src.display()))?;
@@ -242,10 +251,8 @@ fn now_secs() -> u64 {
 pub fn clawhub_search(query: &str, skills_root: &str) -> Result<Vec<MarketSkill>, String> {
     let installed_names = scan::skill_names(skills_root);
     let q = urlencoding_lite(query);
-    let url = format!("{CLAWHUB_BASE}/api/v1/search?q={q}&size=40");
-    let body = http_get_text(&url)?;
-    let v: serde_json::Value =
-        serde_json::from_str(&body).map_err(|e| format!("解析 ClawHub 响应失败: {e}"))?;
+    let url = format!("{CLAWHUB_BASE}/api/v1/search?q={q}&size={}",super::catalog::PAGE_SIZE);
+    let v = super::catalog::json("GET", &url, None)?;
     let mut out = Vec::new();
     if let Some(items) = v.get("results").and_then(|r| r.as_array()) {
         for it in items {
@@ -512,6 +519,24 @@ pub fn clawhub_browse(skills_root: &str, page: u32) -> Result<Vec<MarketSkill>, 
     Ok(merged)
 }
 
+/// 页号到游标的转换只前进一步；后续翻页复用公开响应缓存。
+pub fn clawhub_page(root:&str,page:u32)->Result<(Vec<MarketSkill>,Option<String>),String>{
+    static CURSORS: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<u32,(std::time::Instant,Option<String>)>>> = std::sync::OnceLock::new();
+    let cache=CURSORS.get_or_init(||std::sync::Mutex::new(std::collections::HashMap::new()));
+    let cursor=if page==1{None}else{
+        let cache=cache.lock().unwrap();
+        cache.get(&page).filter(|(when,_)|when.elapsed()<std::time::Duration::from_secs(300)).map(|(_,v)|v.clone()).ok_or("分页已过期，请刷新来源后重试")?
+    };
+    let mut url=url::Url::parse(&format!("{CLAWHUB_BASE}/api/v1/skills")).unwrap();
+    url.query_pairs_mut().append_pair("sort","downloads").append_pair("limit",&super::catalog::PAGE_SIZE.to_string());
+    if let Some(cursor)=cursor{url.query_pairs_mut().append_pair("cursor",&cursor);}
+    let value=super::catalog::json("GET",url.as_str(),None)?;
+    let (rows,next)=clawhub_list_items(&value,root);
+    let mut cache=cache.lock().unwrap();cache.retain(|_,(when,_)|when.elapsed()<std::time::Duration::from_secs(300));
+    if cache.len()>256{cache.clear();}cache.insert(page+1,(std::time::Instant::now(),next.clone()));
+    Ok((rows,next))
+}
+
 /// ClawHub 下载安装：zip 解压后内容直接拷贝到 skills_root/{slug}
 /// icon_url：市场卡片展示的图（ClawHub 无技能图标时为发布者头像），装完落盘
 pub fn clawhub_install(
@@ -642,25 +667,31 @@ fn skillhub_err_message(stderr: &[u8]) -> String {
 /// 且能拿到 icon_url / category / downloads / stars / 官方中文描述等原始字段。
 /// page 从 1 开始（服务端每页 60 条，前端用「加载更多」翻页）。
 pub fn skillhub_search(query: &str, skills_root: &str, page: u32) -> Result<Vec<MarketSkill>, String> {
-    let installed_names = scan::skill_names(skills_root);
-    let page = page.max(1);
-    let mut url = format!("{SKILLHUB_API}/api/v1/search?limit=60&page={page}");
-    let q = query.trim();
-    if !q.is_empty() {
-        url.push_str(&format!("&q={}", urlencoding_lite(q)));
-    }
-    let body = http_get_text(&url)?;
-    let v: serde_json::Value =
-        serde_json::from_str(&body).map_err(|e| format!("解析 SkillHub 响应失败: {e}"))?;
+    skillhub_page(query,skills_root,page).map(|(rows,_)|rows)
+}
+
+pub fn skillhub_page(query:&str,skills_root:&str,page:u32)->Result<(Vec<MarketSkill>,u64),String>{
+    // 官网当前使用 /api/skills；旧 /api/v1/search 会忽略 page/offset，重复返回首批。
+    let mut url=url::Url::parse(&format!("{SKILLHUB_API}/api/skills")).unwrap();
+    url.query_pairs_mut().append_pair("page",&page.max(1).to_string()).append_pair("pageSize",&super::catalog::PAGE_SIZE.to_string())
+        .append_pair("sortBy","downloads").append_pair("order","desc");
+    if !query.trim().is_empty(){url.query_pairs_mut().append_pair("keyword",query.trim());}
+    parse_skillhub_page(&super::catalog::json("GET",url.as_str(),None)?,skills_root)
+}
+
+fn parse_skillhub_page(v:&serde_json::Value,skills_root:&str)->Result<(Vec<MarketSkill>,u64),String>{
+    if v["code"]!=0{return Err("腾讯 SkillHub 未返回有效目录，请稍后重试".into());}
+    let installed_names=scan::skill_names(skills_root);
     let mut out = Vec::new();
-    if let Some(items) = v.get("results").and_then(|r| r.as_array()) {
+    if let Some(items) = v.pointer("/data/skills").and_then(|r| r.as_array()) {
         for it in items {
             let slug = it.get("slug").and_then(|x| x.as_str()).unwrap_or("");
             if slug.is_empty() {
                 continue;
             }
             let display_name = it
-                .get("displayName")
+                .get("name")
+                .or_else(||it.get("displayName"))
                 .and_then(|x| x.as_str())
                 .filter(|x| !x.is_empty())
                 .unwrap_or(slug);
@@ -679,7 +710,7 @@ pub fn skillhub_search(query: &str, skills_root: &str, page: u32) -> Result<Vec<
                 .and_then(|x| x.as_str())
                 .unwrap_or("");
             let owner = if handle.is_empty() {
-                it.get("owner_name").and_then(|x| x.as_str()).unwrap_or("")
+                it.get("ownerName").or_else(||it.get("owner_name")).and_then(|x| x.as_str()).unwrap_or("")
             } else {
                 handle
             };
@@ -717,7 +748,8 @@ pub fn skillhub_search(query: &str, skills_root: &str, page: u32) -> Result<Vec<
                 source_kind: "skillhub".into(),
                 security: String::new(),
                 icon_url: it
-                    .get("icon_url")
+                    .get("iconUrl")
+                    .or_else(||it.get("icon_url"))
                     .and_then(|x| x.as_str())
                     .unwrap_or("")
                     .to_string(),
@@ -730,11 +762,11 @@ pub fn skillhub_search(query: &str, skills_root: &str, page: u32) -> Result<Vec<
             });
         }
     }
-    Ok(out)
+    Ok((out,v.pointer("/data/total").and_then(|n|n.as_u64()).ok_or("腾讯目录缺少总数")?))
 }
 
 /// 按公开 slug 读取官方详情、文件清单与 SKILL.md；文件预览失败时仍返回详情。
-pub fn skillhub_detail(slug: &str) -> Result<crate::models::MarketSkillDetail, String> {
+pub fn skillhub_detail(slug: &str, namespace: Option<&str>) -> Result<crate::models::MarketSkillDetail, String> {
     use crate::models::{MarketSkillDetail, MarketSkillFile};
 
     let slug = slug.trim();
@@ -742,7 +774,10 @@ pub fn skillhub_detail(slug: &str) -> Result<crate::models::MarketSkillDetail, S
         return Err("无效的技能标识".into());
     }
     let base = format!("{SKILLHUB_API}/api/v1/skills/{}", urlencoding_lite(slug));
-    let body = http_get_text(&base)?;
+    let namespace=namespace.filter(|s|!s.is_empty());
+    if let Some(namespace)=namespace{scan::validate_category(namespace)?;}
+    let scoped=|url:String|{let mut url=url::Url::parse(&url).unwrap();if let Some(namespace)=namespace{url.query_pairs_mut().append_pair("namespace",namespace);}url.to_string()};
+    let body = http_get_text(&scoped(base.clone()))?;
     let response: serde_json::Value = serde_json::from_str(&body)
         .map_err(|e| format!("解析 SkillHub 详情失败: {e}"))?;
     let skill = response.get("skill").ok_or_else(|| {
@@ -798,7 +833,7 @@ pub fn skillhub_detail(slug: &str) -> Result<crate::models::MarketSkillDetail, S
     } else {
         format!("{base}/files?{version_query}")
     };
-    match http_get_text(&files_url) {
+    match http_get_text(&scoped(files_url)) {
         Ok(body) => {
             match serde_json::from_str::<serde_json::Value>(&body) {
                 Ok(response) => {
@@ -822,7 +857,7 @@ pub fn skillhub_detail(slug: &str) -> Result<crate::models::MarketSkillDetail, S
                         } else {
                             format!("{base}/file?path=SKILL.md&{version_query}")
                         };
-                        match http_get_text(&file_url) {
+                        match http_get_text(&scoped(file_url)) {
                             Ok(content) if !content.trim_start().starts_with("{\"error\"") => {
                                 detail.skill_md = content;
                             }
@@ -916,109 +951,69 @@ pub fn skillhub_install(
 }
 // ================= GitHub 仓库源 =================
 
-/// 列出 GitHub 仓库（子路径）下的技能目录
-pub fn github_list(repo: &str, subpath: &str, skills_root: &str) -> Result<Vec<MarketSkill>, String> {
-    let installed_names = scan::skill_names(skills_root);
-    let repo = repo.trim_matches('/');
+/// 只列出真实 SKILL.md，排除技能内部的 references/evals 示例及重复副本。
+fn github_skill_paths(tree: &serde_json::Value, subpath: &str) -> Result<Vec<String>, String> {
+    if tree["truncated"].as_bool() == Some(true) { return Err("仓库目录过大，GitHub 返回了截断结果，请配置更小的技能源".into()); }
+    let rows = tree["tree"].as_array().ok_or("GitHub 响应缺少目录树")?;
     let sub = subpath.trim_matches('/');
-    let url = if sub.is_empty() {
-        format!("https://api.github.com/repos/{repo}/contents")
-    } else {
-        format!("https://api.github.com/repos/{repo}/contents/{sub}")
-    };
-    let body = http_get_text(&url)?;
-    let v: serde_json::Value =
-        serde_json::from_str(&body).map_err(|e| format!("解析 GitHub 响应失败: {e}"))?;
-    let items = match v.as_array() {
-        Some(a) => a.clone(),
-        None => {
-            let msg = v
-                .get("message")
-                .and_then(|x| x.as_str())
-                .unwrap_or("未知错误");
-            return Err(format!("GitHub API: {msg}（仓库或子路径可能不存在，或触发限流）"));
-        }
-    };
-    let mut dirs: Vec<(String, String)> = Vec::new(); // (name, path)
-    for it in &items {
-        if it.get("type").and_then(|x| x.as_str()) != Some("dir") {
-            continue;
-        }
-        let name = it.get("name").and_then(|x| x.as_str()).unwrap_or("").to_string();
-        let path = it.get("path").and_then(|x| x.as_str()).unwrap_or("").to_string();
-        if name.starts_with('.') || name == "node_modules" {
-            continue;
-        }
-        dirs.push((name, path));
-    }
-    dirs.sort();
-
-    // 并发抓取每个技能的 SKILL.md 描述（8 线程）
-    let repo_owned = repo.to_string();
-    // 仓库 owner 的 GitHub 头像，作为该源的官方视觉
-    let owner_avatar = repo_owned
-        .split('/')
-        .next()
-        .map(|o| format!("https://github.com/{o}.png"))
-        .unwrap_or_default();
-    let mut out: Vec<MarketSkill> = Vec::new();
-    for chunk in dirs.chunks(8) {
-        let handles: Vec<_> = chunk
-            .iter()
-            .map(|(name, path)| {
-                let repo = repo_owned.clone();
-                let name = name.clone();
-                let path = path.clone();
-                std::thread::spawn(move || -> (String, String) {
-                    let raw = format!(
-                        "https://raw.githubusercontent.com/{repo}/HEAD/{path}/SKILL.md"
-                    );
-                    let desc = http_get_text(&raw)
-                        .ok()
-                        .map(|c| scan::extract_description(&c))
-                        .unwrap_or_default();
-                    (name, desc)
-                })
-            })
-            .collect();
-        for h in handles {
-            let (name, desc) = h.join().map_err(|_| "线程异常".to_string())?;
-            out.push(MarketSkill {
-                installed: installed_names.contains(&name.to_lowercase()),
-                reference: dirs
-                    .iter()
-                    .find(|(n, _)| n == &name)
-                    .map(|(_, p)| p.clone())
-                    .unwrap_or_else(|| name.clone()),
-                name: name.clone(),
-                display_name: name,
-                description: desc,
-                downloads: 0,
-                updated_ts: 0,
-                owner: repo_owned.clone(),
-                icon: String::new(),
-                version: String::new(),
-                topics: Vec::new(),
-                featured: false,
-                owner_image: owner_avatar.clone(),
-                source_kind: "github".into(),
-                security: String::new(),
-                icon_url: String::new(),
-                category: "github".into(),
-                stars: 0,
-            });
+    let mut paths: Vec<String> = rows.iter().filter(|row| row["type"] == "blob")
+        .filter_map(|row| row["path"].as_str())
+        .filter_map(|path| path.strip_suffix("/SKILL.md"))
+        .filter(|path| sub.is_empty() || *path == sub || path.starts_with(&format!("{sub}/")))
+        .filter(|path| !path.split('/').any(|p| p.starts_with('.') || ["node_modules", "_archive"].contains(&p)))
+        .map(str::to_owned).collect();
+    paths.sort_by_key(|p| (p.matches('/').count(), p.clone()));
+    let mut out: Vec<String> = Vec::new();
+    let mut boundaries = std::collections::HashSet::new();
+    for path in paths {
+        if !path.match_indices('/').any(|(index,_)| boundaries.contains(&path[..index])) {
+            boundaries.insert(path.clone()); out.push(path);
         }
     }
-    // 补 reference（github 用完整 path 安装）
-    for (i, (name, path)) in dirs.iter().enumerate() {
-        if let Some(s) = out.get_mut(i) {
-            s.reference = path.clone();
-            s.name = name.clone();
-            s.display_name = name.clone();
-            s.installed = installed_names.contains(&name.to_lowercase());
-        }
-    }
+    out.sort();
     Ok(out)
+}
+
+#[tauri::command]
+pub async fn market_github_detail(repo: String, path: String) -> Result<MarketSkillDetail, String> {
+    if !skills_sh::valid_repo(&repo) { return Err("GitHub 仓库格式无效".into()); }
+    scan::validate_category_path(&path)?;
+    if path.is_empty() { return Err("技能路径为空".into()); }
+    tauri::async_runtime::spawn_blocking(move || {
+        let url = format!("https://api.github.com/repos/{repo}/contents/{path}/SKILL.md");
+        let body = http_get_text(&url)?;
+        let value: serde_json::Value = serde_json::from_str(&body).map_err(|e| e.to_string())?;
+        if value["encoding"] != "base64" { return Err("GitHub 未返回可预览的技能正文".into()); }
+        let encoded: String = value["content"].as_str().unwrap_or_default().chars().filter(|c| !c.is_whitespace()).collect();
+        let content = String::from_utf8(scan::b64_decode(&encoded)?).map_err(|e| e.to_string())?;
+        Ok(MarketSkillDetail { description: scan::extract_description(&content), skill_md: content,
+            owner_name: repo, files: vec![MarketSkillFile {path:"SKILL.md".into(),size_bytes:value["size"].as_u64().unwrap_or(0)}],
+            ..Default::default() })
+    }).await.map_err(|e| e.to_string())?
+}
+
+pub fn github_list(repo: &str, subpath: &str, skills_root: &str) -> Result<Vec<MarketSkill>, String> {
+    if !skills_sh::valid_repo(repo) { return Err("GitHub 仓库格式无效".into()); }
+    scan::validate_category_path(subpath)?;
+    let tree = super::catalog::json("GET", &format!("https://api.github.com/repos/{repo}/git/trees/HEAD?recursive=1"), None)?;
+    let paths = github_skill_paths(&tree, subpath)?;
+    let installed_names = scan::skill_names(skills_root);
+    let stars = 0;
+    Ok(paths.into_iter().map(|path| {
+        let name = path.rsplit('/').next().unwrap_or(&path).to_string();
+        let relative = path.strip_prefix(subpath.trim_matches('/')).unwrap_or(&path).trim_matches('/');
+        let category = relative.split_once('/').map(|(c, _)| c).unwrap_or("github");
+        MarketSkill {
+            installed: installed_names.contains(&name.to_lowercase()),
+            reference: path.clone(), display_name: name.clone(), name,
+            description: format!("{repo} 仓库技能 · {path}。使用要求请查看来源中的 SKILL.md。"),
+            downloads: 0, updated_ts: 0, owner: repo.into(), icon: String::new(), version: String::new(),
+            topics: vec![path.clone()], featured: false,
+            owner_image: format!("https://github.com/{}.png", repo.split('/').next().unwrap_or_default()),
+            source_kind: "github".into(), security: String::new(), icon_url: String::new(),
+            category: category.into(), stars,
+        }
+    }).collect())
 }
 
 /// GitHub 仓库安装：下载 tarball → 解压 → 拷贝对应技能目录
@@ -1027,7 +1022,7 @@ pub fn github_install(repo: &str, skill_path: &str, skills_root: &str) -> Result
     github_install_named(repo, Some(skill_path), skills_root, name)
 }
 
-fn extract_github_skill(archive: &Path, destination: &Path, skill_path: Option<&str>, name: &str) -> Result<PathBuf, String> {
+pub(crate) fn extract_github_skill(archive: &Path, destination: &Path, skill_path: Option<&str>, name: &str) -> Result<PathBuf, String> {
     std::fs::create_dir_all(destination).map_err(|e| format!("创建解压目录失败: {e}"))?;
     // Locate using only skill markers first. Unrelated repository files can
     // contain Unix symlinks (e.g. Vercel's root CLAUDE.md), which Windows tar
@@ -1072,7 +1067,7 @@ fn validate_repository_path(path: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn github_install_named_at(repo: &str, skill_path: Option<&str>, skills_root: &str, name: &str, revision: &str) -> Result<String, String> {
+pub(crate) fn github_install_named_at(repo: &str, skill_path: Option<&str>, skills_root: &str, name: &str, revision: &str) -> Result<String, String> {
     let repo = repo.trim_matches('/');
     if !skills_sh::valid_repo(repo) { return Err("GitHub 仓库格式应为 owner/repo".into()); }
     scan::validate_category(name)?;
@@ -1217,6 +1212,30 @@ pub fn adopt(skills_dir: &str, dir_name: &str, skills_root: &str) -> Result<Stri
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn skillhub_official_page_retains_total_namespace_and_current_fields(){
+        let root=crate::commands::test_scratch("skillhub-catalog-page");
+        let value=serde_json::json!({"code":0,"data":{"total":125,"skills":[{"slug":"same-name","name":"中文技能","namespace":{"handle":"publisher-one"},"iconUrl":"https://example.org/icon.png","downloads":42},{"slug":"same-name","name":"同名不同发布者","namespace":{"handle":"publisher-two"}}]}});
+        let(rows,total)=super::parse_skillhub_page(&value,&root.to_string_lossy()).unwrap();
+        assert_eq!(total,125);assert_eq!(rows.len(),2);assert_ne!(rows[0].owner,rows[1].owner);
+        assert_eq!(rows[0].display_name,"中文技能");assert_eq!(rows[0].icon_url,"https://example.org/icon.png");
+        assert!(super::parse_skillhub_page(&serde_json::json!({"results":[]}),&root.to_string_lossy()).is_err());
+        let _=std::fs::remove_dir_all(root);
+    }
+    #[test]
+    fn github_nested_categories_exclude_non_skills_and_internal_examples() {
+        let paths = super::github_skill_paths(&serde_json::json!({"tree":[
+            {"type":"blob","path":"skills/aiml/agent/demo/SKILL.md"},
+            {"type":"blob","path":"skills/aiml/agent/demo/references/example/SKILL.md"},
+            {"type":"blob","path":"skills/core/tool/SKILL.md"},
+            {"type":"blob","path":"skills/empty/README.md"},
+            {"type":"blob","path":"outside/SKILL.md"},
+            {"type":"blob","path":".agent/skills/internal/SKILL.md"}
+        ]}), "skills").unwrap();
+        assert_eq!(paths, vec!["skills/aiml/agent/demo", "skills/core/tool"]);
+        assert!(super::github_skill_paths(&serde_json::json!({"tree":[],"truncated":true}), "skills").is_err());
+    }
+
     use super::*;
 
     #[test]

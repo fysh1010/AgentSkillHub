@@ -13,6 +13,9 @@ pub mod known_agents;
 pub mod manifest;
 pub mod market;
 pub mod market_http;
+pub mod catalog;
+pub mod modelscope;
+pub mod volcengine_market;
 pub mod mcpso;
 pub mod scan;
 pub mod security;
@@ -133,7 +136,9 @@ pub fn load_config(app: &AppHandle) -> AppConfig {
         // 移除已下线的内置源（Anthropic 官方技能，用户反馈无用）
         cfg.market_sources.retain(|s| s.id != "github:anthropics/skills");
     }
-    for source in market::default_market_sources().into_iter().filter(|s| ["skills-sh", "skillsmp"].contains(&s.id.as_str())) {
+    // 只撤回上一版的小型内置技能集，保留用户源和所有已安装技能。
+    cfg.market_sources.retain(|s| !["builtin:aliyun","builtin:deerflow","builtin:volcengine","builtin:baidu","builtin:antv","builtin:cloudbase"].contains(&s.id.as_str()));
+    for source in market::default_market_sources().into_iter().filter(|s| s.id.starts_with("builtin:") || ["skills-sh", "skillsmp"].contains(&s.id.as_str())) {
         if !cfg.market_sources.iter().any(|s| s.id == source.id) { cfg.market_sources.push(source); }
     }
     for source in &mut cfg.market_sources {
@@ -940,7 +945,7 @@ pub fn market_save_source(state: State<AppState>, source: MarketSource) -> Resul
 #[tauri::command]
 pub fn market_remove_source(state: State<AppState>, id: String) -> Result<AppConfig, String> {
     update_market_config(&state, |cfg| {
-        if ["clawhub", "tencent-skillhub", "skills-sh", "skillsmp"].contains(&id.as_str()) {
+        if id.starts_with("builtin:") || ["clawhub", "tencent-skillhub", "skills-sh", "skillsmp"].contains(&id.as_str()) {
             return Err("内置技能源不可删除".into());
         }
         cfg.market_sources.retain(|s| s.id != id);
@@ -949,6 +954,47 @@ pub fn market_remove_source(state: State<AppState>, id: String) -> Result<AppCon
 }
 
 /// 浏览市场（带错误信息的版本，供前端提示）。
+#[derive(serde::Serialize)]
+pub struct MarketPage {
+    skills: Vec<MarketSkill>,
+    has_more: bool,
+    total: Option<u64>,
+}
+
+/// 每次只取一页；分页来源直达当前页，避免翻页时重取之前所有页面。
+#[tauri::command]
+pub async fn market_browse_page(state: State<'_,AppState>,source_id:String,query:String,page:u32)->Result<MarketPage,String>{
+    if query.len()>500||page==0||page>100_000{return Err("分页或查询无效".into());}
+    let (source,root)={let cfg=state.config.lock().unwrap();(cfg.market_sources.iter().find(|s|s.id==source_id).cloned().ok_or("市场源不存在")?,cfg.skills_root.clone())};
+    let key=if source.kind=="skillsmp"{market::skillsmp::access_key(&state)?}else{zeroize::Zeroizing::new(String::new())};
+    tauri::async_runtime::spawn_blocking(move||{
+        let size=catalog::PAGE_SIZE;
+        if source.kind=="modelscope"{
+            let (skills,total)=modelscope::skill_page(&modelscope::list("skills",&query,page as usize)?,&root)?;
+            return Ok(MarketPage{skills,has_more:(page as usize)*size<(total as usize),total:Some(total)});
+        }
+        if source.kind=="skillsmp"{let result=market::skillsmp::browse(&query,page,&root,&key)?;return Ok(MarketPage{skills:result.skills,has_more:result.has_more,total:None});}
+        let (mut skills,has_more,total)=match source.kind.as_str(){
+            "skillhub"=>{let(rows,total)=market::skillhub_page(&query,&root,page)?;(rows,(page as usize)*size<(total as usize),Some(total))},
+            "clawhub" if query.is_empty()=>{let(rows,cursor)=market::clawhub_page(&root,page)?;(rows,cursor.is_some(),None)},
+            "clawhub"=>{let rows=market::clawhub_search(&query,&root)?;let total=rows.len();let rows=rows.into_iter().skip((page as usize-1)*size).take(size).collect();(rows,page as usize*size<total,None)},
+            "github"|"skills-sh"=>{
+                let rows=if source.kind=="github"{market::github_list(&source.repo,&source.subpath,&root)?}else{market::skills_sh::browse(&query,&root)?};
+                let query=query.trim().to_lowercase();let rows:Vec<_>=rows.into_iter().filter(|s|format!("{} {} {}",s.name,s.reference,s.description).to_lowercase().contains(&query)).collect();
+                let total=rows.len();let rows=rows.into_iter().skip((page as usize-1)*size).take(size).collect();(rows,page as usize*size<total,Some(total as u64))
+            },
+            _=>return Err("此来源是网站目录，请打开来源浏览".into()),
+        };
+        skills.truncate(size);Ok(MarketPage{skills,has_more,total})
+    }).await.map_err(|e|e.to_string())?
+}
+
+#[tauri::command]
+pub async fn market_modelscope_detail(path:String)->Result<MarketSkillDetail,String>{
+    tauri::async_runtime::spawn_blocking(move||modelscope::skill_detail(&path)).await.map_err(|e|e.to_string())?
+}
+
+/// 浏览市场（兼容旧调用）。
 ///
 /// 必须是 async 命令：同步命令跑在主线程上，市场要发多个 HTTP 请求
 /// （超时上限 60s），期间整个窗口会被卡死、连加载动画都渲染不出来。
@@ -982,8 +1028,13 @@ pub async fn market_list_ex(
                     }
                 }
                 "skillhub" => market::skillhub_search(&query, &skills_root, page),
-                "github" => market::github_list(&repo, &subpath, &skills_root),
+                "github" => market::github_list(&repo, &subpath, &skills_root).map(|mut rows| {
+                    let query = query.trim().to_lowercase();
+                    rows.retain(|s| format!("{} {} {}",s.name,s.reference,s.description).to_lowercase().contains(&query));
+                    rows
+                }),
                 "skills-sh" => market::skills_sh::browse(&query, &skills_root),
+                "modelscope" => modelscope::skill_page(&modelscope::list("skills", &query, page.max(1) as usize)?, &skills_root).map(|(rows,_)|rows),
                 "skillsmp" => market::skillsmp::browse(&query, page, &skills_root, &skillsmp_key).map(|page|page.skills),
                 "directory" => Err("此来源是网站目录，请使用「打开目录」浏览，取得仓库地址后添加 GitHub 源安装".into()),
                 _ => Err(format!("未知源类型: {kind}")),
@@ -996,8 +1047,8 @@ pub async fn market_list_ex(
 }
 
 #[tauri::command]
-pub async fn market_skill_detail(slug: String) -> Result<crate::models::MarketSkillDetail, String> {
-    tauri::async_runtime::spawn_blocking(move || market::skillhub_detail(&slug))
+pub async fn market_skill_detail(slug: String, namespace: Option<String>) -> Result<crate::models::MarketSkillDetail, String> {
+    tauri::async_runtime::spawn_blocking(move || market::skillhub_detail(&slug, namespace.as_deref()))
         .await
         .map_err(|e| e.to_string())?
 }

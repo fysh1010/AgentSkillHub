@@ -1,15 +1,13 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref, computed } from "vue";
-import { store, loadAll, toast, toggleSkill, ensureTranslate, needsTranslation, transMap } from "../store";
+import { store, loadAll, toast, toggleSkill, ensureTranslate } from "../store";
 import {
   marketSources,
-  marketList,
   marketSkillDetail,
   marketInstall,
   marketSaveSource,
   marketRemoveSource,
   openMarketLink,
-  skillsmpSearch,
   skillsmpAccess,
   setSkillsmpKey,
   ensureSkillIcon,
@@ -20,8 +18,13 @@ import {
 import type { MarketSource, MarketSkill, MarketSkillDetail, SecurityReport } from "../types";
 import { useEsc } from "../composables/useEsc";
 import SkillIcon from "../components/SkillIcon.vue";
+import MarketDescription from "../components/MarketDescription.vue";
+import MarketLoading from "../components/MarketLoading.vue";
 import ConfirmDialog from "../components/ConfirmDialog.vue";
 import { categoryLabel, skillCategories } from "../utils/skillCategories";
+import { marketCategory } from "../utils/marketCategories";
+import { useMarketScroll } from "../composables/useMarketScroll";
+import { invoke } from '@tauri-apps/api/core';
 
 /** 抽屉内嵌模式：去掉页面级标题，仅保留市场浏览与安装。 */
 withDefaults(defineProps<{ embedded?: boolean }>(), { embedded: false });
@@ -40,7 +43,7 @@ function identify(skill: MarketResult) {
   return `${skill.sourceId}\0${skill.owner.toLowerCase()}\0${skill.reference || skill.name}`;
 }
 function fromSource(rows: MarketSkill[], sourceId: string): MarketResult[] {
-  return rows.map(skill => ({ ...skill, sourceId }));
+  return rows.map(skill => ({ ...skill, category: marketCategory(skill.category, skill.topics, skill.name + ' ' + skill.description), sourceId }));
 }
 const activeSource = ref("");
 const query = ref("");
@@ -54,7 +57,10 @@ const installCategories = computed(() => skillCategories(store.skills));
 const showAddSource = ref(false);
 const newSource = ref<MarketSource>({ id: "", kind: "github", name: "", repo: "", subpath: "" });
 const sourceBusy = ref(false);
-const skillsmpHasMore = ref(false);
+const hasMore = ref(false);
+const totalCount = ref<number>();
+interface BrowsePage {skills:MarketSkill[];has_more:boolean;total?:number}
+const browsePage=(sourceId:string,query:string,page:number)=>invoke<BrowsePage>('market_browse_page',{sourceId,query,page});
 const skillsmpKeySet = ref(false);
 const showSkillsmpKey = ref(false);
 const skillsmpKey = ref("");
@@ -73,7 +79,7 @@ async function saveSkillsmpKey(clear = false) {
   }
 }
 const activeSourceInfo = computed(() => sources.value.find(s => s.id === activeSource.value));
-const customSource = computed(() => !!activeSourceInfo.value && !["clawhub", "tencent-skillhub", "skills-sh", "skillsmp"].includes(activeSource.value));
+const customSource = computed(() => !!activeSourceInfo.value && !activeSource.value.startsWith('builtin:') && !["clawhub", "tencent-skillhub", "skills-sh", "skillsmp"].includes(activeSource.value));
 function startSourceEdit(source?: MarketSource) {
   newSource.value = source ? { ...source } : { id: "", kind: "github", name: "", repo: "", subpath: "" };
   showAddSource.value = true;
@@ -110,13 +116,17 @@ async function openDetail(skill: MarketResult) {
   detailLoading.value = false;
   detailTab.value = "content";
   const request = ++detailRequest;
-  if (skill.source_kind !== "skillhub") return;
-  const key = `${skill.reference}@${skill.version}`;
+  if (!["skillhub", "github", "modelscope"].includes(skill.source_kind)) return;
+  const key = `${skill.sourceId}:${skill.owner}:${skill.reference}@${skill.version}`;
   const cached = detailCache.get(key);
   if (cached && !cached.preview_error) { detail.value = cached; return; }
   detailLoading.value = true;
   try {
-    const result = await marketSkillDetail(skill.reference);
+    const result = skill.source_kind==='modelscope'
+      ? await invoke<MarketSkillDetail>('market_modelscope_detail',{path:skill.owner})
+      : skill.source_kind==='github'
+      ? await invoke<MarketSkillDetail>('market_github_detail',{repo:skill.owner,path:skill.reference})
+      : await marketSkillDetail(skill.reference,skill.owner);
     if (request === detailRequest) {
       if (!result.preview_error) {
         if (detailCache.size >= 8) detailCache.delete(detailCache.keys().next().value!);
@@ -152,6 +162,7 @@ const activeKind = computed(
 // ---------- 分类筛选 ----------
 
 const activeCat = ref("全部");
+const sortBy = ref('popular');
 
 /// 官方分类 key → 中文标签（兼容腾讯 SkillHub 与 ClawHub 两套分类体系）
 const CATEGORY_LABELS: Record<string, string> = {
@@ -225,8 +236,10 @@ const filteredSkills = computed(() => {
 
 /// 分类分组的推荐区：每个分类一个区块，区内按下载量降序（推荐 = 各分类热门优先）
 const grouped = computed(() => {
+  const sorted = [...filteredSkills.value].sort((a,b) => sortBy.value === 'name' ? a.display_name.localeCompare(b.display_name,'zh') : b.downloads-a.downloads || b.stars-a.stars);
+  if (sortBy.value !== 'category') return [{cat:'all',label:sortBy.value==='name'?'按名称':'热门优先',skills:sorted}];
   const map = new Map<string, MarketResult[]>();
-  for (const s of filteredSkills.value) {
+  for (const s of sorted) {
     const c = s.category || "";
     if (!map.has(c)) map.set(c, []);
     map.get(c)!.push(s);
@@ -261,37 +274,32 @@ async function browse() {
   if (!activeSource.value) return;
   const request = ++browseRequest;
   const sourceId = activeSource.value;
-  const kind = activeKind.value;
   const keyword = searchInput.value.trim();
   closeDetail();
   skills.value = [];
+  totalCount.value=undefined;
   loadingMore.value = false;
-  skillsmpHasMore.value = false;
+  hasMore.value = false;
   loading.value = true;
   error.value = "";
   query.value = keyword;
   activeCat.value = "全部";
   page.value = 1;
   noMore.value = false;
+  moreError.value='';
   if (activeKind.value === "directory") { skills.value = []; loading.value = false; return; }
   if (activeKind.value === "skillsmp" && !query.value) {
     skills.value = [];
-    skillsmpHasMore.value = false;
+    hasMore.value = false;
     loading.value = false;
     return;
   }
   try {
-    if (kind === 'skillsmp') {
-      const result = await skillsmpSearch(keyword);
-      if (request !== browseRequest) return;
-      skills.value = fromSource(result.skills, sourceId);
-      skillsmpHasMore.value = result.has_more;
-      page.value = result.page;
-    } else {
-      const result = await marketList(sourceId, keyword, 1);
-      if (request !== browseRequest) return;
-      skills.value = fromSource(result, sourceId);
-    }
+    const result=await browsePage(sourceId,keyword,1);
+    if(request!==browseRequest)return;
+    skills.value=fromSource(result.skills,sourceId);
+    hasMore.value=result.has_more;
+    totalCount.value=typeof result.total==='number'?result.total:undefined;
     // 已安装但缺本地图标的技能，后台补官方图标（落盘后刷新技能库展示）
     backfillIcons();
   } catch (e) {
@@ -327,17 +335,10 @@ function backfillIcons() {
 // ---------- 分页 + 无限滚动 ----------
 
 const page = ref(1);
-const CLAWHUB_MAX_PAGES = 6;
 const loadingMore = ref(false);
 const noMore = ref(false);
-
-/// 能否继续翻页：只有 ClawHub 推荐支持（cursor 懒加载，上限 6 页）。
-/// 腾讯公开接口不支持翻页（page/offset 均被忽略），固定返回 60 条精选。
-const canLoadMore = computed(() => {
-  if (loading.value || noMore.value) return false;
-  if (activeKind.value === 'skillsmp') return !!query.value && skillsmpHasMore.value;
-  return activeKind.value === "clawhub" && !query.value && page.value < CLAWHUB_MAX_PAGES;
-});
+const moreError = ref('');
+const canLoadMore = computed(() => !loading.value && !noMore.value && hasMore.value);
 
 /** 跨页去重（ClawHub 两个排序维度的流可能重复出现同一技能） */
 function appendDeduped(more: MarketResult[]) {
@@ -354,30 +355,24 @@ async function loadMore() {
   if (loadingMore.value || !activeSource.value || !canLoadMore.value) return;
   const request = browseRequest;
   const sourceId = activeSource.value;
-  const kind = activeKind.value;
   const keyword = query.value;
   loadingMore.value = true;
   try {
     const next = page.value + 1;
-    let more: MarketSkill[];
-    if (kind === 'skillsmp') {
-      const result = await skillsmpSearch(keyword, next);
-      if (request !== browseRequest) return;
-      more = result.skills;
-      skillsmpHasMore.value = result.has_more;
-      page.value = result.page;
-    } else {
-      more = await marketList(sourceId, keyword, next);
-      if (request !== browseRequest) return;
-      page.value = next;
-    }
+    moreError.value='';
+    const result=await browsePage(sourceId,keyword,next);
+    if(request!==browseRequest)return;
+    const more=result.skills;
+    hasMore.value=result.has_more;
+    totalCount.value=typeof result.total==='number'?result.total:undefined;
+    page.value=next;
     if (!more.length) {
       noMore.value = true;
       return;
     }
     appendDeduped(fromSource(more, sourceId));
   } catch (e) {
-    if (request === browseRequest) toast(String(e), "error");
+    if (request === browseRequest) moreError.value=String(e);
   } finally {
     if (request === browseRequest) loadingMore.value = false;
   }
@@ -385,19 +380,8 @@ async function loadMore() {
 
 // 滚动到底自动加载：哨兵元素进入视口即触发
 const sentinel = ref<HTMLElement | null>(null);
-let observer: IntersectionObserver | null = null;
-
-onMounted(() => {
-  observer = new IntersectionObserver(
-    (entries) => {
-      if (entries.some((e) => e.isIntersecting)) loadMore();
-    },
-    { rootMargin: "400px" }
-  );
-  if (sentinel.value) observer.observe(sentinel.value);
-});
+useMarketScroll(sentinel,()=>canLoadMore.value&&!loadingMore.value&&!moreError.value,()=>void loadMore());
 onUnmounted(() => {
-  observer?.disconnect();
   browseRequest++;
   detailRequest++;
   detailCache.clear();
@@ -616,6 +600,7 @@ function sourceLabel(s: MarketSkill): string {
   if (s.source_kind === "github") return "GitHub";
   if (s.source_kind === "skills-sh") return "skills.sh";
   if (s.source_kind === "skillsmp") return "SkillsMP";
+  if (s.source_kind === "modelscope") return "魔搭";
   return s.source_kind || "市场";
 }
 
@@ -625,6 +610,7 @@ function sourcePillMark(s: MarketSource): string {
   if (s.kind === "github") return "📦";
   if (s.kind === "skills-sh") return "↗";
   if (s.kind === "skillsmp") return "⌕";
+  if (s.kind === "modelscope") return "◈";
   if (s.kind === "directory") return "◈";
   return "";
 }
@@ -633,12 +619,12 @@ onMounted(loadSources);
 </script>
 
 <template>
-  <div :class="{ embedded }">
+  <div class="skill-market" :class="{ embedded }">
     <header v-if="!embedded" class="page-head">
       <div>
         <h1>安装技能</h1>
         <p class="sub">
-          从腾讯 SkillHub / ClawHub / skills.sh / 自定义源安装到中央仓库（{{
+          从腾讯 SkillHub / 阿里魔搭 / ClawHub / skills.sh / 自定义源安装到中央仓库（{{
             store.config?.skills_root || '未设置'
           }}）
         </p>
@@ -653,6 +639,7 @@ onMounted(loadSources);
       </button>
     </div>
 
+    <div class="catalog-content">
     <!-- 新增源 -->
     <form v-if="showAddSource" class="card add-source" @submit.prevent="addSource()">
       <select v-model="newSource.kind" class="input" aria-label="技能源类型" :disabled="sourceBusy"><option value="github">GitHub 技能仓库</option><option value="directory">网站目录</option></select>
@@ -696,6 +683,7 @@ onMounted(loadSources);
     </div>
     <div v-if="activeKind==='directory' && activeSourceInfo" class="card directory-source"><SkillIcon :name="activeSourceInfo.name" :identity="activeSourceInfo.id"/><div><h3>{{activeSourceInfo.name}}</h3><p>打开目录查看技能，复制 GitHub 仓库地址后添加为技能源。网站目录提供浏览入口。</p><code>{{activeSourceInfo.repo}}</code></div><button class="btn primary" @click="openSource()">打开目录 ↗</button></div>
 
+    <div v-if="activeKind!=='directory'" class="market-controls">
     <!-- 搜索（clawhub / skillhub 支持关键词；github 留空列全部） -->
     <div v-if="activeKind!=='directory'" class="search-bar">
       <input
@@ -703,7 +691,7 @@ onMounted(loadSources);
         class="input"
         :placeholder="
           activeKind === 'skillsmp' ? '搜索 SkillsMP 技能，例如 pdf、browser、react…' : activeKind === 'skills-sh' ? '筛选本周趋势中的名称或 GitHub 仓库…' : activeKind === 'github'
-            ? 'GitHub 源直接列出仓库内全部技能，无需搜索'
+            ? '按名称、目录或功能筛选官方仓库技能'
             : activeKind === 'clawhub'
               ? '搜索 ClawHub 技能（留空浏览社区推荐 feed）'
               : '搜索技能关键词，如 screenshot、pdf、design…（留空即浏览下载量热门榜）'
@@ -715,15 +703,18 @@ onMounted(loadSources);
       </button>
     </div>
 
-    <div v-if="activeKind!=='directory'" class="install-target">
+    <div class="market-options">
+    <div class="install-target" title="更新已有技能时保留原分类">
       <label for="install-category">新技能保存到</label>
       <select id="install-category" v-model="installCategory" class="input" :disabled="!!installing">
         <option value="">未分类（根目录）</option>
         <option v-for="category in installCategories" :key="category" :value="category">{{ categoryLabel(category) }}</option>
       </select>
-      <span>更新已有技能时保留原分类</span>
     </div>
 
+    <label class="sort-control" title="优先来源下载量，其次收藏或 Star。分类与排序作用于已加载结果。">排序 <select v-model="sortBy" aria-label="技能市场排序"><option value="popular">热门优先</option><option value="category">按功能分组</option><option value="name">按名称</option></select></label>
+    <p v-if="skills.length" class="catalog-count">已加载 {{skills.length}}<span v-if="totalCount!==undefined"> / {{totalCount.toLocaleString()}}</span> 项 · 每页 60 项</p>
+    </div>
     <!-- 分类筛选（基于当前结果集动态生成） -->
     <div v-if="categories.length > 1" class="cats">
       <button class="cat" :class="{ active: activeCat === '全部' }" @click="activeCat = '全部'">
@@ -739,12 +730,14 @@ onMounted(loadSources);
         {{ topicLabel(c) }} <span class="cat-count">{{ n }}</span>
       </button>
     </div>
+    </div>
 
     <div v-if="error" class="err-box">{{ error }}</div>
+    <MarketLoading v-if="loading" :key="activeSource" :source="activeSourceInfo?.name" />
 
     <!-- 技能卡片：按分类分组展示，区内热门优先 -->
     <template v-for="g in grouped" :key="g.cat">
-      <div class="group-head">
+      <div v-if="sortBy==='category'&&g.skills.length" class="group-head">
         <span class="group-title">{{ g.label }}</span>
         <span class="group-count">{{ g.skills.length }} 个技能</span>
         <span class="group-line"></span>
@@ -777,6 +770,8 @@ onMounted(loadSources);
                   class="avatar"
                   :src="s.owner_image"
                   alt=""
+                  loading="lazy"
+                  decoding="async"
                   @error="s.owner_image = ''"
                 />
                 @{{ s.owner }}
@@ -789,18 +784,10 @@ onMounted(loadSources);
           </div>
         </div>
 
-        <p class="mk-desc">
-          {{ showDesc(s.description) }}
-          <button
-            v-if="needsTranslation(s.description) && !transMap[s.description]"
-            class="trans-btn"
-            title="翻译成中文"
-            @click.stop="ensureTranslate(s.description)"
-          >译</button>
-        </p>
+        <MarketDescription :text="s.description" :title="s.display_name" />
 
         <div v-if="s.topics && s.topics.length" class="mk-topics">
-          <span v-for="t in s.topics.slice(0, 4)" :key="t" class="topic">{{ t }}</span>
+          <span v-for="t in s.topics.slice(0, 2)" :key="t" class="topic" :title="t">{{ t }}</span>
         </div>
 
         <div class="mk-meta">
@@ -812,9 +799,10 @@ onMounted(loadSources);
               ⚠️ 留意
             </span>
             <span v-if="s.downloads" class="meta-t" title="安装量">⬇ {{ fmtDownloads(s.downloads) }}</span>
-            <span v-if="s.updated_ts" class="meta-t">{{ fmtDate(s.updated_ts) }}</span>
+            <span v-if="s.updated_ts" class="meta-t meta-date">{{ fmtDate(s.updated_ts) }}</span>
           </span>
           <span class="mk-actions">
+            <button class="mk-detail-link" @click.stop="openDetail(s)">详情</button>
             <template v-if="s.installed">
               <button
                 v-if="hasUpdate(s)"
@@ -836,7 +824,6 @@ onMounted(loadSources);
             </button>
           </span>
         </div>
-        <button class="mk-detail-link" @click.stop="openDetail(s)">查看详情 <span aria-hidden="true">↗</span></button>
       </div>
       </div>
     </template>
@@ -844,17 +831,13 @@ onMounted(loadSources);
     <!-- 无限滚动：滚到底部自动加载下一页 -->
     <div ref="sentinel" style="height: 1px"></div>
     <div
-      v-if="loadingMore || (canLoadMore && filteredSkills.length > 6)"
+      v-if="loadingMore || canLoadMore"
       class="load-hint"
     >
       {{ loadingMore ? "正在加载更多…" : "下滑加载更多" }}
+      <button v-if="canLoadMore&&!loadingMore&&!moreError" class="btn" @click="loadMore()">加载下一页</button>
     </div>
-    <div
-      v-else-if="activeKind === 'skillhub' && !loading && skills.length"
-      class="load-hint"
-    >
-      腾讯 SkillHub 接口最多返回 60 条精选，更多技能请用关键词搜索
-    </div>
+    <p v-if="moreError" class="err-box">{{moreError}} <button class="btn" @click="loadMore()">重试加载</button></p>
 
     <!-- 空状态 -->
     <div
@@ -872,6 +855,7 @@ onMounted(loadSources);
       <template v-else>没有找到技能，换个关键词试试。</template>
     </div>
 
+    </div>
     <!-- 市场详情：列表信息即刻可见，腾讯源再加载官方详情和公开 SKILL.md。 -->
     <div v-if="selected" class="modal-mask" @click.self="closeDetail">
       <section class="modal market-detail" role="dialog" aria-modal="true" :aria-label="`${selected.display_name} 技能详情`">
@@ -908,7 +892,7 @@ onMounted(loadSources);
           <p v-if="detail?.changelog" class="market-detail-change"><b>更新说明</b> {{ detail.changelog }}</p>
           <p v-if="detailLoading" class="market-detail-notice">正在读取官方详情和技能内容…</p>
           <p v-if="detailError" class="market-detail-notice error">官方详情暂时无法加载：{{ detailError }} <button @click="openDetail(selected)">重试</button></p>
-          <template v-if="selected.source_kind === 'skillhub' && detail">
+          <template v-if="detail">
             <div class="market-detail-tabs" role="tablist" aria-label="技能内容">
               <button role="tab" :aria-selected="detailTab === 'content'" :class="{ active: detailTab === 'content' }" @click="detailTab = 'content'">SKILL.md</button>
               <button role="tab" :aria-selected="detailTab === 'files'" :class="{ active: detailTab === 'files' }" @click="detailTab = 'files'">文件清单 · {{ detail.files.length }}</button>
@@ -923,7 +907,7 @@ onMounted(loadSources);
               <p v-if="!detail.files.length" class="market-detail-notice">暂无公开文件清单。</p>
             </div>
           </template>
-          <p v-else-if="selected.source_kind !== 'skillhub'" class="market-detail-notice">该市场源暂未提供在线文件预览。安装后可在技能库查看完整 SKILL.md。<button v-if="['skills-sh','skillsmp'].includes(selected.source_kind)" @click="openMarketLink(selected.source_kind==='skillsmp'?selected.owner:`https://github.com/${selected.owner}`).catch(e=>toast(String(e),'error'))">查看原仓库 ↗</button></p>
+          <p v-else-if="!['skillhub','github','modelscope'].includes(selected.source_kind)" class="market-detail-notice">该市场源暂未提供在线文件预览。安装后可在技能库查看完整 SKILL.md。<button v-if="['skills-sh','skillsmp'].includes(selected.source_kind)" @click="openMarketLink(selected.source_kind==='skillsmp'?selected.owner:`https://github.com/${selected.owner}`).catch(e=>toast(String(e),'error'))">查看原仓库 ↗</button></p>
         </div>
         <div class="modal-foot">
           <span v-if="selected.installed && !hasUpdate(selected)" class="badge green">✓ 已安装</span>
@@ -985,6 +969,16 @@ onMounted(loadSources);
 </template>
 
 <style scoped>
+.catalog-content{container-type:inline-size}
+.skill-market>.page-head{margin:0 0 12px;padding:12px 14px;gap:12px}
+.skill-market>.page-head h1{font-size:20px}
+.skill-market>.page-head .sub{margin-top:3px;font-size:11px}
+.market-controls{margin-bottom:12px}
+.market-options{display:flex;align-items:center;flex-wrap:wrap;gap:8px 18px;margin:8px 0}
+.sort-control{display:flex;align-items:center;gap:7px;font-size:12px;color:var(--muted)}
+.sort-control select{width:auto;padding:5px 8px;font-size:12px}
+.catalog-count{margin:0 0 0 auto;font-size:11px;color:var(--faint);white-space:nowrap}
+.cats{gap:5px;margin:0}.cat{padding:3px 8px;font-size:11px}.cat-count{font-size:10px}
 .skillsmp-access {
   display: flex;
   flex-wrap: wrap;
@@ -1006,8 +1000,8 @@ onMounted(loadSources);
 }
 .skillsmp-access input { flex: 1; min-width: 220px; }
 .skillsmp-access p { width: 100%; margin: 0; font-size: 11px; }
-.install-target { display:flex; align-items:center; flex-wrap:wrap; gap:10px; margin:0 0 18px; font-size:12px; color:var(--muted); }
-.install-target .input { width:190px; padding:7px 10px; font-size:12px; }
+.install-target { display:flex; align-items:center; flex-wrap:wrap; gap:7px; font-size:12px; color:var(--muted); }
+.install-target .input { width:170px; padding:5px 8px; font-size:12px; }
 .install-target > span { color:var(--faint); font-size:11px; }
 .embedded-bar { display:flex; justify-content:flex-end; margin-bottom:14px; }
 .add-source {
@@ -1017,24 +1011,24 @@ onMounted(loadSources);
   padding: 12px;
   margin-bottom: 14px;
 }
-.source-explain{grid-column:1/-1;margin:0;font-size:11px;color:var(--muted)}.source-actions{display:flex;align-items:center;flex-wrap:wrap;gap:14px;margin:-3px 0 16px;font-size:11px;color:var(--muted)}.source-actions .text-btn{border:0;background:none;color:var(--accent);font:inherit;cursor:pointer;padding:0}.source-pill small{font-size:10px;opacity:.7}.directory-source{display:flex;align-items:flex-start;gap:14px;padding:24px}.directory-source>div{flex:1;min-width:0}.directory-source h3{font-size:15px;margin:0}.directory-source p{font-size:12px;color:var(--muted);line-height:1.8}.directory-source code{font-size:11px;color:var(--faint);overflow-wrap:anywhere}@media(max-width:1000px){.add-source{grid-template-columns:1fr 1fr}.source-explain{grid-column:1/-1}}@media(max-width:620px){.add-source{grid-template-columns:1fr}.directory-source{flex-wrap:wrap}}
+.source-explain{grid-column:1/-1;margin:0;font-size:11px;color:var(--muted)}.source-actions{display:flex;align-items:center;flex-wrap:wrap;gap:12px;margin:0 0 8px;font-size:11px;color:var(--muted)}.source-actions .text-btn{border:0;background:none;color:var(--accent);font:inherit;cursor:pointer;padding:0}.source-pill small{font-size:10px;opacity:.7}.directory-source{display:flex;align-items:flex-start;gap:14px;padding:24px}.directory-source>div{flex:1;min-width:0}.directory-source h3{font-size:15px;margin:0}.directory-source p{font-size:12px;color:var(--muted);line-height:1.8}.directory-source code{font-size:11px;color:var(--faint);overflow-wrap:anywhere}@media(max-width:1000px){.add-source{grid-template-columns:1fr 1fr}.source-explain{grid-column:1/-1}}@media(max-width:620px){.add-source{grid-template-columns:1fr}.directory-source{flex-wrap:wrap}}
 
 .sources {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  margin-bottom: 14px;
+  margin-bottom: 8px;
 }
 .source-pill {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 7px 14px;
+  padding: 5px 10px;
   border-radius: 999px;
   border: 1px solid var(--border);
   background: var(--panel);
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 500;
   cursor: pointer;
   box-shadow: var(--glass-highlight);
@@ -1077,7 +1071,7 @@ onMounted(loadSources);
 .search-bar {
   display: flex;
   gap: 10px;
-  margin-bottom: 16px;
+  margin-bottom: 8px;
 }
 .search-bar .input {
   flex: 1;
@@ -1095,9 +1089,12 @@ onMounted(loadSources);
 
 .grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
-  gap: 14px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
 }
+@container (min-width:780px){.grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@container (min-width:1000px){.grid{grid-template-columns:repeat(4,minmax(0,1fr))}}
+@container (min-width:1280px){.grid{grid-template-columns:repeat(5,minmax(0,1fr))}}
 
 .load-hint {
   text-align: center;
@@ -1161,10 +1158,13 @@ onMounted(loadSources);
 .mk {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 7px;
+  height:196px;
+  min-width:0;
+  padding:12px;
   cursor: pointer;
   content-visibility: auto;
-  contain-intrinsic-size: auto 215px;
+  contain-intrinsic-size: auto 196px;
 }
 .mk:hover {
   box-shadow: var(--shadow), var(--glass-highlight);
@@ -1173,7 +1173,7 @@ onMounted(loadSources);
   transform: translateY(-2px);
 }
 .mk:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.mk-detail-link { align-self: flex-end; padding: 0; border: 0; background: none; color: var(--accent); font: inherit; font-size: 11px; cursor: pointer; }
+.mk-detail-link { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; font-size: 11px; cursor: pointer; white-space:nowrap; }
 .mk-detail-link:hover { text-decoration: underline; }
 .mk.featured {
   border-color: var(--border);
@@ -1182,11 +1182,11 @@ onMounted(loadSources);
 .mk-head {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 9px;
 }
 .mk-icon {
-  width: 44px;
-  height: 44px;
+  width: 34px;
+  height: 34px;
 }
 .mk-title {
   min-width: 0;
@@ -1198,7 +1198,9 @@ onMounted(loadSources);
   gap: 6px;
 }
 .mk-name {
-  font-size: 14px;
+  font-size: 13px;
+  min-width:0;
+  flex:1;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1206,17 +1208,18 @@ onMounted(loadSources);
 .mk-sub {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 5px;
   margin-top: 4px;
-  font-size: 11.5px;
+  font-size: 10.5px;
   color: var(--muted);
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  overflow:hidden;
 }
 .mk-owner {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  max-width: 140px;
+  max-width: 105px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1258,23 +1261,10 @@ onMounted(loadSources);
   color: var(--muted);
 }
 
-.mk-desc {
-  font-size: 12.5px;
-  line-height: 1.6;
-  color: var(--muted);
-  display: -webkit-box;
-  -webkit-line-clamp: 3;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-  min-height: 0;
-}
-.mk-desc .trans-btn {
-  margin-left: 0;
-}
-
 .mk-topics {
   display: flex;
-  flex-wrap: wrap;
+  overflow:hidden;
+  white-space:nowrap;
   gap: 5px;
 }
 .topic {
@@ -1284,6 +1274,7 @@ onMounted(loadSources);
   background: rgba(124, 92, 255, 0.1);
   border: 1px solid rgba(124, 92, 255, 0.22);
   color: #a78bfa;
+  min-width:0;overflow:hidden;text-overflow:ellipsis;
 }
 
 .mk-meta {
@@ -1320,7 +1311,9 @@ onMounted(loadSources);
 .mk-actions {
   display: flex;
   align-items: center;
+  gap:8px;
 }
+.meta-date{display:none}.meta-left{min-width:0}.mk-name-row>.badge{font-size:9px;padding:1px 5px;flex-shrink:0}
 .mk-install {
   padding: 4px 14px;
   font-size: 12px;

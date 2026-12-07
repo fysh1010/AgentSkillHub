@@ -12,7 +12,9 @@ import { setTimeout as pause } from "node:timers/promises";
 const maintenanceOnly = process.argv.includes("--maintenance-only");
 // --offline 只跳过外部 Registry 搜索；部署、暂停、恢复及本地握手仍走真实后端。
 const offline = process.argv.includes("--offline");
-const args = process.argv.slice(2).filter(arg => !["--build", "--maintenance-only", "--offline"].includes(arg));
+const catalogOnline = process.argv.includes("--catalog-online");
+const catalogOnly = process.argv.includes("--catalog-only");
+const args = process.argv.slice(2).filter(arg => !["--build", "--maintenance-only", "--offline", "--catalog-online", "--catalog-only"].includes(arg));
 const exe = path.resolve(args[0] || "src-tauri/target/debug/agentskillhub.exe");
 const output = path.resolve(args[1] || path.join(tmpdir(), "agentskillhub-mcp-ui.png"));
 const validationId = process.env.MCP_VALIDATION_ID || "com.agentskillhub.validation";
@@ -91,7 +93,7 @@ try {
   const { verifyIntegratedMarkets } = await import('./verify-integrated-markets.mjs');
   await verifyIntegratedMarkets({ invoke, root, checks, online: !offline });
   const {verifyProbeBackend}=await import("./verify-mcp-probe.mjs");
-  const probeFixtures=maintenanceOnly ? null : await verifyProbeBackend({invoke,root,checks});
+  const probeFixtures=maintenanceOnly||catalogOnly ? null : await verifyProbeBackend({invoke,root,checks});
   const click = async text => {
     const ok = await evaluate(`(()=>{const b=[...document.querySelectorAll('button,summary,input[role="switch"]')].find(b=>b.getClientRects().length&&(b.textContent.trim()=== ${JSON.stringify(text)} || b.getAttribute("aria-label")===${JSON.stringify(text)})); if(!b || b.disabled)return false; b.click();return true})()`);
     if (!ok) {
@@ -107,6 +109,10 @@ try {
   const dom = (fn, ...args) => evaluate("(" + fn.toString() + ")(" + args.map(a=>JSON.stringify(a)).join(",") + ")");
   const applyChanges=async()=>{await waitText("确认应用变更");await click("确认应用变更");for(let i=0;i<100;i++){if(!await dom(()=>!!document.querySelector("#preview-title,.inline-preview")))return;await pause(100);}throw new Error("配置未完成："+await dom(()=>document.querySelector(".workspace-dialog,.inline-preview")?.innerText));};
   const setField = async (selector,value) => {assert(await dom((selector,value)=>{const el=document.querySelector(selector);if(!el)return false;el.value=value;el.dispatchEvent(new Event('input',{bubbles:true}));return true;},selector,value),"找不到字段 "+selector);await pause(50);};
+  const saveEditor = async (verify) => {
+    await dom(verify=>{const c=document.querySelector('.auto-check input');if(c.checked!==verify)c.click();},verify);
+    await click(verify?'安装并验证':'仅保存配置');
+  };
   const selectAgent = async (name = "") => {
     if (await dom(() => !!document.querySelector('.market-back'))) await click("← 返回服务清单");
     for (let i = 0; i < 100; i++) {
@@ -124,7 +130,12 @@ try {
     }
     throw new Error("无法筛选 MCP Agent：" + (name || "全部 Agent"));
   };
-  if (!maintenanceOnly) {
+  if (catalogOnly) {
+    await click("MCP 服务");
+    const {verifyLargeCatalogs}=await import("./verify-large-catalogs.mjs");
+    await verifyLargeCatalogs({invoke,dom,click,waitText,setField,cdp,output,checks,online:catalogOnline});
+  }
+  if (!maintenanceOnly&&!catalogOnly) {
   await waitText("MCP 服务");
   const sync = await invoke("get_sync_data");
   assert.equal(sync.config.skills_root,path.join(home,"library"),"未使用隔离配置，禁止写入");
@@ -194,7 +205,7 @@ try {
   assert(await dom(()=>{const row=[...document.querySelectorAll('.agent-service')].find(r=>r.textContent.includes('external'));[...row.querySelectorAll('button')].find(b=>b.textContent==='编辑').click();return true;}));
   await waitText("命令与参数写在一起");
   await setField("#mcp-command",'fixture-edited-command --fixture "value with spaces"');
-  await click("预览修改");await waitText("确认修改服务配置");
+  await dom(()=>{const c=document.querySelector('.auto-check input');if(c.checked)c.click();});await click('预览修改');await waitText("确认修改服务配置");
   assert.equal(await readFile(configFile,"utf8"),baseline);
   await applyChanges();await waitText("本地进程 · fixture-edited-command");
   assert((await readFile(configFile,"utf8")).includes("value with spaces"));
@@ -207,7 +218,7 @@ try {
   assert(await dom(()=>[...document.querySelectorAll('.mcp-editor .agent-chip')].every(chip=>!!chip.querySelector('.agent-icon'))),"编辑器 Agent 选项应复用真实图标组件");
   await setField("#mcp-name","fixture-service");await setField("#mcp-command",'fixture-never-executed --test "D:/path with spaces"');
   await dom(async()=>{for(const row of document.querySelectorAll('.mcp-editor .agent-chip'))if(row.textContent.includes('MCP 验证工具')&&!row.classList.contains('selected')){row.click();await new Promise(r=>setTimeout(r,30));}});
-  await click("保存");await waitText("确认分配与启用");
+  await saveEditor(false);await waitText("确认分配与启用");
   assert.equal(await readFile(configFile,"utf8"),baseline);assert.equal(await readFile(secondFile,"utf8"),secondOriginal);
   assert.equal(await dom(()=>document.querySelectorAll('.preview-agent').length),2,"应同时预览两个 Agent");
   await applyChanges();
@@ -239,7 +250,7 @@ try {
   checks.push('MCP 行内全选/全不选/反选、多 Agent 预览和无变更零写入');
   assert(await dom(()=>{const row=[...document.querySelectorAll('.service-row')].find(r=>r.querySelector('h3')?.textContent.startsWith('fixture-service'));[...row.querySelectorAll('button')].find(b=>b.textContent==='编辑').click();return true;}));
   await setField("#mcp-command",'fixture-command-v2 --test "D:/path with spaces"');
-  await click("保存");await waitText("确认分配与启用");
+  await saveEditor(false);await waitText("确认分配与启用");
   await applyChanges();
   assert((await readFile(configFile,"utf8")).includes("fixture-command-v2"));
   assert((await readFile(secondFile,"utf8")).includes("fixture-command-v2"));
@@ -275,7 +286,7 @@ try {
   await click("＋ 添加 MCP");await click("JSON 导入 / 编辑");
   await setField("#mcp-config",JSON.stringify({mcpServers:{"fixture-http":{type:"http",url:"https://example.com/mcp",headers:{Authorization:"Bearer fixture-token"}},"fixture-extra":{command:"fixture-extra-never-run"}}}));
   await dom(()=>{const c=document.querySelector(".auto-check input");if(c.checked)c.click();});
-  await click("保存");await selectAgent();await waitText("fixture-http");await waitText("fixture-extra");
+  await saveEditor(false);await selectAgent();await waitText("fixture-http");await waitText("fixture-extra");
   assert(!await dom(()=>document.body.innerText.includes('Bearer fixture-token')),"主列表不应显示凭证");
   checks.push("完整 mcpServers JSON 批量导入和默认凭证隐藏");
 
@@ -295,6 +306,7 @@ try {
   assert(await dom(()=>document.documentElement.scrollWidth<=window.innerWidth+1),"Agent 视图出现横向溢出");
   screenshot=await cdp("Page.captureScreenshot",{format:"png"});await writeFile(output.replace(/\.png$/,"-agent.png"),Buffer.from(screenshot.data,"base64"));
   await click("＋ 添加 MCP");await waitText("命令与参数写在一起");
+  await dom(async()=>{await Promise.all(document.querySelector('.mcp-editor').getAnimations().map(animation=>animation.finished));});
   assert(await dom(()=>{const r=document.querySelector(".mcp-editor").getBoundingClientRect();return r.left>=0&&r.right<=innerWidth&&r.bottom<=innerHeight;}),"编辑器在窄窗口超出可视区域");
   await click("关闭编辑器");
   await dom(()=>document.querySelector('.appearance-trigger').click());await pause(100);
@@ -315,14 +327,15 @@ try {
   if (!offline) {
   const registry=await invoke("mcp_market_search",{query:"filesystem",cursor:null});
   assert(registry.servers.length,"官方市场应返回真实搜索结果");
-  await click("MCP 市场");await waitText("配置安装 →");
+  await click("MCP 市场");await waitText("MCP 官方 Registry");
+  await dom(()=>[...document.querySelectorAll('.source-tabs button')].find(b=>b.textContent.includes('MCP 官方 Registry')).click());await waitText("配置安装 →");
   await setField(".searchbar input","io.github.Digital-Defiance/mcp-filesystem");await click("搜索市场");await waitText("io.github.Digital-Defiance/mcp-filesystem");
   await click("配置安装 →");await waitText("WORKSPACE_ROOT");await click("选择 Agent →");await waitText("请填写 WORKSPACE_ROOT");
   await setField(".dialog input",root);await click("选择 Agent →");await waitText("命令与参数写在一起");
   await setField("#mcp-name","fixture-market");
   await dom(()=>{const c=document.querySelector(".auto-check input");if(c.checked)c.click();const chips=[...document.querySelectorAll(".mcp-editor .agent-chip")];for(const c of chips)if(c.classList.contains("selected"))c.click();});await pause(80);
   await dom(()=>{const row=[...document.querySelectorAll(".mcp-editor .agent-chip")].find(r=>r.textContent.includes("MCP 验证工具 · 二"));row.click();});
-  await click("保存");await applyChanges();
+  await saveEditor(false);await applyChanges();
 
   checks.push("真实市场搜索、必填校验、参数表单与安装到指定 Agent");
   } else {
@@ -353,6 +366,18 @@ try {
   assert(inv.sources.some(s=>s.kind==='user'&&s.agent_id==='mcp-fixture-two'&&s.servers.some(s=>s.name==='fixture-market')));
   checks.push('暂停后移除库定义再恢复，不残留失效分配');
 
+  // 安装失败必须保留编辑器，不保存库定义，也不改写目标 Agent。
+  await selectAgent();await click('＋ 添加 MCP');
+  await setField('#mcp-name','fixture-install-failed');
+  await setField('#mcp-command','agentskillhub-nonexistent-install-fixture');
+  const failedBefore=await readFile(configFile,'utf8');
+  await saveEditor(true);await waitText('安装/连接验证失败');
+  assert(await dom(()=>!!document.querySelector('.mcp-editor')));
+  assert(!(await invoke('mcp_inventory')).servers.some(s=>s.name==='fixture-install-failed'));
+  assert.equal(await readFile(configFile,'utf8'),failedBefore);
+  await click('关闭编辑器');
+  checks.push('安装失败保留编辑内容，不保存服务库或目标 Agent 配置');
+
   // 新弹窗完成参数、Agent 选择、保存、真实自动检测，无需去其他客户端验证握手。
   await selectAgent();await click('＋ 添加 MCP');
   await setField('#mcp-name','fixture-auto-check');
@@ -361,11 +386,12 @@ try {
   await setField('#mcp-timeout','3');await click('＋ 添加');
   await setField('input[aria-label="参数 1 名称"]','MCP_FIXTURE_TOKEN');await setField('input[aria-label="参数 1 值"]','fixture-ui-private-token');
   await dom(()=>{const chip=[...document.querySelectorAll('.mcp-editor .agent-chip')].find(c=>c.textContent.includes('MCP 验证工具 · 二'));if(!chip.classList.contains('selected'))chip.click();});
-  await click('保存');await applyChanges();await selectAgent();
+  await saveEditor(true);await applyChanges();await selectAgent();
   for(let i=0;i<120;i++){if(await dom(()=>[...document.querySelectorAll('.service-row')].some(r=>r.querySelector('h3')?.textContent.startsWith('fixture-auto-check')&&r.querySelector('.mcp-check.ok'))))break;await pause(100);}
   assert(await dom(()=>[...document.querySelectorAll('.service-row')].some(r=>r.querySelector('h3')?.textContent.startsWith('fixture-auto-check')&&r.textContent.includes('已发现 2 个工具'))),'保存后未自动完成真实检测');
   assert(!await dom(()=>document.body.innerText.includes('fixture-ui-private-token')));
   await dom(()=>{const row=[...document.querySelectorAll('.service-row')].find(r=>r.querySelector('h3')?.textContent.startsWith('fixture-auto-check'));[...row.querySelectorAll('button')].find(b=>b.textContent==='编辑').click();});
+  await dom(async()=>{await Promise.all(document.querySelector('.mcp-editor').getAnimations().map(animation=>animation.finished));});
   assert(await dom(()=>{const r=document.querySelector('.mcp-editor')?.getBoundingClientRect();return !!r&&Math.abs(r.left-(innerWidth-r.width))<2&&Math.abs(r.right-innerWidth)<2&&r.top>=0&&Math.abs(r.bottom-innerHeight)<2;}),"MCP 编辑器应从右侧展开并占满可用窗口高度");
   assert.equal(await dom(()=>document.querySelector('#mcp-timeout').value),'3','检测超时设置未保存');
   assert(await dom(()=>document.querySelector('.mcp-editor .agent-chip.selected')?.textContent.includes('MCP 验证工具 · 二')),'Agent 选择未保留');
@@ -378,10 +404,13 @@ try {
   checks.push('截图式配置弹窗、完整引号命令、凭证遮蔽、Agent 选择与保存后自动检测');
   checks.push('检测超时设置持久化，以及在应用内查看已发现工具');
 
+  const {verifyLargeCatalogs}=await import('./verify-large-catalogs.mjs');
+  await verifyLargeCatalogs({invoke,dom,click,waitText,setField,cdp,output,checks,online:catalogOnline});
+
   assert.equal(await readFile(configFile,"utf8"),deployed);
   }
   const { verifyMaintenance } = await import("./verify-maintenance.mjs");
-  await verifyMaintenance({ invoke, root, checks, click, waitText, dom, setField, cdp, output });
+  if(!catalogOnly)await verifyMaintenance({ invoke, root, checks, click, waitText, dom, setField, cdp, output });
 
   // 所有写入均限于独立 validation 配置与临时夹具。
   console.log(JSON.stringify({passed:checks.length,checks,screenshot:output,fixture:root,fixtureApp:app,fixtureAppWillBeRemoved:cleanupValidationApp},null,2));

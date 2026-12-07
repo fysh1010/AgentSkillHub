@@ -161,22 +161,27 @@ async function refresh(rescan=false){
 function openEditor(server?:McpServer,instance?:Instance,existing=false){if(pending.value.length)return;editServer.value=server;editInstance.value=instance;editorExisting.value=existing;suggestedAgent.value=(embedded.value||tab.value==='agents'||tab.value==='market'&&marketBackTab.value==='agents')&&target.value?.writable?agentId.value:'';const e=server?entries.value.find(e=>e.library&&e.server.name===server.name):undefined;editorAgents.value=embedded.value?(suggestedAgent.value?[suggestedAgent.value]:[]):instance?[instance.source.agent_id]:e?data.value.targets.filter(t=>enabledOn(e,t)).map(t=>t.agent_id):suggestedAgent.value?[suggestedAgent.value]:[];editorError.value='';editorOpen.value=true;}
 function openMarket(){marketBackTab.value=tab.value==='agents'?'agents':'mine';tab.value='market';}
 function closeMarket(){tab.value=marketBackTab.value==='agents'&&target.value?'agents':'mine';}
-function addFromMarket(server:McpServer){openEditor(server);}
+function addFromMarket(server:McpServer){const saved=data.value.servers.find(s=>s.name===server.name&&canonical(s.config)===canonical(server.config));openEditor(server,undefined,!!saved);}
 function autoDetect(server:McpServer){if(!disabled(server)&&!hosted(server))void check(server,false);}
 function checkAll(){if(tab.value==='agents'){for(const i of toolInstances.value)if(!paused(i)&&!disabled(i.server))autoDetect(i.server);}else for(const e of entries.value)if(!disabled(e.server)&&(!e.instances.length||e.instances.some(i=>!paused(i))))autoDetect(e.server);}
 function removeFromEditor(){const i=editInstance.value;editorOpen.value=false;if(i)void directChange(i,'remove');else removeEntry.value=entries.value.find(e=>e.library&&e.server.name===editServer.value?.name);}
 async function saveEditor(servers:McpServer[],assign:boolean,agentIds:string[],autoCheck:boolean){
  busy.value=true;editorError.value='';
  try{
+  if(!editInstance.value)for(const server of servers){
+   const exists=data.value.servers.find(s=>s.name===server.name);
+   if(exists&&!editorExisting.value)throw new Error('服务库已有同名 MCP：'+server.name+'，请修改名称后保存');
+  }
+  // 默认先准备依赖并确认可连接；失败时保持编辑器及目标配置原样。
+  if(autoCheck)for(const server of servers){
+   if(disabled(server)||hosted(server))continue;
+   const result=await check(server);
+   if(!['ok','connected'].includes(result.state))throw new Error(server.name+'：安装/连接验证失败，尚未保存或分配。'+result.message+(result.details&&result.details!==result.message?'\n'+result.details:''));
+  }
   if(editInstance.value){const i=editInstance.value;const preview=await api.mcpPreviewChange(i.source,i.server,'edit',servers[0].config);editorOpen.value=false;pending.value=[{agent:i.source.agent_name,agentId:i.source.agent_id,preview,probe:autoCheck&&!paused(i)?servers[0]:undefined}];previewTitle.value='确认修改服务配置';}
   else{
-   for(const server of servers){
-    const exists=data.value.servers.find(s=>s.name===server.name);
-    if(exists&&!editorExisting.value)throw new Error('服务库已有同名 MCP：'+server.name+'，请修改名称后保存');
-   }
    for(const server of servers)await api.mcpSaveServer(server);
    editorOpen.value=false;await refresh();toast('已保存 '+servers.length+' 个 MCP 服务','success');
-   if(autoCheck)servers.forEach(autoDetect);
    if(assign&&servers.length===1){const e=entries.value.find(e=>e.library&&e.server.name===servers[0].name);if(e){openAssign(e);selected.value=[...agentIds];await prepareAssignments(true,autoCheck);}}
    else if(servers.length>1)tab.value='mine';
   }
@@ -207,7 +212,7 @@ async function prepareAssignments(fromEditor=false,autoCheck=true,scope?:string[
    }
    plans.push({agent:t.name,agentId:t.agent_id,preview,probe:autoCheck&&next?e.server:undefined});
   }
-  if(!plans.length){if(fromEditor){assignEntry.value=undefined;tab.value='mine';}else assignmentError.value='尚未改变分配。已有服务需要更新时，请选择对应 Agent 后编辑配置。';return;}
+  if(!plans.length){if(fromEditor){assignEntry.value=undefined;if(tab.value!=='market')tab.value='mine';}else assignmentError.value='尚未改变分配。已有服务需要更新时，请选择对应 Agent 后编辑配置。';return;}
   assignEntry.value=undefined;pending.value=plans;previewTitle.value='确认分配与启用';
  }catch(err){assignmentError.value=String(err);}finally{busy.value=false;}
 }
@@ -221,7 +226,7 @@ async function applyPlans(){
  try{
   for(const p of pending.value){if(p.done)continue;try{await api.mcpApply(p.preview.ticket);p.done=true;p.error='';if(p.probe)autoDetect(p.probe);}catch(e){p.error=String(e);}}
   const failed=pending.value.filter(p=>!p.done);
-  if(!failed.length){const detecting=pending.value.some(p=>p.probe);pending.value=[];inlinePlanEntryId.value='';toast(detecting?'配置已应用，已安排连接检测；目标 Agent 可能需要重新加载或授权':'配置已应用；目标 Agent 可能需要重新加载','success');}
+  if(!failed.length){const detecting=pending.value.some(p=>p.probe);pending.value=[];inlinePlanEntryId.value='';toast(detecting?'配置已应用，连接状态见检测结果；目标 Agent 可能需要重新加载或授权':'配置已应用（未验证连接）；目标 Agent 可能需要重新加载','success');}
   await refresh();
  }finally{busy.value=false;if(!pending.value.length&&inlineOpener){await nextTick();restoreInlineFocus();}}
 }
@@ -359,7 +364,7 @@ watch(()=>store.revision,()=>{if(!busy.value&&!editorOpen.value&&!assignEntry.va
   </div><div v-else class="empty-state"><h3>尚无可管理的 Agent</h3><p>在「Agents → 本机工具」中允许管理后，即可筛选对应配置。</p><button class="text-action" @click="openAgentSettings()">管理本机工具 →</button></div>
  </div>
 
- <McpMarket v-if="!embedded&&tab==='market'" @configure="addFromMarket"/>
+ <McpMarket v-if="!embedded&&tab==='market'" :servers="data.servers" @configure="addFromMarket"/>
 
  <Teleport to="body">
  <McpEditor v-if="editorOpen" :key="(editInstance?.source.id||'library')+':'+(editServer?.name||'new')" :server="editServer" :direct="!!editInstance" :lock-name="editorExisting" :targets="embedded?assignTargets:targets" :initial-agents="editorAgents" :busy="busy" :error="editorError" @close="editorOpen=false" @remove="removeFromEditor" @save="saveEditor"/>

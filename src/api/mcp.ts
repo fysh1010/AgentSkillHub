@@ -1,7 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 
-export interface McpServer { name: string; config: Record<string, unknown>; check_timeout_sec?: number }
-export interface McpMarketSource { id: string; name: string; url: string; kind: 'registry' | 'json' | 'directory' | 'mcp-so' }
+export interface McpMarketOrigin { source_id: string; source_url: string; listing_id: string }
+export interface McpServer { name: string; config: Record<string, unknown>; check_timeout_sec?: number; market_origin?: McpMarketOrigin }
+export interface McpMarketSource { id: string; name: string; url: string; kind: 'registry' | 'json' | 'directory' | 'mcp-so' | 'modelscope' | 'volcengine' }
 export const mcpMarketSources = () => invoke<McpMarketSource[]>('mcp_market_sources');
 export const mcpSaveMarketSources = (sources: McpMarketSource[]) => invoke<McpMarketSource[]>('mcp_save_market_sources',{sources});
 export interface McpBinding { agent_id: string; path: string; format: string }

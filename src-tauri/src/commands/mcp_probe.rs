@@ -381,11 +381,15 @@ fn resolve(server: &Server) -> Result<Resolved> {
         let list = args
             .as_array_mut()
             .ok_or_else(|| fail("invalid_config", "启动参数必须是字符串数组"))?;
+        let mut secret_arg = false;
         for v in list {
             let text = v
                 .as_str()
                 .ok_or_else(|| fail("invalid_config", "启动参数必须是字符串"))?;
-            *v = json!(expand(text)?);
+            let expanded = expand(text)?;
+            if (secret_arg || expanded != text) && expanded.len() >= 4 { secrets.push(expanded.clone()); }
+            secret_arg = ["-s", "--app-secret", "--token", "--api-key", "--password"].contains(&text);
+            *v = json!(expanded);
         }
     }
     for key in ["env", "headers"] {
@@ -735,6 +739,38 @@ enum Transport {
         headers: BTreeMap<String, String>,
     },
 }
+
+fn uses_package_runner(config: &Value) -> bool {
+    std::iter::once(config["command"].as_str().unwrap_or_default())
+        .chain(config["args"].as_array().into_iter().flatten().filter_map(Value::as_str))
+        .any(|s| ["npx", "npx.cmd", "uvx", "uvx.exe"].contains(&s.rsplit(['/', '\\']).next().unwrap_or(s).to_ascii_lowercase().as_str()))
+}
+
+/// Windows 的 npx 是 CMD 脚本。直接用相邻 Node 执行 npm 的入口，参数不经过 shell。
+fn stdio_command(program: &str, config: &Value) -> Result<std::process::Command> {
+    #[cfg(windows)]
+    if ["npx", "npx.cmd"].contains(&program.rsplit(['/', '\\']).next().unwrap_or(program).to_ascii_lowercase().as_str()) {
+        let configured_path = config["env"].as_object().and_then(|env| env.iter().find(|(k, _)| k.eq_ignore_ascii_case("PATH"))).and_then(|(_, v)| v.as_str());
+        let search = configured_path.map(std::ffi::OsString::from).or_else(|| std::env::var_os("PATH")).unwrap_or_default();
+        let candidates: Vec<std::path::PathBuf> = if std::path::Path::new(program).is_absolute() {
+            vec![std::path::PathBuf::from(program)]
+        } else { std::env::split_paths(&search).map(|dir| dir.join("npx.cmd")).collect() };
+        if let Some(npx) = candidates.into_iter().find(|p| p.is_file()) {
+            let dir = npx.parent().unwrap();
+            let cli = dir.join("node_modules/npm/bin/npx-cli.js");
+            if cli.is_file() {
+                let node = dir.join("node.exe");
+                let mut command = super::hidden_command(node.to_str().filter(|_| node.is_file()).unwrap_or("node"));
+                command.arg(cli);
+                return Ok(command);
+            }
+        }
+        return Err(fail("missing_command", "找不到完整的 Node.js/npx 安装（缺少 npx.cmd 或 npm/bin/npx-cli.js），请检查 Node.js 路径"));
+    }
+    let _ = config;
+    Ok(super::hidden_command(program))
+}
+
 impl Transport {
     fn open(config: &Value, scope: &Scope) -> Result<Self> {
         scope.check()?;
@@ -742,7 +778,7 @@ impl Transport {
             if command.trim().is_empty() {
                 return Err(fail("invalid_config", "启动命令为空"));
             }
-            let mut cmd = super::hidden_command(command);
+            let mut cmd = stdio_command(command, config)?;
             if let Some(args) = config.get("args").and_then(Value::as_array) {
                 cmd.args(args.iter().filter_map(Value::as_str));
             }
@@ -750,6 +786,10 @@ impl Transport {
                 for (k, v) in env {
                     cmd.env(k, v.as_str().unwrap());
                 }
+            }
+            if uses_package_runner(config) {
+                cmd.env("npm_config_yes", "true");
+                cmd.env("UV_NO_PROGRESS", "1");
             }
             if let Some(vars) = config.get("env_vars").and_then(Value::as_array) {
                 for name in vars.iter().filter_map(Value::as_str) {
@@ -994,7 +1034,7 @@ fn run(server: &Server, cancel: Arc<AtomicBool>) -> ProbeResult {
                 .get("startup_timeout_sec")
                 .and_then(Value::as_u64)
         })
-        .unwrap_or(30)
+        .unwrap_or(if uses_package_runner(&server.config) { 180 } else { 30 })
         .clamp(1, 300);
     let scope = Scope {
         deadline: start + Duration::from_secs(seconds),
@@ -1151,6 +1191,7 @@ fn run(server: &Server, cancel: Arc<AtomicBool>) -> ProbeResult {
         };
         Ok(())
     })();
+    let startup_details = match &connection { Some(Transport::Stdio(process)) => process.stderr(), _ => String::new() };
     if let Some(mut transport) = connection {
         transport.close(&scope);
     }
@@ -1163,7 +1204,7 @@ fn run(server: &Server, cancel: Arc<AtomicBool>) -> ProbeResult {
         .into();
         out.code = error.code.into();
         out.message = redact(&error.message, &secrets);
-        out.details = out.message.clone();
+        out.details = redact(&format!("{}{}{}", out.message, if startup_details.is_empty() { "" } else { "\n" }, startup_details), &secrets);
     }
     out.server_name = redact(&out.server_name, &secrets);
     out.server_version = redact(&out.server_version, &secrets);
@@ -1214,6 +1255,31 @@ pub fn mcp_probe_cancel(id: String) {
 mod tests {
     use super::*;
     #[test]
+    fn package_runners_are_detected_for_download_timeout() {
+        assert!(uses_package_runner(&json!({"command":"npx","args":["-y","example"]})));
+        assert!(uses_package_runner(&json!({"command":"cmd","args":["/c","npx","example"]})));
+        assert!(uses_package_runner(&json!({"command":"C:/tools/uvx.exe"})));
+        assert!(!uses_package_runner(&json!({"command":"node","args":["server.js"]})));
+    }
+    #[cfg(windows)]
+    #[test]
+    fn windows_npx_uses_node_entry_without_shell_interpolation() {
+        let dir = crate::commands::test_scratch("npx_with_spaces");
+        let cli = dir.join("node_modules/npm/bin/npx-cli.js");
+        std::fs::create_dir_all(cli.parent().unwrap()).unwrap();
+        std::fs::write(&cli, "// fixture").unwrap();
+        let npx = dir.join("npx.cmd");
+        std::fs::write(&npx, "@echo off").unwrap();
+        let mut cmd = stdio_command(npx.to_str().unwrap(), &json!({})).unwrap();
+        cmd.args(["-y", "package", "a&b", "with spaces"]);
+        assert_eq!(cmd.get_program(), "node");
+        assert_eq!(cmd.get_args().next().unwrap(), cli.as_os_str());
+        assert_eq!(cmd.get_args().last().unwrap(), "with spaces");
+        let missing = dir.join("missing/npx.cmd");
+        assert!(stdio_command(missing.to_str().unwrap(), &json!({})).is_err());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
     fn sse_and_rpc_errors_do_not_become_success() {
         assert!(rpc_result(
             json!({"jsonrpc":"2.0","id":1,"error":{"code":-1,"message":"unauthorized"}}),
@@ -1236,6 +1302,7 @@ mod tests {
             name: "fixture".into(),
             config: json!({"command":"agentskillhub-nonexistent-command-1"}),
             check_timeout_sec: Some(1),
+            market_origin: None,
         };
         assert_eq!(
             run(&server, Arc::new(AtomicBool::new(false))).code,

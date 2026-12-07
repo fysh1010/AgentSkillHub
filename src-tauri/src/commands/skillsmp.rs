@@ -219,7 +219,7 @@ pub fn browse(query: &str, page: u32, root: &str, key: &str) -> Result<Page, Str
     url.query_pairs_mut()
         .append_pair("q", query.trim())
         .append_pair("page", &page.max(1).to_string())
-        .append_pair("limit", "30")
+        .append_pair("limit", &super::super::catalog::PAGE_SIZE.to_string())
         .append_pair("sortBy", "stars");
     let body = super::super::market_http::get(url.as_str(), key)?;
     parse(

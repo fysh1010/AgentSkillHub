@@ -1,5 +1,5 @@
 //! skills.sh 公开趋势页。只解析页面内的 JSON 数据，不执行脚本或网站安装命令。
-use super::{http_get_text, scan, MarketSkill};
+use super::{scan, MarketSkill};
 use serde_json::Value;
 
 pub fn valid_repo(repo: &str) -> bool {
@@ -41,12 +41,17 @@ fn initial_rows(html: &str) -> Result<Vec<Value>, String> {
     Err("skills.sh 暂未返回公开趋势数据，请重试或打开来源网站查看".into())
 }
 
+#[cfg(test)]
 pub fn parse(html: &str, query: &str, root: &str) -> Result<Vec<MarketSkill>, String> {
+    parse_rows(&initial_rows(html)?,query,root)
+}
+
+fn parse_rows(rows:&[Value],query:&str,root:&str)->Result<Vec<MarketSkill>,String>{
     let installed = scan::skill_names(root);
     let query = query.trim().to_lowercase();
     let mut seen = std::collections::HashSet::new();
     let mut out = Vec::new();
-    for row in initial_rows(html)? {
+    for row in rows {
         let repo = row["source"].as_str().unwrap_or_default();
         let slug = row["skillId"].as_str().unwrap_or_default();
         if !valid_repo(repo)
@@ -92,8 +97,12 @@ pub fn parse(html: &str, query: &str, root: &str) -> Result<Vec<MarketSkill>, St
 }
 
 pub fn browse(query: &str, root: &str) -> Result<Vec<MarketSkill>, String> {
-    let html = http_get_text("https://skills.sh/trending")?;
-    parse(&html, query, root)
+    // 复用有压缩传输和超时上限的请求；只缓存解析后的目录数据，后续页不重传/重解整份HTML。
+    let rows = super::super::catalog::cached("skills.sh:trending:rows", || {
+        let html=super::super::market_http::get("https://skills.sh/trending","")?;
+        initial_rows(&html).map(Value::Array)
+    })?;
+    parse_rows(rows.as_array().ok_or("趋势数据格式无效")?,query,root)
 }
 
 pub fn resolve_archive_path(root: &std::path::Path, slug: &str) -> Result<String, String> {

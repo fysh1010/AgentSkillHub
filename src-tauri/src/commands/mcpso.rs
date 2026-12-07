@@ -137,30 +137,32 @@ pub fn parse_list(html: &str, page: u32, search: bool) -> Result<Value, String> 
     } else {
         None
     };
-    Ok(json!({"servers":rows,"metadata":{"nextCursor":next}}))
+    Ok(json!({"servers":rows,"metadata":{"nextCursor":next,"totalCount":total}}))
 }
 
 pub fn search(query: &str, cursor: Option<&str>) -> Result<Value, String> {
-    let page = cursor
-        .unwrap_or("1")
-        .parse::<u32>()
-        .ok()
-        .filter(|p| (1..=1000).contains(p))
-        .ok_or("MCP.so 页码无效")?;
+    let page=super::catalog::page_number(cursor)?;
+    let size=super::catalog::PAGE_SIZE;
+    let offset=(page-1)*size;
     let searching = !query.trim().is_empty();
-    let mut url = url::Url::parse(if searching {
-        "https://mcp.so/search"
-    } else {
-        "https://mcp.so/servers"
-    })
-    .unwrap();
-    if searching {
-        url.query_pairs_mut().append_pair("q", query.trim());
-    } else {
-        url.query_pairs_mut().append_pair("page", &page.to_string());
+    let fetch=|upstream_page:usize|->Result<Value,String>{
+        let mut url=url::Url::parse(if searching{"https://mcp.so/search"}else{"https://mcp.so/servers"}).unwrap();
+        if searching{url.query_pairs_mut().append_pair("q",query.trim());}else{url.query_pairs_mut().append_pair("page",&upstream_page.to_string());}
+        super::catalog::cached(url.as_str(),||parse_list(&super::market_http::get(url.as_str(),"")?,upstream_page as u32,searching))
+    };
+    // 应用页大小与来源每页60项对齐，常规翻页只需读取一个上游页面。
+    let upstream_page=if searching{1}else{offset/60+1};
+    let value=fetch(upstream_page)?;
+    let rows=value["servers"].as_array().ok_or("MCP.so 未返回服务列表")?;
+    let total=if searching{Some(rows.len()as u64)}else{value["metadata"]["totalCount"].as_u64()};
+    let local_offset=if searching{offset}else{offset%60};
+    let mut selected:Vec<_>=rows.iter().skip(local_offset).take(size).cloned().collect();
+    if !searching&&selected.len()<size&&value["metadata"]["nextCursor"].is_string(){
+        let next=fetch(upstream_page+1)?;
+        selected.extend(next["servers"].as_array().into_iter().flatten().take(size-selected.len()).cloned());
     }
-    let html = super::market_http::get(url.as_str(), "")?;
-    parse_list(&html, page, searching)
+    let more=total.is_some_and(|total|(offset+selected.len())<(total as usize));
+    Ok(json!({"servers":selected,"metadata":{"totalCount":total,"nextCursor":if more{Some((page+1).to_string())}else{None}}}))
 }
 
 fn decode_html(text: &str) -> String {

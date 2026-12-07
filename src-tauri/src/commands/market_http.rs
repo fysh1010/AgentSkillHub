@@ -4,6 +4,39 @@ use std::process::Stdio;
 use zeroize::Zeroizing;
 
 pub fn get(url: &str, bearer: &str) -> Result<String, String> {
+    request("GET", url, bearer, None)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{io::{Read,Write},net::TcpListener};
+
+    #[test]
+    fn public_get_follows_redirect_but_authenticated_request_does_not() {
+        let listener=TcpListener::bind("127.0.0.1:0").unwrap();
+        let base=format!("http://{}",listener.local_addr().unwrap());
+        let target=format!("{base}/catalog");
+        let server=std::thread::spawn(move||{
+            for stream in listener.incoming().take(3) {
+                let mut stream=stream.unwrap();stream.set_read_timeout(Some(std::time::Duration::from_secs(3))).unwrap();
+                let mut buf=[0;4096];let size=stream.read(&mut buf).unwrap();let request=String::from_utf8_lossy(&buf[..size]);
+                if request.starts_with("GET /redirect ") {
+                    write!(stream,"HTTP/1.1 308 Permanent Redirect\r\nLocation: {target}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+                } else {
+                    assert!(request.starts_with("GET /catalog "));
+                    stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}").unwrap();
+                }
+            }
+        });
+        assert_eq!(super::get(&format!("{base}/redirect"),"").unwrap(),"{}");
+        assert!(super::get(&format!("{base}/redirect"),"fixture-only-token").unwrap_err().contains("308"));
+        server.join().unwrap();
+    }
+}
+
+/// 目录查询使用来源自己的只读 GET/PUT/POST 接口，不调用服务业务工具。
+pub fn request(method: &str, url: &str, bearer: &str, body: Option<&serde_json::Value>) -> Result<String, String> {
+    if !["GET", "PUT", "POST"].contains(&method) { return Err("目录请求方法无效".into()); }
     if bearer.len() > 1024
         || bearer
             .bytes()
@@ -16,8 +49,8 @@ pub fn get(url: &str, bearer: &str) -> Result<String, String> {
     } else {
         format!("header = \"Authorization: Bearer {bearer}\"\n")
     });
-    let mut child = super::hidden_command("curl")
-        .args([
+    let mut command = super::hidden_command("curl");
+    command.args([
             "-q",
             "--config",
             "-",
@@ -30,14 +63,18 @@ pub fn get(url: &str, bearer: &str) -> Result<String, String> {
             "--max-time",
             "35",
             "--max-filesize",
-            "4194304",
+            "8388608",
             "--proto",
             "=https,http",
             "--write-out",
             "\n%{http_code}",
             "--url",
             url,
-        ])
+        ]).args(["--request", method]);
+    // 公开页面（如 skills.sh 的域名重定向）允许有限次跳转；认证请求维持原有边界。
+    if method=="GET"&&bearer.is_empty(){command.args(["--location","--max-redirs","3","--proto-redir","=https,http"]);}
+    if let Some(body) = body { command.args(["--header", "Content-Type: application/json", "--data-binary", &body.to_string()]); }
+    let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -50,7 +87,7 @@ pub fn get(url: &str, bearer: &str) -> Result<String, String> {
         .write_all(headers.as_bytes())
         .map_err(|_| "无法发送市场请求")?;
     let output = child.wait_with_output().map_err(|e| e.to_string())?;
-    if !output.status.success() || output.stdout.len() > 4 * 1024 * 1024 + 10 {
+    if !output.status.success() || output.stdout.len() > 8 * 1024 * 1024 + 10 {
         return Err("市场连接超时或响应过大，请检查网络后重试".into());
     }
     let body = String::from_utf8(output.stdout).map_err(|_| "市场响应不是 UTF-8")?;

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {readFile,writeFile} from 'node:fs/promises';
+import {readFile,writeFile,mkdir,readdir} from 'node:fs/promises';
 import {spawn} from 'node:child_process';
 import path from 'node:path';
 import {setTimeout as pause} from 'node:timers/promises';
@@ -23,6 +23,16 @@ export async function verifyProbeBackend({invoke,root,checks}){
  result=await probe({name:'missing-env',config:{command:process.execPath,env:{TOKEN:'${AGENTSKILLHUB_NONEXISTENT_ENV_638297}'}},check_timeout_sec:1});assert.equal(result.code,'missing_env');
  checks.push('真实 STDIO 握手、分页工具发现、双向 ping、空工具与协议错误');
  checks.push('缺少命令/变量、认证错误和 stderr 凭证遮蔽');
+
+ // 全新隔离 npm 缓存，从本地包真正安装依赖并经 npx 启动；不下载第三方测试包。
+ const pkg=path.join(root,'local npm MCP package'),cache=path.join(root,'isolated-npm-cache');
+ await mkdir(pkg,{recursive:true});
+ await writeFile(path.join(pkg,'package.json'),JSON.stringify({name:'agentskillhub-local-mcp-fixture',version:'1.0.0',type:'module',bin:{'hub-mcp-fixture':'server.mjs'}}));
+ await writeFile(path.join(pkg,'server.mjs'),'#!/usr/bin/env node\n'+await readFile(fixture,'utf8'));
+ result=await probe({name:'npx-install-fixture',check_timeout_sec:40,config:{command:'npx',args:['--offline','--yes','--cache',cache,'--package',pkg,'hub-mcp-fixture'],env:{MCP_FIXTURE_LOG:log}}});
+ assert.equal(result.state,'ok',JSON.stringify(result));assert.equal(result.tool_count,2);
+ assert((await readdir(path.join(cache,'_npx'))).length>0,'npx 没有准备本地包缓存');
+ checks.push('全新隔离 npm 缓存：真实 npx 安装本地包、Windows 启动、MCP 握手及工具发现');
 
  const tree=local('stdio-tree',1);result=await probe(tree);assert.equal(result.code,'timeout');assert(result.elapsed_ms<3500,'超时后进程清理过慢');
  const rootPid=Number(await readFile(tree.config.args[2],'utf8')),childPid=Number(await readFile(tree.config.args[2]+'.child','utf8'));
