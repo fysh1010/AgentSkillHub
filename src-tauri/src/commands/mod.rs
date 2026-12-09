@@ -241,17 +241,20 @@ pub async fn get_sync_data(state: State<'_, AppState>) -> Result<SyncResult, Str
         (active, readable)
     };
     tauri::async_runtime::spawn_blocking(move || {
-        let skills = scan::scan_skills(&cfg.skills_root);
-        let owned_skills = assignments::owned_skills(&readable, &skills);
+        // 同步负载不带图标与审计明细：两者都由前端按需拉取，避免每次操作后重传数 MB 的 base64。
+        let skills = scan::scan_skills_light(&cfg.skills_root);
+        let owned_skills = assignments::owned_skills_with(&readable, &skills, false);
         let agents = active
             .agents
             .iter()
             .map(|a| deploy::agent_status(a, &cfg))
             .collect();
+        let mut config = cfg;
+        config.audit = Vec::new();
         SyncResult {
             skills,
             agents,
-            config: cfg,
+            config,
             owned_skills,
         }
     })
@@ -607,6 +610,38 @@ pub fn clear_audit(state: State<AppState>) -> Result<(), String> {
         cfg.audit.clear();
     }
     save_config(&state)
+}
+
+/// 审计明细（最近 200 条）。同步负载不再携带审计，由「部署记录」页按需读取。
+#[tauri::command]
+pub fn audit_entries(state: State<AppState>) -> Result<Vec<AuditEntry>, String> {
+    Ok(state.config.lock().unwrap().audit.clone())
+}
+
+/// 按需读取技能图标（data URL）。`ids` 可以是技能库 key 或技能目录绝对路径。
+#[tauri::command]
+pub async fn skill_icons(state: State<'_, AppState>, ids: Vec<String>) -> Result<std::collections::HashMap<String, String>, String> {
+    let root = state.config.lock().unwrap().skills_root.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut out = std::collections::HashMap::new();
+        for id in ids {
+            let dir = if std::path::Path::new(&id).is_absolute() {
+                PathBuf::from(&id)
+            } else {
+                PathBuf::from(&root).join(&id)
+            };
+            if !dir.is_dir() {
+                continue;
+            }
+            let icon = scan::icon_b64_for(&dir);
+            if !icon.is_empty() {
+                out.insert(id, icon);
+            }
+        }
+        out
+    })
+    .await
+    .map_err(|e| format!("读取技能图标失败：{e}"))
 }
 
 /// 刷新所有 Agent 状态

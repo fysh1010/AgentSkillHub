@@ -142,6 +142,14 @@ fn size_cache() -> &'static crate::commands::cache::MtimeCache<u64> {
     CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
 }
 
+/// 技能图标缓存：path → (目录内容指纹, data URL)。
+/// 图标以 base64 内联，是同步负载里体积最大的一项；指纹未变就不必重读文件与重新编码。
+fn icon_cache() -> &'static crate::commands::cache::MtimeCache<String> {
+    static CACHE: std::sync::OnceLock<crate::commands::cache::MtimeCache<String>> =
+        std::sync::OnceLock::new();
+    CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
 fn mtime_ms(md: &std::fs::Metadata) -> u64 {
     md.modified()
         .ok()
@@ -220,6 +228,21 @@ fn dir_size_cached(path: &Path) -> u64 {
     crate::commands::cache::cached(size_cache(), p, dir_fingerprint(path), || dir_size(path, 0))
 }
 
+/// 带缓存的目录大小（复用调用方已算好的指纹，避免同一技能重复遍历目录）
+fn dir_size_with_fingerprint(path: &Path, fingerprint: u64) -> u64 {
+    crate::commands::cache::cached(size_cache(), path.to_path_buf(), fingerprint, || dir_size(path, 0))
+}
+
+/// 带缓存的技能图标（复用调用方已算好的指纹）
+fn icon_with_fingerprint(dir: &Path, fingerprint: u64) -> String {
+    crate::commands::cache::cached(icon_cache(), dir.to_path_buf(), fingerprint, || find_icon_b64(dir))
+}
+
+/// 按需读取某个技能目录的图标（data URL），供前端单独拉取。
+pub(crate) fn icon_b64_for(dir: &Path) -> String {
+    icon_with_fingerprint(dir, dir_fingerprint(dir))
+}
+
 /// 计算目录大小（不跟随符号链接，深度限制防循环）
 fn dir_size(path: &Path, depth: u32) -> u64 {
     if depth > 4 {
@@ -250,9 +273,18 @@ fn dir_size(path: &Path, depth: u32) -> u64 {
 
 /// 扫描技能库根目录，支持任意层文件夹包装；遇到技能边界即停止向内扫描。
 pub fn scan_skills(root: &str) -> Vec<SkillInfo> {
+    scan_skills_with(root, true)
+}
+
+/// 不含图标的轻量扫描：同步负载不再内联 base64，图标由 `skill_icons` 按需读取。
+pub fn scan_skills_light(root: &str) -> Vec<SkillInfo> {
+    scan_skills_with(root, false)
+}
+
+fn scan_skills_with(root: &str, with_icon: bool) -> Vec<SkillInfo> {
     let mut out = Vec::new();
     visit_skills(root, |path, name, category, key| {
-        out.push(make_skill(path, name, category, key));
+        out.push(make_skill_with(path, name, category, key, with_icon));
     });
     out
 }
@@ -512,8 +544,14 @@ pub(crate) fn b64_decode(input: &str) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-/// 由技能目录构造 SkillInfo（读取 SKILL.md 元信息）
-pub(super) fn make_skill(path: PathBuf, dir_name: String, category: String, key: String) -> SkillInfo {
+/// `with_icon` 为 false 时不读取图标，用于不需要图标的同步/汇总场景。
+pub(super) fn make_skill_with(
+    path: PathBuf,
+    dir_name: String,
+    category: String,
+    key: String,
+    with_icon: bool,
+) -> SkillInfo {
     let (fname, fdisplay, fdesc, fversion, healthy) = read_skill_md(&path.join("SKILL.md"));
     let md = fs::symlink_metadata(&path).ok();
     let modified = md
@@ -530,6 +568,8 @@ pub(super) fn make_skill(path: PathBuf, dir_name: String, category: String, key:
     } else {
         dir_name
     };
+    // 大小与图标共用同一次目录指纹，避免每个技能重复遍历两遍。
+    let fingerprint = dir_fingerprint(&path);
     SkillInfo {
         name: display,
         category,
@@ -537,10 +577,10 @@ pub(super) fn make_skill(path: PathBuf, dir_name: String, category: String, key:
         path: path.to_string_lossy().to_string(),
         description: fdesc,
         has_scripts: path.join("scripts").is_dir(),
-        size_bytes: dir_size_cached(&path),
+        size_bytes: dir_size_with_fingerprint(&path, fingerprint),
         modified_ts: modified,
         healthy,
-        icon_b64: find_icon_b64(&path),
+        icon_b64: if with_icon { icon_with_fingerprint(&path, fingerprint) } else { String::new() },
         version: fversion,
     }
 }
@@ -923,5 +963,31 @@ mod tests {
         assert_eq!(find_icon_b64(&empty), "");
         let _ = fs::remove_dir_all(&tmp);
         let _ = fs::remove_dir_all(&empty);
+    }
+
+    #[test]
+    fn light_scan_omits_icons_but_on_demand_read_still_returns_them() {
+        let root = crate::commands::test_scratch("scan_light_icon");
+        let skill = root.join("demo");
+        fs::create_dir_all(&skill).unwrap();
+        fs::write(skill.join("SKILL.md"), "---\nname: demo\ndescription: 示例\n---\n").unwrap();
+        fs::write(skill.join("_icon.svg"), b"<svg/>").unwrap();
+
+        let full = scan_skills(&root.to_string_lossy());
+        assert_eq!(full.len(), 1);
+        assert!(full[0].icon_b64.starts_with("data:image/svg+xml;base64,"));
+
+        // 同步负载不带图标：其余元信息必须与完整扫描一致。
+        let light = scan_skills_light(&root.to_string_lossy());
+        assert_eq!(light.len(), 1);
+        assert_eq!(light[0].icon_b64, "");
+        assert_eq!(light[0].key, full[0].key);
+        assert_eq!(light[0].name, full[0].name);
+        assert_eq!(light[0].size_bytes, full[0].size_bytes);
+
+        // 前端按需拉取时仍能拿到同一个图标。
+        assert!(icon_b64_for(&skill).starts_with("data:image/svg+xml;base64,"));
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

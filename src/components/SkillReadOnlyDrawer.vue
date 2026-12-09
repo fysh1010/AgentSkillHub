@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { formatBytes, readSkillDetail, revealPath, scanSkillSecurity } from "../api/tauri";
-import { toast } from "../store";
+import { skillIcon, toast } from "../store";
 import type { SecurityReport, SkillDetail, SkillInfo } from "../types";
 import { renderMarkdown } from "../utils/markdown";
 import SkillIcon from "./SkillIcon.vue";
@@ -111,7 +111,7 @@ onUnmounted(() => {
       <div v-if="skill" class="skill-detail-mask" :style="layer ? { zIndex: layer } : undefined" @click.self="emit('close')">
         <aside ref="panel" class="skill-detail-drawer" :data-skill-key="skill.key" role="dialog" aria-modal="true" aria-labelledby="skill-readonly-title" tabindex="-1">
           <header class="skill-detail-head">
-            <SkillIcon :name="skill.name" :identity="skill.key" :description="skill.description" :src="skill.icon_b64" />
+            <SkillIcon :name="skill.name" :identity="skill.key" :description="skill.description" :src="skillIcon(skill.path)" />
             <div><span class="detail-context">{{ context ? `项目技能 · ${context}` : '技能详情' }}</span><h2 id="skill-readonly-title">{{ skill.name }}</h2><code>{{ skill.key }}</code></div>
             <button class="detail-close" type="button" aria-label="关闭技能详情" @click="emit('close')">×</button>
           </header>

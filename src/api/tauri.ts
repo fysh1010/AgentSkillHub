@@ -24,6 +24,8 @@ import type {
   SkillAssignment,
   Project,
   ProjectAgent,
+  ProjectAgentCandidate,
+  AuditEntry,
 } from "../types";
 
 export function getSyncData(): Promise<SyncResult> {
@@ -91,6 +93,11 @@ export function projectAssignments(projectId: string, agentId: string): Promise<
   return invoke("project_assignments", { projectId, agentId });
 }
 
+/** 识别项目根目录下已存在但未登记的 Agent 目录（只读，不写配置） */
+export function detectProjectAgents(projectId: string): Promise<ProjectAgentCandidate[]> {
+  return invoke("detect_project_agents", { projectId });
+}
+
 
 
 export function setAgentManagement(agentId: string, enabled: boolean): Promise<AppConfig> {
@@ -137,8 +144,33 @@ export function rollbackAgent(agentId: string): Promise<DeployResult> {
   return invoke("rollback_cmd", { agentId });
 }
 
+/** 项目内某个 Agent 的部署差异（配置 vs 实际链接）。 */
+export function computeProjectDiff(projectId: string, agentId: string): Promise<DiffItem[]> {
+  return invoke("compute_project_diff", { projectId, agentId });
+}
+
+/** 按项目分配清单同步项目内 Agent 目录（dryRun 仅预览）。 */
+export function deployProject(projectId: string, agentId: string, dryRun: boolean): Promise<DeployResult> {
+  return invoke("deploy_project", { projectId, agentId, dryRun });
+}
+
+/** 回滚项目内某个 Agent 最近一次部署。 */
+export function rollbackProject(projectId: string, agentId: string): Promise<DeployResult> {
+  return invoke("rollback_project", { projectId, agentId });
+}
+
 export function clearAudit(): Promise<void> {
   return invoke("clear_audit");
+}
+
+/** 部署记录明细（同步负载不再携带审计，按需读取） */
+export function auditEntries(): Promise<AuditEntry[]> {
+  return invoke("audit_entries");
+}
+
+/** 按需批量读取技能图标（data URL），键为技能 key 或目录绝对路径 */
+export function skillIcons(ids: string[]): Promise<Record<string, string>> {
+  return invoke("skill_icons", { ids });
 }
 
 /** 从技能库删除技能（移入应用内回收站） */

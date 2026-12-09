@@ -1,23 +1,19 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
-import { applyProjectAssignments, applySkillAssignments, checkProjectDirectory, deletePreset } from '../api/tauri';
-import { activeProject, hasExternalSkill, isAssigned, loadAll, store, toast, ui } from '../store';
-import { presetCoverage, presetSkills } from '../utils/presets';
+import { deletePreset } from '../api/tauri';
+import { store, toast, ui, skillIcon } from '../store';
+import { presetSkills, presetUsage, presetUsageTargets } from '../utils/presets';
 import type { SkillPreset } from '../types';
 import PresetEditor from '../components/PresetEditor.vue';
 import PresetIcon from '../components/PresetIcon.vue';
 import SkillIcon from '../components/SkillIcon.vue';
-import AgentIcon from '../components/AgentIcon.vue';
 import ConfirmDialog from '../components/ConfirmDialog.vue';
-import PresetApplyDialog from '../components/PresetApplyDialog.vue';
 
 const keyword = ref('');
 const editing = ref<SkillPreset | null>(null);
 const creating = ref(false);
 const deleting = ref<SkillPreset | null>(null);
 const deleteBusy = ref(false);
-const applying = ref('');
-const assigningTarget = ref('');
 const menu = ref('');
 function closeMenu(focus = false) {
   const id = menu.value; menu.value = '';
@@ -28,72 +24,23 @@ function keydown(event: KeyboardEvent) { if (event.key === 'Escape' && menu.valu
 onMounted(() => { document.addEventListener('pointerdown', outside); document.addEventListener('keydown', keydown); });
 onUnmounted(() => { document.removeEventListener('pointerdown', outside); document.removeEventListener('keydown', keydown); });
 const presets = computed(() => store.config?.presets ?? []);
-const targetScope = computed(() => ui.scope === 'project' && activeProject.value ? 'project' as const : 'global' as const);
-const targetAgents = computed(() => targetScope.value === 'project'
-  ? (activeProject.value?.agents || []).map(agent => ({
-      id: agent.agent_id,
-      name: store.config?.agents.find(def => def.id === agent.agent_id)?.name || agent.agent_id,
-      skills: agent.enabled_skills,
-      projectId: activeProject.value?.id || '',
-      context: activeProject.value?.name || '当前项目',
-    }))
-  : store.agents.map(agent => ({
-      id: agent.agent.id,
-      name: agent.agent.name,
-      skills: agent.assigned_skills,
-      projectId: '',
-      context: '全局',
-    })));
+
+// 场景包只做组合模板管理：引用统计跨全局与所有项目，只读展示，不在这里分配。
+const allTargets = computed(() => presetUsageTargets(store.agents, store.config));
+function usageTitle(usage: ReturnType<typeof presetUsage>) {
+  if (!usage.referenced.length) return '还没有任何全局或项目 Agent 引用这个场景包';
+  return usage.referenced.map(target => `${target.context} · ${target.name} ${target.coverage.count}/${target.coverage.total}`).join('\n');
+}
 
 const rows = computed(() => {
   const query = keyword.value.trim().toLocaleLowerCase();
   return presets.value.map((preset, index) => {
     const members = presetSkills(preset, store.skills);
     const skills = members.map(skill => skill.key);
-    const targets = targetAgents.value.map(agent => ({
-      id: agent.id, agentId: agent.id, name: agent.name, context: agent.context, projectId: agent.projectId,
-      coverage: presetCoverage(skills, agent.skills),
-    }));
     const matches = !query || `${preset.name} ${preset.categories.join(' ')} ${members.map(skill => `${skill.name} ${skill.key} ${skill.description}`).join(' ')}`.toLocaleLowerCase().includes(query);
-    return { preset, members, targets, tone: (['violet', 'blue', 'mint'] as const)[index % 3], matches };
+    return { preset, members, usage: presetUsage(skills, allTargets.value), tone: (['violet', 'blue', 'mint'] as const)[index % 3], matches };
   }).filter(row => row.matches);
 });
-
-
-function checkResult(result: Awaited<ReturnType<typeof applySkillAssignments>>) {
-  if (!result.ok || result.actions.some(action => !action.ok)) {
-    throw new Error([result.summary, ...result.actions.filter(action => !action.ok).map(action => action.message)].join('\n'));
-  }
-}
-
-async function toggleTarget(preset: SkillPreset, target: { agentId: string; projectId: string; name: string; coverage: { full: boolean } }) {
-  const lock = [preset.id, target.projectId, target.agentId].join(':');
-  if (store.assigning || assigningTarget.value) return;
-  const enabled = !target.coverage.full;
-  const changes = presetSkills(preset, store.skills).flatMap(skill => {
-    const current = target.projectId
-      ? store.config?.projects?.find(project => project.id === target.projectId)?.agents.find(agent => agent.agent_id === target.agentId)?.enabled_skills.includes(skill.key) || false
-      : isAssigned(target.agentId, skill.key);
-    if (current === enabled || !target.projectId && enabled && hasExternalSkill(target.agentId, skill.key)) return [];
-    return [{ agent_id: target.agentId, skill_key: skill.key, enabled }];
-  });
-  if (!changes.length) { toast(enabled ? '当前没有可分配的技能' : '该 Agent 尚未分配此场景包'); return; }
-  assigningTarget.value = lock;
-  store.assigning = true;
-  try {
-    if (target.projectId) {
-      await checkProjectDirectory(target.projectId);
-      checkResult(await applyProjectAssignments(target.projectId, target.agentId, changes, true));
-      checkResult(await applyProjectAssignments(target.projectId, target.agentId, changes));
-    } else {
-      checkResult(await applySkillAssignments(changes, true));
-      checkResult(await applySkillAssignments(changes));
-    }
-    toast('已为 ' + target.name + ' ' + (enabled ? '分配' : '取消') + '「' + preset.name + '」', 'success');
-    await loadAll(true);
-  } catch (error) { toast(String(error), 'error'); }
-  finally { store.assigning = false; assigningTarget.value = ''; }
-}
 
 function edit(preset: SkillPreset) {
   closeMenu();
@@ -138,7 +85,7 @@ watch(() => ui.presetId, id => {
         <div>
           <div class="eyebrow">PROJECT TOOLKITS</div>
           <h1>场景包</h1>
-          <p>组合常用技能，按需分配到全局或项目中的 Agent。</p>
+          <p>组合常用技能；到 Agents 或项目工作区的 Agent 面板中勾选应用。</p>
         </div>
       </div>
       <button class="btn primary create-btn" type="button" @click="create">＋ 新建场景包</button>
@@ -157,29 +104,16 @@ watch(() => ui.presetId, id => {
         <article v-for="row in rows" :key="row.preset.id" class="preset-card" :data-preset-id="row.preset.id">
           <div class="card-heading">
             <PresetIcon :size="38" :tone="row.tone" />
-            <div class="card-title"><h2>{{ row.preset.name }}</h2><span>{{ row.members.length }} 个有效技能</span></div>
+            <div class="card-title"><h2>{{ row.preset.name }}</h2><span class="card-sub"><i>{{ row.members.length }} 个有效技能</i><b class="usage-badge" :class="{ none: !row.usage.referenced.length }" :title="usageTitle(row.usage)">{{ row.usage.referenced.length ? `已引用 ${row.usage.referenced.length}` : '未被引用' }}</b></span></div>
             <div class="preset-menu"><button :id="`preset-menu-${row.preset.id}`" class="more-button" type="button" :aria-label="`场景包菜单 ${row.preset.name}`" aria-haspopup="menu" :aria-expanded="menu === row.preset.id" @click="menu = menu === row.preset.id ? '' : row.preset.id">•••</button><div v-if="menu === row.preset.id" class="preset-menu-panel" role="menu"><button role="menuitem" type="button" @click="edit(row.preset)">查看 / 编辑</button><button role="menuitem" class="danger-item" type="button" @click="deleting = row.preset; closeMenu()">删除场景包</button></div></div>
           </div>
           <div class="member-icons" :aria-label="`${row.members.length} 个场景包技能`">
-            <SkillIcon v-for="skill in row.members.slice(0, 5)" :key="skill.key" :name="skill.name" :identity="skill.key" :description="skill.description" :src="skill.icon_b64" />
+            <SkillIcon v-for="skill in row.members.slice(0, 5)" :key="skill.key" :name="skill.name" :identity="skill.key" :description="skill.description" :src="skillIcon(skill.path)" />
             <span v-if="row.members.length > 5" class="more-skills">+{{ row.members.length - 5 }}</span>
             <span v-if="!row.members.length" class="no-members">当前技能库没有匹配成员</span>
           </div>
           <p class="card-summary" :title="row.members[0]?.description || '按分类自动收纳技能，方便在项目 Agent 之间复用。'">{{ row.members[0]?.description || '按分类自动收纳技能，方便在项目 Agent 之间复用。' }}</p>
           <div class="card-tags"><span v-for="category in row.preset.categories.slice(0, 3)" :key="category">{{ category }}</span><span v-if="row.preset.categories.length > 3">+{{ row.preset.categories.length - 3 }}</span></div>
-          <div class="assigned-row">
-            <div class='assigned-icons' aria-label='当前范围 Agent'>
-              <button v-for='target in row.targets' :key='target.id' type='button' class='assigned-agent' :class="target.coverage.full ? 'complete' : target.coverage.partial ? 'partial' : 'empty'" :disabled='store.assigning || !row.members.length' :aria-label='target.name' :title='target.name + " · " + target.context + " · " + target.coverage.count + "/" + target.coverage.total' :aria-pressed='target.coverage.full' @click='toggleTarget(row.preset, target)'>
-                <AgentIcon :id='target.agentId' :name='target.name' :size='21' />
-                <i v-if='assigningTarget === row.preset.id + ":" + target.projectId + ":" + target.agentId' class='target-spinner' />
-              </button>
-              <span v-if='!row.targets.length' class='no-members'>此范围暂无可用 Agent</span>
-            </div>
-            <span>{{ row.targets.filter(target => target.coverage.count).length }}/{{ row.targets.length }} 个目标已分配 · {{ targetScope === 'project' ? activeProject?.name : '全局' }}</span>
-          </div>
-          <footer class="card-actions">
-            <button class="btn primary" type="button" @click="applying = row.preset.id">更多应用选项 →</button>
-          </footer>
         </article>
       </div>
       <div v-else class="empty-state">
@@ -191,7 +125,6 @@ watch(() => ui.presetId, id => {
     </section>
 
     <PresetEditor v-if="creating || editing" :preset="editing || undefined" @close="closeEditor" @saved="closeEditor" />
-    <PresetApplyDialog v-if="applying" :preset-id="applying" @close="applying = ''" />
     <ConfirmDialog
       :open="!!deleting"
       title="删除场景包"
@@ -231,31 +164,23 @@ watch(() => ui.presetId, id => {
 .card-title { flex:1; min-width:0; }
 .card-title h2 { overflow:hidden; color:var(--text); font-size:12px; font-weight:650; text-overflow:ellipsis; white-space:nowrap; }
 .card-title span { display:block; margin-top:2px; color:var(--muted); font-size:9.5px; }
+.card-title .card-sub { display:flex; align-items:center; gap:6px; min-width:0; margin-top:3px; }
+.card-sub i { overflow:hidden; font-style:normal; text-overflow:ellipsis; white-space:nowrap; }
+.usage-badge { flex-shrink:0; padding:1px 6px; border:1px solid var(--border-soft); border-radius:999px; background:var(--bg-soft); color:var(--green); font-size:9px; font-weight:600; white-space:nowrap; }
+.usage-badge.none { color:var(--faint); }
 .more-button { width:26px; height:26px; border:1px solid var(--border); border-radius:7px; background:var(--panel); color:var(--muted); letter-spacing:1px; cursor:pointer; }
 .member-icons { display:flex; align-items:center; gap:4px; min-height:26px; margin-top:8px; }
 .member-icons :deep(.skill-icon) { width:22px; height:22px; border-radius:6px; }
-.more-skills,.assigned-overflow { display:grid; place-items:center; width:22px; height:22px; border-radius:6px; background:var(--bg-soft); color:var(--muted); font-size:9px; }
+.more-skills { display:grid; place-items:center; width:22px; height:22px; border-radius:6px; background:var(--bg-soft); color:var(--muted); font-size:9px; }
 .no-members { color:var(--faint); font-size:10px; }
 .card-summary { display:-webkit-box; min-height:29px; margin:7px 0 5px; color:var(--muted); font-size:10px; line-height:1.45; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; }
-.card-tags { display:flex; gap:4px; flex-wrap:wrap; min-height:17px; }
+.card-tags { display:flex; gap:4px; flex-wrap:wrap; min-height:17px; margin-top:auto; }
 .card-tags span { padding:2px 6px; border:1px solid var(--border-soft); border-radius:999px; background:var(--bg-soft); color:var(--muted); font-size:8.5px; }
-.assigned-row { display:flex; align-items:center; justify-content:space-between; gap:6px; margin-top:auto; padding:8px 0 6px; border-top:1px solid var(--border-soft); color:var(--muted); font-size:9px; }
-.assigned-icons { display:flex; align-items:center; gap:2px; }
-.assigned-agent { position:relative; display:inline-grid; place-items:center; width:23px; height:23px; padding:0; border:1px solid var(--border); border-radius:7px; background:var(--panel-solid); cursor:pointer; transition:transform .15s,border-color .15s,background-color .15s; }
-.assigned-agent:hover:not(:disabled) { transform:translateY(-1px); border-color:var(--accent); background:var(--accent-soft); }
-.assigned-agent:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
-.assigned-agent:disabled { cursor:not-allowed; opacity:.55; }
-.assigned-agent:after { position:absolute; right:-2px; bottom:-2px; width:6px; height:6px; border:1px solid var(--panel-solid); border-radius:50%; background:var(--green); content:""; }
-.assigned-agent.partial:after { background:var(--amber); }.assigned-agent.empty:after { background:var(--faint); }
-.target-spinner { position:absolute; inset:-2px; border:2px solid var(--accent); border-right-color:transparent; border-radius:9px; animation:target-spin .7s linear infinite; }
-@keyframes target-spin { to { transform:rotate(360deg); } }
-.card-actions { display:flex; justify-content:flex-end; gap:6px; }
-.card-actions .btn { min-height:26px; padding:4px 8px; font-size:9.5px; }
 .empty-state { display:grid; justify-items:center; gap:8px; padding:36px 16px; text-align:center; }
 .empty-state h2 { margin-top:4px; font-size:15px; }.empty-state p { max-width:460px; color:var(--muted); font-size:11px; line-height:1.7; }
 .empty-state .btn { margin-top:5px; }
 @media(min-width:1700px) { .preset-grid { grid-template-columns:repeat(5,minmax(0,1fr)); } }
 @media(max-width:1150px) { .preset-grid { grid-template-columns:repeat(3,minmax(0,1fr)); } }
 @media(max-width:820px) { .preset-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } }
-@media(max-width:620px) { .presets-hero { padding:10px 12px; }.hero-copy { gap:8px; }.presets-hero :deep(.preset-icon) { width:34px!important; height:34px!important; }.presets-hero p { font-size:10px; }.library-panel { padding:9px; }.preset-grid { grid-template-columns:minmax(0,1fr); }.card-actions { justify-content:stretch; }.card-actions .btn { flex:1; padding:5px; } }
+@media(max-width:620px) { .presets-hero { padding:10px 12px; }.hero-copy { gap:8px; }.presets-hero :deep(.preset-icon) { width:34px!important; height:34px!important; }.presets-hero p { font-size:10px; }.library-panel { padding:9px; }.preset-grid { grid-template-columns:minmax(0,1fr); } }
 </style>

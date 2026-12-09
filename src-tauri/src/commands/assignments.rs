@@ -219,6 +219,11 @@ pub fn update_config(cfg: &mut AppConfig, changes: &[SkillAssignment]) {
 
 /// 用户安装的实体目录和库外链接，复用标准技能扫描，按实际 Agent 保留来源。
 pub fn owned_skills(cfg: &AppConfig, library: &[SkillInfo]) -> Vec<AgentOwnedSkill> {
+    owned_skills_with(cfg, library, true)
+}
+
+/// `with_icons` 为 false 时不读取图标：同步负载里的自有技能同样不需要内联 base64。
+pub fn owned_skills_with(cfg: &AppConfig, library: &[SkillInfo], with_icons: bool) -> Vec<AgentOwnedSkill> {
     fn identity(path: &Path) -> std::path::PathBuf {
         deploy::normalize(&fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf()))
     }
@@ -253,7 +258,7 @@ pub fn owned_skills(cfg: &AppConfig, library: &[SkillInfo]) -> Vec<AgentOwnedSki
                     let b = fs::read_to_string(Path::new(&entry.path).join("SKILL.md"));
                     matches!((a, b), (Ok(a), Ok(b)) if a == b)
                 });
-            let skill = scan::make_skill(path, name, category, key);
+            let skill = scan::make_skill_with(path, name, category, key, with_icons);
             result.push(AgentOwnedSkill {
                 agent_id: agent.id.clone(),
                 agent_name: agent.name.clone(),

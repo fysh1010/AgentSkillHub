@@ -1,6 +1,6 @@
 [package]
 name = "agentskillhub"
-version = "1.4.5"
+version = "2.5.0"
 description = "Skills and MCP management for AI agents"
 authors = ["fysh1010"]
 license = "MIT"

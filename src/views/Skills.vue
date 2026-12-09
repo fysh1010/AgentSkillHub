@@ -12,6 +12,7 @@ import {
   skillMeta,
   updateSkillMeta,
   loadSecuritySummary,
+  skillIcon,
 } from "../store";
 import {
   formatBytes,
@@ -801,7 +802,7 @@ function runLibraryAction(action: () => void) {
       <div v-if="selected" class="drawer-mask" @click.self="selected = null">
         <aside class="drawer" role="dialog" aria-label="技能详情">
           <header class="drawer-head">
-            <SkillIcon :name="selected.name" :identity="selected.key" :description="selected.description" :src="selected.icon_b64" />
+            <SkillIcon :name="selected.name" :identity="selected.key" :description="selected.description" :src="skillIcon(selected.path)" />
             <div class="drawer-title">
               <b>{{ selected.name }}</b>
               <code>{{ selected.key }}</code>

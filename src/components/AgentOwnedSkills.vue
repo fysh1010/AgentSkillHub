@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
-import { store, loadAll, toast, discoverMachine, discovery, ensureTranslate } from "../store";
+import { store, loadAll, toast, discoverMachine, discovery, ensureTranslate, skillIcon } from "../store";
 import { adoptAgentSkill, revealPath } from "../api/tauri";
 import type { AgentOwnedSkill } from "../types";
 import AgentIcon from "./AgentIcon.vue";
@@ -109,7 +109,7 @@ async function open(path: string) {
         <div v-for="row in group.rows" :key="row.agent_id + ':' + row.skill.key" class="owned-row">
           <label v-if="!row.library_key" class="owned-check"><input v-model="checked" type="checkbox" :value="rowId(row)" :aria-label="'选择 ' + row.skill.name" /></label>
           <span v-else class="owned-check" />
-          <SkillIcon :name="row.skill.name" :identity="row.skill.path" :description="row.skill.description" :src="row.skill.icon_b64" />
+          <SkillIcon :name="row.skill.name" :identity="row.skill.path" :description="row.skill.description" :src="skillIcon(row.skill.path)" />
           <div class="owned-info"><b>{{ row.skill.name }}</b><span :title="row.skill.description">{{ ensureTranslate(row.skill.description) || '暂无描述' }}</span><button class="owned-path" type="button" :title="row.skill.path" :aria-label="`打开 ${row.skill.name} 的目录：${row.skill.path}`" @click="open(row.skill.path)">{{ relativePath(row, group.path) }} <span aria-hidden="true">↗</span></button></div>
           <span class="badge gray">{{ row.linked ? '外部链接' : '实体目录' }}</span>
           <span v-if="row.library_key" class="badge" :class="row.same_content ? 'green' : 'amber'" :title="row.same_content ? '与技能库同名条目的 SKILL.md 内容一致' : '与技能库同名条目的 SKILL.md 内容不同'">{{ row.same_content ? '内容相同' : '内容不同' }}</span>

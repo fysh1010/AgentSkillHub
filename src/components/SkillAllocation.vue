@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
-import { ensureTranslate, store, toast } from "../store";
+import { ensureTranslate, skillIcon, store, toast } from "../store";
 import { assignmentAgents, assignmentChanges, previewAssignments } from "../composables/useSkillAssignments";
 import SkillIcon from "./SkillIcon.vue";
 import SkillAssignments from "./SkillAssignments.vue";
@@ -40,7 +40,7 @@ function applySelection() {
     <div class="allocation-table card">
       <div class="table-caption"><span>技能 <b>{{ visible.length }}</b></span><span>分配到 Agent</span></div>
       <div v-for="skill in visible" :key="skill.key" class="allocation-row" :class="{ selected: checked.includes(skill.key) }">
-        <label class="skill-select"><input v-model="checked" type="checkbox" :value="skill.key" :aria-label="'选择技能 ' + skill.name" /><SkillIcon :name="skill.name" :identity="skill.key" :description="skill.description" :src="skill.icon_b64" /><span class="allocation-skill"><button type="button" class="skill-open" :title="skill.key" @click.stop.prevent="$emit('detail', skill)"><b>{{ skill.name }}</b></button><span :title="skill.description">{{ ensureTranslate(skill.description) || '暂无描述' }}</span><code v-if="skill.key !== skill.name">{{ skill.key }}</code></span></label>
+        <label class="skill-select"><input v-model="checked" type="checkbox" :value="skill.key" :aria-label="'选择技能 ' + skill.name" /><SkillIcon :name="skill.name" :identity="skill.key" :description="skill.description" :src="skillIcon(skill.path)" /><span class="allocation-skill"><button type="button" class="skill-open" :title="skill.key" @click.stop.prevent="$emit('detail', skill)"><b>{{ skill.name }}</b></button><span :title="skill.description">{{ ensureTranslate(skill.description) || '暂无描述' }}</span><code v-if="skill.key !== skill.name">{{ skill.key }}</code></span></label>
         <SkillAssignments :skill-key="skill.key" />
       </div>
       <div v-if="!visible.length" class="empty">{{ store.skills.length ? '没有匹配的技能' : '技能库为空，先添加或导入技能' }}</div>

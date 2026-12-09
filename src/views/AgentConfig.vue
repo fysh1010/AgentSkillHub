@@ -15,6 +15,7 @@ import {
   isEnabled,
   hasExternalSkill,
   ensureTranslate,
+  skillIcon,
 } from "../store";
 import { ROOT_CATEGORY } from "../utils/skillCategories";
 import { agentDisplayStatus } from "../utils/agentStatus";
@@ -24,8 +25,10 @@ import AgentIcon from "../components/AgentIcon.vue";
 import SkillIcon from "../components/SkillIcon.vue";
 import PresetGroups from "../components/PresetGroups.vue";
 import SkillReadOnlyDrawer from "../components/SkillReadOnlyDrawer.vue";
+import DeployPreviewDialog from "../components/DeployPreviewDialog.vue";
 import type { SkillInfo } from "../types";
 import { previewSkillLink, skillLinkDialog } from '../composables/useSkillLinks';
+import { usePagination } from '../composables/usePagination';
 
 const emit = defineEmits<{ configurePath: [agentId: string, opener: EventTarget | null] }>();
 const McpManager = defineAsyncComponent(() => import('./McpManager.vue'));
@@ -34,10 +37,8 @@ const drawerOpen = ref(false);
 const presetDetail = ref<SkillInfo | null>(null);
 const drawerTab = ref<AssignmentTab>("skills");
 const drawer = ref<HTMLElement | null>(null);
-const previewDialog = ref<HTMLElement | null>(null);
 const mcpPanel = ref<{ hasOpenDialog: boolean; dialogKey: string; busy: boolean } | null>(null);
 let opener: HTMLElement | null = null;
-let previewOpener: HTMLElement | null = null;
 let nestedOpener: HTMLElement | null = null;
 
 const selectedId = ref("");
@@ -135,6 +136,11 @@ const assignVisibleSelected = computed(() => {
   return id ? assignWritableSkills.value.filter(s => isEnabled(id, s.key)).length : 0;
 });
 const assignVisibleSkipped = computed(() => assignSkills_sorted.value.length - assignWritableSkills.value.length);
+const ASSIGN_PAGE_SIZE = 60;
+const { page: assignPage, pageCount: assignPageCount, paged: assignPagedSkills } = usePagination(assignSkills_sorted, ASSIGN_PAGE_SIZE);
+function assignGoPage(target: number) {
+  assignPage.value = Math.min(Math.max(1, target), assignPageCount.value);
+}
 
 async function toggleAssign(skillKey: string) {
   const id = current.value?.agent.id;
@@ -164,8 +170,6 @@ async function saveAssignChanges(changes: SkillAssignment[]) {
     assigningKey.value = "";
   }
 }
-
-const rollbackArmed = ref(false);
 
 const diffSummary = computed(() => {
   const create = diff.value.filter((d) => d.kind === "to_create" || d.kind === "to_replace").length;
@@ -258,22 +262,15 @@ async function doDeploy(dryRun: boolean) {
 }
 
 function openPreview() {
-  rollbackArmed.value = false;
-  previewOpener = document.activeElement as HTMLElement | null;
   showPreview.value = true;
-  void nextTick(() => previewDialog.value?.querySelector<HTMLElement>('button')?.focus());
 }
 
 async function doRollback() {
-  if (!current.value || !rollbackArmed.value) {
-    rollbackArmed.value = true;
-    return;
-  }
+  if (!current.value) return;
   busy.value = true;
   try {
     const r = await rollback(current.value.agent.id);
     if (r) lastResult.value = { ok: r.ok, summary: r.summary };
-    rollbackArmed.value = false;
     showPreview.value = false;
   } finally {
     busy.value = false;
@@ -363,10 +360,6 @@ watch(drawerOpen, async open => {
   }
 });
 
-watch(showPreview, async open => {
-  if (!open) { await nextTick(); if (previewOpener?.isConnected) previewOpener.focus(); }
-});
-
 function nestedMcpDialog(): HTMLElement | undefined {
   const check = document.querySelector<HTMLElement>('.check-dialog');
   if (check) return check;
@@ -419,7 +412,7 @@ function handleDrawerKey(event: KeyboardEvent) {
     return;
   }
   if (event.key !== 'Tab') return;
-  const layer = nested || (showPreview.value ? previewDialog.value : drawer.value);
+  const layer = nested || (showPreview.value ? document.querySelector<HTMLElement>('.deploy-preview-modal') : drawer.value);
   const items = [...(layer?.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href], [tabindex="0"]') || [])].filter(el => el.getClientRects().length && !el.closest('[inert]'));
   const first = items[0], last = items[items.length - 1];
   if (!first || !last) return;
@@ -428,29 +421,6 @@ function handleDrawerKey(event: KeyboardEvent) {
 }
 onMounted(() => document.addEventListener('keydown', handleDrawerKey, true));
 onUnmounted(() => { document.removeEventListener('keydown', handleDrawerKey, true); restoreBackground(); });
-
-function diffLabel(kind: string): string {
-  const map: Record<string, string> = {
-    to_create: "待创建",
-    to_remove: "待移除",
-    to_replace: "待替换",
-    keep: "保持",
-    external: "外部保留",
-    conflict: "冲突",
-    expand_parent_link: "迁移整目录",
-    skip: "跳过",
-  };
-  return map[kind] || kind;
-}
-
-function diffTone(kind: string): string {
-  if (kind === "to_create" || kind === "to_replace") return "blue";
-  if (kind === "to_remove") return "red";
-  if (kind === "external" || kind === "skip") return "gray";
-  if (kind === "conflict") return "amber";
-  if (kind === "expand_parent_link") return "amber";
-  return "green";
-}
 </script>
 
 <template>
@@ -604,8 +574,8 @@ function diffTone(kind: string): string {
         </div>
           <PresetGroups :agent-id="current.agent.id" :keyword="assignKw" :busy="working" @detail="presetDetail = $event" @assign="saveAssignChanges" />
           <div class="assign-list" :aria-busy="working">
-            <label v-for="s in assignSkills_sorted" :key="s.key" class="assign-row" :class="{ assigned: isEnabled(current.agent.id, s.key), external: hasExternalSkill(current.agent.id, s.key) }" :title="hasExternalSkill(current.agent.id, s.key) ? '同名外部技能会保留，请在自有技能中处理' : undefined">
-              <SkillIcon :name="s.name" :identity="s.key" :description="s.description" :src="s.icon_b64" />
+            <label v-for="s in assignPagedSkills" :key="s.key" class="assign-row" :class="{ assigned: isEnabled(current.agent.id, s.key), external: hasExternalSkill(current.agent.id, s.key) }" :title="hasExternalSkill(current.agent.id, s.key) ? '同名外部技能会保留，请在自有技能中处理' : undefined">
+              <SkillIcon :name="s.name" :identity="s.key" :description="s.description" :src="skillIcon(s.path)" />
               <span class="assign-copy"><span class="assign-name" :title="s.key">{{ s.name }}</span><span class="assign-desc" :title="s.description">{{ ensureTranslate(s.description) || '暂无描述' }}</span></span>
               <span v-if="hasExternalSkill(current.agent.id, s.key)" class="assigned-indicator external-indicator">外部技能</span>
               <input
@@ -622,6 +592,12 @@ function diffTone(kind: string): string {
             <div v-if="!store.skills.length" class="empty assignment-empty"><span>技能库还没有技能</span><button class="btn" type="button" @click="navigate('skills')">前往技能库 →</button></div>
             <div v-else-if="!assignSkills_sorted.length" class="empty" style="padding: 18px">没有匹配的技能</div>
           </div>
+          <nav v-if="assignPageCount > 1" class="assign-pagination" aria-label="分配技能分页">
+            <span>第 {{ (assignPage - 1) * ASSIGN_PAGE_SIZE + 1 }}–{{ Math.min(assignPage * ASSIGN_PAGE_SIZE, assignSkills_sorted.length) }} 项，共 {{ assignSkills_sorted.length }} 个</span>
+            <button class="btn" type="button" :disabled="assignPage <= 1" @click="assignGoPage(assignPage - 1)">上一页</button>
+            <span aria-live="polite">{{ assignPage }} / {{ assignPageCount }}</span>
+            <button class="btn" type="button" :disabled="assignPage >= assignPageCount" @click="assignGoPage(assignPage + 1)">下一页</button>
+          </nav>
       </section>
     </div>
       <footer class="assignment-footer"><span aria-live="polite">{{ working ? '正在保存，请稍候…' : drawerTab === 'skills' ? '技能开关的变更会立即保存' : drawerTab === 'mcp' ? 'MCP 变更经预览确认后保存' : '部署前可先检查变更明细' }}</span><button class="btn" type="button" :disabled="working || showPreview || !!mcpPanel?.hasOpenDialog || skillLinkDialog.open" @click="closeAssignment">完成</button></footer>
@@ -629,56 +605,18 @@ function diffTone(kind: string): string {
     </div>
     </Transition>
 
-    <!-- 部署预览弹窗 -->
-    <div v-if="showPreview" class="modal-mask" @click.self="!busy && (showPreview = false)">
-      <div ref="previewDialog" class="modal" style="max-width: 720px" role="dialog" aria-modal="true" aria-label="技能部署预览">
-        <div class="modal-head">
-          <b>部署预览 · {{ current?.agent.name }}</b>
-          <button class="btn ghost" :disabled="busy" aria-label="关闭部署预览" @click="showPreview = false">✕</button>
-        </div>
-        <div class="modal-body">
-          <div class="preview-note">
-            <template v-if="current?.deploy_mode === 'copy'">
-              以下操作将以「直接复制」方式同步「技能配置」到 Agent 的 skills 目录（复制受管副本并写入标记，不改写源文件；不会触碰用户的外部实体目录）。
-            </template>
-            <template v-else>
-              以下操作将以「软连接（Junction）」方式同步「技能配置」到 Agent 的 skills 目录（创建/删除目录联接，源文件不动）。
-            </template>
-          </div>
-          <table class="diff-table">
-            <thead>
-              <tr>
-                <th>操作</th>
-                <th>技能</th>
-                <th>链接路径 / 说明</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="(d, i) in diff" :key="i" :class="d.kind">
-                <td><span class="badge" :class="diffTone(d.kind)">{{ diffLabel(d.kind) }}</span></td>
-                <td>{{ d.skill_key }}</td>
-                <td class="cell-path" :title="d.link_path">
-                  {{ d.link_path }}
-                  <div v-if="d.current_target" class="cell-sub">当前: {{ d.current_target }}</div>
-                  <div v-if="d.expected_target" class="cell-sub">目标: {{ d.expected_target }}</div>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-          <div v-if="!diff.filter((d) => d.kind !== 'keep' && d.kind !== 'external' && d.kind !== 'skip').length" class="empty" style="padding: 24px">
-            配置已与实况一致，无需部署。
-          </div>
-        </div>
-        <div class="modal-foot">
-          <button class="btn danger" style="margin-right: auto" :disabled="busy" :title="rollbackArmed ? '再次点击确认回滚到上次部署前' : '把该 Agent 的部署恢复到上次部署前'" @click="doRollback()">
-            {{ rollbackArmed ? "确认回滚？" : "回滚上次部署" }}
-          </button>
-          <button class="btn" :disabled="busy" @click="showPreview = false">取消</button>
-          <button class="btn" :disabled="busy" @click="doDeploy(true)">仅预览（干跑）</button>
-          <button class="btn primary" :disabled="busy" @click="doDeploy(false)">确认部署</button>
-        </div>
-      </div>
-    </div>
+    <!-- 部署预览弹窗（全局与项目 Agent 共用同一组件） -->
+    <DeployPreviewDialog
+      :open="showPreview"
+      :title="`部署预览 · ${current?.agent.name || ''}`"
+      :diff="diff"
+      :busy="busy"
+      :mode="current?.deploy_mode === 'copy' ? 'copy' : 'junction'"
+      @close="showPreview = false"
+      @dry-run="doDeploy(true)"
+      @deploy="doDeploy(false)"
+      @rollback="doRollback()"
+    />
     </Teleport>
     <SkillReadOnlyDrawer :skill="presetDetail" context="场景包" @close="presetDetail = null" />
   </div>
@@ -810,21 +748,14 @@ h2 { font-size: 20px; font-weight: 650; line-height: 1.3; }
 .assign-row:focus-within { box-shadow: inset 0 0 0 2px var(--accent); }
 .assign-row:has(input:disabled) { cursor: default; }
 .assign-list[aria-busy="true"] .assign-row { cursor: wait; }
+.assign-pagination { display: flex; align-items: center; justify-content: flex-end; gap: 12px; padding: 10px 2px 2px; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.assign-pagination > span:first-child { margin-right: auto; }
 .assign-copy { display: grid; gap: 4px; min-width: 0; flex: 1; }
 .assign-name { color: var(--text); font-size: 12.5px; font-weight: 600; overflow-wrap: anywhere; }
 .assign-desc { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; color: var(--muted); font-size: 11.5px; line-height: 1.6; overflow: hidden; overflow-wrap: anywhere; }
 .assigned-indicator { align-self: flex-start; flex-shrink: 0; margin-top: 2px; padding: 2px 6px; border-radius: 4px; background: var(--accent-soft); color: var(--accent); font-size: 10.5px; }
 .external-indicator { background: var(--amber-soft); color: var(--amber); }
 .assignment-empty { display: grid; justify-items: center; gap: 12px; padding: 24px 18px; }
-.preview-note { margin-bottom: 12px; padding: 8px 10px; border-radius: 6px; background: var(--bg-soft); color: var(--muted); font-size: 12px; line-height: 1.6; }
-.diff-table { width: 100%; border-collapse: collapse; font-size: 12px; }
-.diff-table th { padding: 7px 8px; border-bottom: 1px solid var(--border); color: var(--faint); font-weight: 500; text-align: left; }
-.diff-table td { padding: 7px 8px; border-bottom: 1px solid var(--border-soft); vertical-align: top; }
-.diff-table tr.to_remove td { background: var(--red-soft); }
-.diff-table tr.to_create td, .diff-table tr.to_replace td { background: var(--accent-soft); }
-.diff-table tr.conflict td { background: var(--amber-soft); }
-.cell-path { font: 11px Consolas, monospace; overflow-wrap: anywhere; }
-.cell-sub { margin-top: 3px; color: var(--faint); }
 @container agent-overview (max-width: 760px) {
   .agent-overview-row { grid-template-columns: 32px minmax(0, 1fr) max-content auto; grid-template-areas: "icon identity count action" ". directory status status"; gap: 7px 12px; padding: 11px 14px; }
   .overview-icon { grid-area: icon; width: 32px; }

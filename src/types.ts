@@ -245,6 +245,18 @@ export interface Project {
   agents: ProjectAgent[];
 }
 
+/** 项目根目录下已存在、但尚未登记到该项目的 Agent 目录候选 */
+export interface ProjectAgentCandidate {
+  agent_id: string;
+  agent_name: string;
+  /** 项目根目录下的 Agent 目录名，如 .zcode */
+  dir_name: string;
+  /** 建议的项目内技能目录，如 .zcode/skills */
+  skills_subdir: string;
+  has_skills_dir: boolean;
+  skill_count: number;
+}
+
 /** 技能库多级文件夹的渲染节点 */
 export interface FolderNode {
   id: string;

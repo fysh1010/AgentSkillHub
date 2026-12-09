@@ -12,6 +12,7 @@ const loaders: Record<PageId, () => Promise<{ default: Component }>> = {
   mcp: () => import("../views/McpManager.vue"),
   workspaces: () => import("../views/Workspaces.vue"),
   presets: () => import("../views/Presets.vue"),
+  audit: () => import("../views/AuditView.vue"),
   backups: () => import("../views/Backups.vue"),
   settings: () => import("../views/Settings.vue"),
 };

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
-import { activeProject, assignSkills, ensureTranslate, hasExternalSkill, isAssigned, isEnabled, loadAll, store, toast } from "../store";
+import { activeProject, assignSkills, ensureTranslate, hasExternalSkill, isAssigned, isEnabled, loadAll, skillIcon, store, toast } from "../store";
 import { applyProjectAssignments } from "../api/tauri";
 import { previewAssignments } from "../composables/useSkillAssignments";
 import type { SkillInfo } from "../types";
@@ -114,7 +114,7 @@ async function toggle(agentId: string) {
 <template>
   <article class="skill-row" :class="{ 'project-skill-row': scope === 'project', 'skill-card': card, 'is-selectable': selectable, 'is-checked': checked }">
     <label v-if="selectable" class="skill-select"><input type="checkbox" :checked="checked" :aria-label="`选择技能 ${skill.name}`" :disabled="store.assigning" @change="$emit('check')" /></label>
-    <SkillIcon class="row-icon" :name="skill.name" :identity="skill.key" :description="skill.description" :src="skill.icon_b64" />
+    <SkillIcon class="row-icon" :name="skill.name" :identity="skill.key" :description="skill.description" :src="skillIcon(skill.path)" />
     <div class="skill-main">
       <div class="skill-title-line">
         <button class="skill-title" type="button" :title="`查看 ${skill.key} 详情`" @click="$emit('detail', skill)">{{ skill.name }}</button>

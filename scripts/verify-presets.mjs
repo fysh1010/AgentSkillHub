@@ -10,7 +10,6 @@ export async function verifyPresets({invoke,dom,wait,click,setField,navigation,p
   const clearToasts = () => dom(() => document.querySelectorAll('.toast-close').forEach(b => b.click()));
   const shot = async name => { await clearToasts(); await writeFile('_tmp/' + name + '.png',Buffer.from((await cdp('Page.captureScreenshot',{format:'png'})).data,'base64')); };
   const member = async name => { assert(await dom(name => { const input = document.querySelector(`input[aria-label="包含技能 ${name}"]`); if (!input || input.disabled) return false; input.click(); return true; }, name)); };
-  const target = async name => { assert(await dom(name => { const input=document.querySelector('input[aria-label="应用到 '+name+'"]'); if(!input || input.disabled) return false; input.click(); return true; },name)); };
   const editorOpen = () => wait(()=>!!document.querySelector('.preset-editor'),'场景包编辑器未打开');
   const closed = () => wait(()=>!document.querySelector('.preset-editor'),'编辑器未关闭');
 
@@ -51,23 +50,13 @@ export async function verifyPresets({invoke,dom,wait,click,setField,navigation,p
   const card='.preset-card[data-preset-id="' + preset.id + '"]';
   const compactCards=await dom(()=>{const grid=document.querySelector('.preset-grid');const card=grid?.querySelector('.preset-card');return{columns:getComputedStyle(grid).gridTemplateColumns.split(' ').length,cardHeight:card?.getBoundingClientRect().height,heroHeight:document.querySelector('.presets-hero')?.getBoundingClientRect().height};});
   assert(compactCards.columns>=4&&compactCards.cardHeight<250&&compactCards.heroHeight<100,'场景包页应紧凑到一行至少四张卡片 '+JSON.stringify(compactCards));
-  const iconAgent=before.agents.find(agent=>!preset.skills.some(key=>(before.config.agent_configs[agent.agent.id]?.enabled_skills||[]).includes(key)));
-  assert(iconAgent,'隔离夹具需要一个空闲的全局 Agent');
-  const iconName=iconAgent.agent.name;
-  const iconSelector=card+' .assigned-agent[aria-label="'+iconName+'"]';
-  await dom(s=>document.querySelector(s).click(),iconSelector);
-  await wait(s=>document.querySelector(s)?.getAttribute('aria-pressed')==='true','点击 Agent 图标应直接分配完整场景包',iconSelector);
-  let iconState=(await invoke('get_sync_data')).config.agent_configs[iconAgent.agent.id]?.enabled_skills||[];
-  assert(preset.skills.every(key=>iconState.includes(key)),'Agent 图标应分配场景包全部技能');
-  await dom(s=>document.querySelector(s).click(),iconSelector);
-  await wait(s=>document.querySelector(s)?.getAttribute('aria-pressed')==='false','再次点击图标应取消完整场景包',iconSelector);
-  iconState=(await invoke('get_sync_data')).config.agent_configs[iconAgent.agent.id]?.enabled_skills||[];
-  assert.deepEqual(iconState,before.config.agent_configs[iconAgent.agent.id]?.enabled_skills||[],'分配再取消应恢复原有技能');
-  checks.push('场景包卡片 Agent 图标可直接分配和取消全局场景包');
-
+  // 场景包页只做模板管理：不再提供 Agent 图标分配与应用弹窗，分配统一在 Agent 面板完成。
+  assert(await dom(s=>!document.querySelector(s+' .assigned-row, '+s+' .card-actions')&&!!document.querySelector(s+' .usage-badge'),card),'场景包卡片只保留引用标记，不再提供直接分配入口');
+  assert.equal(await dom(()=>document.querySelectorAll('.preset-apply-dialog').length),0,'不应再保留场景包应用弹窗');
+  checks.push('场景包卡片不再承担分配：只保留引用标记与模板管理入口');
 
   // 三点菜单真实展开，编辑保留原ID；删除取消不写入。
-  assert(!await dom(s=>[...document.querySelectorAll(s+' .card-actions button')].some(b=>b.textContent==='查看 / 编辑'),card));
+  assert(!await dom(s=>[...document.querySelectorAll(s+' button')].some(b=>b.textContent.trim()==='查看 / 编辑'),card),'卡片上不应常驻编辑入口');
   await click('场景包菜单 分类选择回归'); await click('查看 / 编辑'); await editorOpen();
   await setField('select[aria-label="按场景包技能分类筛选"]','05-文档知识库');
   await dom(()=>[...document.querySelectorAll('.pick-head button')].find(b=>b.textContent==='反选').click());
@@ -93,39 +82,6 @@ export async function verifyPresets({invoke,dom,wait,click,setField,navigation,p
   sync=await invoke('get_sync_data');
   assert.deepEqual(sync.config.presets.find(p=>p.id===legacyPreset.id).categories,[]);
   assert.deepEqual(sync.config.presets.find(p=>p.id===legacyPreset.id).skills,['05-文档知识库/data-analysis']);
-
-  // 同一应用窗口支持全局/项目；切换范围清理旧目标，预览取消不落盘。
-  await dom(s=>document.querySelector(s+' .card-actions button').click(),card);
-  await wait(()=>!!document.querySelector('.preset-apply-dialog'),'应用窗口未打开');
-  await click('项目');
-  await setField('select[aria-label="场景包目标项目"]',project.id);
-  await target('Claude Code'); await click('预览变更');
-  await wait(()=>!!document.querySelector('.preset-preview'),'项目预览未完成');
-  assert.deepEqual((await invoke('get_sync_data')).config.projects,before.config.projects,'预览不得写项目');
-  await click('全局');
-  assert.equal(await dom(()=>document.querySelectorAll('.target-agents input:checked').length),0,'范围切换不得继承目标');
-  await target('Codex'); await click('预览变更');
-  await wait(()=>!!document.querySelector('.preset-preview'),'全局预览未完成');
-  await shot('v144-apply-scope');
-  assert.deepEqual((await invoke('get_sync_data')).config.agent_configs,before.config.agent_configs);
-  await click('取消'); await wait(()=>!document.querySelector('.preset-apply-dialog'),'取消未关闭');
-
-  await dom(s=>document.querySelector(s+' .card-actions button').click(),card);
-  await click('项目'); await target('Claude Code'); await click('预览变更');
-  await wait(()=>!!document.querySelector('.preset-preview'),'项目预览未完成'); await click('确认应用');
-  await wait(()=>!document.querySelector('.preset-apply-dialog'),'项目应用未关闭');
-  sync=await invoke('get_sync_data');
-  assert(sync.config.projects[0].agents.find(a=>a.agent_id==='claude').enabled_skills.includes('包一层/再包一层/01-开发工程/web-design'));
-  assert.deepEqual(sync.config.agent_configs,before.config.agent_configs);
-  assert.deepEqual(sync.config.projects[0].agents.find(a=>a.agent_id==='codex'),before.config.projects[0].agents.find(a=>a.agent_id==='codex'));
-
-  const projectsBeforeGlobalApply=(await invoke('get_sync_data')).config.projects;
-  await dom(s=>document.querySelector(s+' .card-actions button').click(),card);
-  await target('Codex'); await click('预览变更'); await wait(()=>!!document.querySelector('.preset-preview'),'全局预览未完成'); await click('确认应用');
-  await wait(()=>!document.querySelector('.preset-apply-dialog'),'全局应用未关闭');
-  sync=await invoke('get_sync_data');
-  assert(sync.config.presets.find(p=>p.id===preset.id).skills.every(key=>sync.config.agent_configs.codex.enabled_skills.includes(key)));
-  assert.deepEqual(sync.config.projects,projectsBeforeGlobalApply);
 
   // 全局抽屉可勾选整包；未分配包也可见；取消及重叠状态同步。
   await navigation('Agents'); await openAssignment('claude');
@@ -158,6 +114,13 @@ export async function verifyPresets({invoke,dom,wait,click,setField,navigation,p
   assert.deepEqual(sync.config.projects[0].agents.find(a=>a.agent_id==='codex'),preToggle.config.projects[0].agents.find(a=>a.agent_id==='codex'));
   await dom(s=>document.querySelector(s+' input').click(),inlineGroup);
   await wait(()=>document.querySelector('.project-assignment-inline .assign-list')?.getAttribute('aria-busy')==='false','内嵌场景包取消未完成');
+
+  // 项目 Agent 面板的 MCP 页签只做说明与跳转，不提供项目级 MCP。
+  await dom(()=>[...document.querySelectorAll('.resource-tabs button')].find(b=>b.textContent==='MCP').click());
+  assert(await dom(()=>!!document.querySelector('.agent-side-panel[aria-label="项目 Agent 的 MCP 服务"]')&&!document.querySelector('.project-assignment-inline')),'MCP 页签应替换资源面板并说明全局范围');
+  await dom(()=>[...document.querySelectorAll('.resource-tabs button')].find(b=>b.textContent==='部署设置').click());
+  assert(await dom(()=>!!document.querySelector('select[aria-label="部署方式"]')&&!!document.querySelector('.setting-path')),'部署设置页签应提供部署方式与目标目录');
+  await dom(()=>[...document.querySelectorAll('.resource-tabs button')].find(b=>b.textContent==='场景包').click());
   const workspaceGeometry=[];
   for(const [width,height] of [[1080,720],[1320,840],[1920,1080],[2560,1440]]){
     await cdp('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:false});
@@ -170,11 +133,19 @@ export async function verifyPresets({invoke,dom,wait,click,setField,navigation,p
   await shot('v144-workspaces');
   await writeFile('_tmp/v144-workspace-layouts.json',JSON.stringify(workspaceGeometry,null,2));
 
+  // 未选 Agent 时展示项目概况，而不是空白区域。
+  await dom(()=>document.querySelector('.project-item')?.click());
+  await wait(()=>!!document.querySelector('.project-overview')&&!document.querySelector('.project-assignment-inline'),'点击项目行应回到项目概况');
+  assert(await dom(()=>document.querySelectorAll('.overview-agent').length>0&&!!document.querySelector('.overview-head .btn.primary')),'项目概况应列出 Agent 并提供添加入口');
+  await dom(()=>document.querySelector('.overview-agent .btn').click());
+  await wait(()=>!!document.querySelector('.project-assignment-inline .project-assignment-drawer'),'概况中的管理入口应打开 Agent 资源面板');
+  checks.push('项目工作区：Agent 资源面板按页签切换技能/场景包/MCP/部署设置，未选 Agent 时展示项目概况');
+
   // 恢复夹具原有分配，保证后续回归基于原状态。
   for (const agent of before.agents) {
     const original=before.config.agent_configs[agent.agent.id]?.enabled_skills || [];
     const current=(await invoke('get_sync_data')).config.agent_configs[agent.agent.id]?.enabled_skills || [];
-    const changes=[...new Set([...original,...current])].filter(key=>original.includes(key)!==current.includes(key)).map(skill_key=>({agent_id:agent.agent.id,skill_key,enabled:original.includes(skill_key)}));
+    const changes=[...new Set([...original,...current])].filter(key=>original.includes(key)!==current.includes(key)).map(skill_key=>({agent_id:agent.agent.id,skill_key,enabled:original.includes(key)}));
     if(changes.length) await invoke('apply_skill_assignments',{changes,dryRun:false});
   }
   for(const agent of project.agents){
@@ -184,22 +155,6 @@ export async function verifyPresets({invoke,dom,wait,click,setField,navigation,p
   }
   await cdp('Page.reload');
   await wait(()=>!!document.querySelector('.workspaces'),'恢复测试配置的项目工作区未重载');
-  const projectIconAgent=project.agents.find(agent=>!agent.enabled_skills.includes('05-文档知识库/data-analysis'));
-  assert(projectIconAgent,'隔离项目需要一个未分配文档技能的 Agent');
-  const projectIconName=before.config.agents.find(agent=>agent.id===projectIconAgent.agent_id)?.name||projectIconAgent.agent_id;
-  await navigation('场景包');
-  const projectCard='.preset-card[data-preset-id="'+legacyPreset.id+'"]';
-  const projectIcon=projectCard+' .assigned-agent[aria-label="'+projectIconName+'"]';
-  const projectBeforeIcon=(await invoke('get_sync_data')).config.projects.find(item=>item.id===project.id).agents.find(agent=>agent.agent_id===projectIconAgent.agent_id).enabled_skills;
-  const globalBeforeIcon=(await invoke('get_sync_data')).config.agent_configs;
-  await dom(s=>document.querySelector(s).click(),projectIcon);
-  await wait(s=>document.querySelector(s)?.getAttribute('aria-pressed')==='true','项目范围 Agent 图标应直接分配场景包',projectIcon);
-  assert((await invoke('get_sync_data')).config.projects.find(item=>item.id===project.id).agents.find(agent=>agent.agent_id===projectIconAgent.agent_id).enabled_skills.includes('05-文档知识库/data-analysis'));
-  assert.deepEqual((await invoke('get_sync_data')).config.agent_configs,globalBeforeIcon,'项目范围图标不得更改全局分配');
-  await dom(s=>document.querySelector(s).click(),projectIcon);
-  await wait(s=>document.querySelector(s)?.getAttribute('aria-pressed')==='false','再次点击项目 Agent 图标应取消场景包',projectIcon);
-  assert.deepEqual((await invoke('get_sync_data')).config.projects.find(item=>item.id===project.id).agents.find(agent=>agent.agent_id===projectIconAgent.agent_id).enabled_skills,projectBeforeIcon);
-  await navigation('技能库');
   await invoke('delete_preset',{id:preset.id}); await invoke('delete_preset',{id:legacyPreset.id});
   // 57项真实技能跨页夹具：二级目录选择涵盖隐藏页，一级目录反选保留范围边界。
   const selectionDir=path.join(before.config.skills_root,'99-批量回归');
@@ -235,12 +190,12 @@ export async function verifyPresets({invoke,dom,wait,click,setField,navigation,p
     assert((await dom(()=>document.querySelector('.assign-dialog').textContent)).includes('本次选中的 2 个技能'),'批量分配仅含已勾选技能');
     await click('取消');
     await click('完成选择');
-    assert(!await dom(()=>document.querySelector('.selected-actions')));
+    assert(!await dom(()=>!!document.querySelector('.selected-actions')));
     await invoke('delete_preset',{id:selectedPreset.id});
     checks.push('57项跨页批量选择：二级目录全选/反选与一级目录全选/反选覆盖分页外成员；保存与分配仅包含勾选技能');
   } finally { await rm(selectionDir,{recursive:true}); }
   await navigation('技能库'); await cdp('Page.reload');
   await wait(()=>!!document.querySelector('.skills-page'),'清理后重载失败');
   await navigation('项目工作区');
-  checks.push('分类仅筛选与全选反选、旧分类包转明确成员、三点编辑删除菜单、全局/项目预览取消零写入、整包勾选取消与范围隔离、紧凑工作区四种窗口高度');
+  checks.push('分类仅筛选与全选反选、旧分类包转明确成员、三点编辑删除菜单、场景包页纯模板管理、整包勾选取消与范围隔离、紧凑工作区四种窗口高度');
 }

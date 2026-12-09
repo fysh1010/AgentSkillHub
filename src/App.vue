@@ -175,8 +175,8 @@ onBeforeUnmount(() => {
             v-for="p in group.pages"
             :key="p.id"
             class="nav-item"
-            :class="{ active: current === p.id || p.id === 'skills' && current === 'install' }"
-            :aria-current="current === p.id ? 'page' : p.id === 'skills' && current === 'install' ? 'location' : undefined"
+            :class="{ active: current === p.id }"
+            :aria-current="current === p.id ? 'page' : undefined"
             @click="nav(p.id)"
           >
             <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">

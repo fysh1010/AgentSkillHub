@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from "vue";
-import { discovery, ensureTranslate, isEnabled, navigate, openSkillAllocation, store } from "../store";
+import { discovery, ensureTranslate, isEnabled, navigate, openSkillAllocation, skillIcon, store } from "../store";
 import { useAttention, resolveAttention } from "../composables/useAttention";
 import { agentDisplayStatus } from "../utils/agentStatus";
 import AgentIcon from "../components/AgentIcon.vue";
@@ -106,7 +106,7 @@ function openStat(label: string) {
         <div class="block-head"><h2>最近技能</h2><button class="link-btn" type="button" @click="navigate('skills')">技能库 →</button></div>
         <div v-if="recent.length" class="recent-list">
           <button v-for="s in recent" :key="s.key" class="recent-row" type="button" @click="openSkill(s.key)">
-            <SkillIcon :name="s.name" :identity="s.key" :description="s.description" :src="s.icon_b64" />
+            <SkillIcon :name="s.name" :identity="s.key" :description="s.description" :src="skillIcon(s.path)" />
             <span class="recent-copy"><b>{{ s.name }}</b><small :title="s.description">{{ ensureTranslate(s.description) || "暂无描述" }}</small></span>
             <span class="recent-count">{{ store.agents.filter(a => isEnabled(a.agent.id, s.key)).length }} Agent</span>
           </button>

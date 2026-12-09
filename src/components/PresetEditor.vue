@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue';
 import { savePreset } from '../api/tauri';
-import { store, toast } from '../store';
+import { store, toast, skillIcon } from '../store';
 import { categoryLabel, inSkillCategory, ROOT_CATEGORY, skillCategories } from '../utils/skillCategories';
 import { presetSkills } from '../utils/presets';
 import type { SkillInfo, SkillPreset } from '../types';
@@ -80,7 +80,7 @@ onUnmounted(() => { if (opener?.isConnected) opener.focus(); });
     <div class="catalog-filters"><input v-model="keyword" class="input" aria-label="搜索场景包技能" placeholder="搜索名称、描述或路径…" /><select v-model="category" class="input" aria-label="按场景包技能分类筛选"><option value="">全部分类</option><option :value="ROOT_CATEGORY">未分类</option><option v-for="item in options" :key="item" :value="item">{{ categoryLabel(item) }}</option></select></div>
     <div class="pick-rows"><div v-for="skill in visible" :key="skill.key" class="pick-row" :class="{ on: effective.has(skill.key) }">
      <input type="checkbox" :checked="effective.has(skill.key)" :disabled="busy" :aria-label="'包含技能 ' + skill.name" @change="toggle(skill.key)" />
-     <SkillIcon :name="skill.name" :identity="skill.key" :description="skill.description" :src="skill.icon_b64" />
+     <SkillIcon :name="skill.name" :identity="skill.key" :description="skill.description" :src="skillIcon(skill.path)" />
      <div><b>{{ skill.name }}</b><small>{{ skill.key }}</small><p>{{ skill.description }}</p></div>
      <button :aria-label="'查看场景包技能 ' + skill.name" @click="detail = skill">查看</button>
     </div><div v-if="!visible.length" class="catalog-empty">{{ onlySelected ? '没有匹配的已选技能，可关闭「只看已选」继续添加。' : '没有匹配的技能，请调整搜索条件。' }}</div></div>

@@ -1,7 +1,7 @@
 /**
  * 页面导航注册表：导航、命令面板、深链共用同一份定义。
- * 首页独立；资源：技能库 / MCP；配置：Agents / 项目工作区 / 场景包；维护：备份。
- * 场景包有独立管理入口；项目与项目 Agent 仍只在工作区管理。
+ * 四个入口：工作台 / 资源中心 / 部署管理 / 设置。
+ * 场景包只做组合模板管理；项目与项目 Agent 的资源分配只在工作区完成。
  */
 export interface PageDef {
   id: PageId;
@@ -10,7 +10,7 @@ export interface PageDef {
   keywords: string[];
 }
 
-export type PageId = "dashboard" | "skills" | "install" | "agents" | "mcp" | "workspaces" | "presets" | "backups" | "settings";
+export type PageId = "dashboard" | "skills" | "install" | "agents" | "mcp" | "workspaces" | "presets" | "audit" | "backups" | "settings";
 
 export const PAGES: PageDef[] = [
   {
@@ -62,6 +62,12 @@ export const PAGES: PageDef[] = [
     keywords: ["备份", "同步", "Git", "快照", "清单", "导出", "导入"],
   },
   {
+    id: "audit",
+    name: "部署记录",
+    icon: "M6 3h9l4 4v14H6z M9 12h7 M9 16h7 M9 8h3",
+    keywords: ["部署", "记录", "审计", "audit", "回滚", "历史", "明细"],
+  },
+  {
     id: "settings",
     name: "设置",
     icon: "m9 3-1 3-3 1-2 4 2 2v3l3 3h3l2 2 4-2 1-3 3-1V9l-3-1-1-3-4-2-2 2H9Z M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z",
@@ -70,10 +76,9 @@ export const PAGES: PageDef[] = [
 ];
 
 export const NAV_GROUPS: { name: string; pages: PageDef[] }[] = [
-  { name: "", pages: PAGES.filter(p => p.id === "dashboard") },
-  { name: "资源", pages: ["skills", "mcp"].map(id => PAGES.find(p => p.id === id)!) },
-  { name: "配置", pages: ["agents", "workspaces", "presets"].map(id => PAGES.find(p => p.id === id)!) },
-  { name: "维护", pages: PAGES.filter(p => p.id === "backups") },
+  { name: "工作台", pages: PAGES.filter(p => p.id === "dashboard") },
+  { name: "资源中心", pages: ["skills", "presets", "mcp", "install"].map(id => PAGES.find(p => p.id === id)!) },
+  { name: "部署管理", pages: ["agents", "workspaces", "audit", "backups"].map(id => PAGES.find(p => p.id === id)!) },
 ];
 
 export const SETTINGS_PAGES: PageDef = PAGES.find((p) => p.id === "settings")!;

@@ -5,6 +5,7 @@
 
 use super::{assignments, deploy, save_config, scan, AppState, SKILL_IO};
 use crate::models::*;
+use serde::Serialize;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use tauri::State;
@@ -517,6 +518,63 @@ pub fn project_agent_status(
     Ok(deploy::agent_status(&agent, &temp))
 }
 
+/// 项目内某个 Agent 的上下文：项目、分配、显示名、伪 Agent 与只含该 Agent 的临时配置。
+fn project_agent_context(
+    cfg: &AppConfig,
+    project_id: &str,
+    agent_id: &str,
+) -> Result<(Project, ProjectAgent, AgentDef, AgentDef, AppConfig), String> {
+    let project = find_project(cfg, project_id).ok_or("项目不存在")?.clone();
+    let pa = project
+        .agents
+        .iter()
+        .find(|a| a.agent_id == agent_id)
+        .ok_or("项目 Agent 不存在")?
+        .clone();
+    let display = cfg
+        .agents
+        .iter()
+        .find(|a| a.id == agent_id)
+        .ok_or("Agent 不存在")?
+        .clone();
+    let agent = pseudo_agent(&project, &pa, &display)?;
+    let temp = project_cfg(cfg, &agent, &pa);
+    Ok((project, pa, display, agent, temp))
+}
+
+/// 追加部署记录并裁剪到最近 200 条；ts 使用秒，与全局审计保持一致。
+fn record_audit(
+    cfg: &mut AppConfig,
+    agent_id: &str,
+    action: &str,
+    detail: String,
+    actions: Vec<DeployAction>,
+) {
+    let ts = (now_ms() / 1000) as u64;
+    cfg.audit.push(AuditEntry {
+        id: format!("{ts}-{agent_id}"),
+        ts,
+        action: action.into(),
+        agent_id: agent_id.into(),
+        detail,
+        actions,
+    });
+    let overflow = cfg.audit.len().saturating_sub(200);
+    if overflow > 0 {
+        cfg.audit.drain(0..overflow);
+    }
+}
+
+/// 回滚后把项目分配清单改回与文件一致：恢复链接 / 副本的技能重新启用，被移除的取消。
+fn reconcile_project_skills(pa: &mut ProjectAgent, actions: &[DeployAction]) {
+    for action in actions.iter().filter(|a| a.ok) {
+        pa.enabled_skills.retain(|key| key != &action.skill_key);
+        if matches!(action.kind.as_str(), "create_link" | "copy_skill") {
+            pa.enabled_skills.push(action.skill_key.clone());
+        }
+    }
+}
+
 /// 项目内即时分配：只改动 `<项目>/<子目录>` 下的托管链接，支持干跑。
 #[tauri::command]
 pub fn apply_project_assignments(
@@ -527,22 +585,7 @@ pub fn apply_project_assignments(
     dry_run: bool,
 ) -> Result<DeployResult, String> {
     let before = state.config.lock().unwrap().clone();
-    let project = find_project(&before, &project_id)
-        .ok_or("项目不存在")?
-        .clone();
-    let pa = project
-        .agents
-        .iter()
-        .find(|a| a.agent_id == agent_id)
-        .ok_or("项目 Agent 不存在")?
-        .clone();
-    let display = before
-        .agents
-        .iter()
-        .find(|a| a.id == agent_id)
-        .ok_or("Agent 不存在")?;
-    let agent = pseudo_agent(&project, &pa, display)?;
-    let temp = project_cfg(&before, &agent, &pa);
+    let (project, _pa, display, agent, temp) = project_agent_context(&before, &project_id, &agent_id)?;
     let mapped: Vec<SkillAssignment> = changes
         .into_iter()
         .map(|mut change| {
@@ -564,17 +607,26 @@ pub fn apply_project_assignments(
             .unwrap_or_default();
         {
             let mut cfg = state.config.lock().unwrap();
-            let project = cfg
+            let detail = format!(
+                "项目「{}」· {}：{} 项技能链接",
+                project.name,
+                display.name,
+                actions.len()
+            );
+            let target_project = cfg
                 .projects
                 .iter_mut()
                 .find(|p| p.id == project_id)
                 .ok_or("项目不存在")?;
-            let pa = project
+            let target_agent = target_project
                 .agents
                 .iter_mut()
                 .find(|a| a.agent_id == agent_id)
                 .ok_or("项目 Agent 不存在")?;
-            pa.enabled_skills = enabled;
+            target_agent.enabled_skills = enabled;
+            if !actions.is_empty() {
+                record_audit(&mut cfg, &agent.id, "deploy", detail, actions.clone());
+            }
         }
         drop(_guard);
         save_config(&state)?;
@@ -593,6 +645,73 @@ pub fn apply_project_assignments(
     })
 }
 
+/// 项目内某个 Agent 的部署差异（配置 vs 实际链接），用于预览与修复外部改动。
+#[tauri::command]
+pub fn compute_project_diff(
+    state: State<'_, AppState>,
+    project_id: String,
+    agent_id: String,
+) -> Result<Vec<DiffItem>, String> {
+    let cfg = state.config.lock().unwrap().clone();
+    let (_, _, _, agent, temp) = project_agent_context(&cfg, &project_id, &agent_id)?;
+    Ok(deploy::compute_diff(&agent, &temp))
+}
+
+/// 按项目分配清单同步项目内 Agent 目录（dry_run 仅预览），并写入部署记录。
+#[tauri::command]
+pub fn deploy_project(
+    state: State<'_, AppState>,
+    project_id: String,
+    agent_id: String,
+    dry_run: bool,
+) -> Result<DeployResult, String> {
+    let cfg = state.config.lock().unwrap().clone();
+    let (project, _, display, agent, temp) = project_agent_context(&cfg, &project_id, &agent_id)?;
+    let _io = SKILL_IO.lock().unwrap();
+    let result = deploy::deploy(&agent, &temp, dry_run);
+    if !dry_run && !result.actions.is_empty() {
+        let detail = format!("项目「{}」· {}：{}", project.name, display.name, result.summary);
+        {
+            let mut cfg = state.config.lock().unwrap();
+            record_audit(&mut cfg, &agent.id, "deploy", detail, result.actions.clone());
+        }
+        drop(_io);
+        save_config(&state)?;
+    }
+    Ok(result)
+}
+
+/// 回滚项目内某个 Agent 最近一次部署：反转文件动作，并把分配清单改回一致状态。
+#[tauri::command]
+pub fn rollback_project(
+    state: State<'_, AppState>,
+    project_id: String,
+    agent_id: String,
+) -> Result<DeployResult, String> {
+    let cfg = state.config.lock().unwrap().clone();
+    let (project, _, display, agent, temp) = project_agent_context(&cfg, &project_id, &agent_id)?;
+    let _io = SKILL_IO.lock().unwrap();
+    let result = deploy::rollback_last(&temp, &agent.id);
+    if result.actions.iter().any(|a| a.ok) {
+        let detail = format!("项目「{}」· {}：{}", project.name, display.name, result.summary);
+        {
+            let mut cfg = state.config.lock().unwrap();
+            if let Some(pa) = cfg
+                .projects
+                .iter_mut()
+                .find(|p| p.id == project_id)
+                .and_then(|p| p.agents.iter_mut().find(|a| a.agent_id == agent_id))
+            {
+                reconcile_project_skills(pa, &result.actions);
+            }
+            record_audit(&mut cfg, &agent.id, "rollback", detail, result.actions.clone());
+        }
+        drop(_io);
+        save_config(&state)?;
+    }
+    Ok(result)
+}
+
 /// 把分配结果显示为技能 key 列表（供前端刷新项目状态）。
 #[tauri::command]
 pub fn project_assignments(
@@ -608,6 +727,135 @@ pub fn project_assignments(
         .find(|a| a.agent_id == agent_id)
         .map(|a| a.enabled_skills.clone())
         .unwrap_or_default())
+}
+
+/// 项目根目录下已存在、但尚未登记到该项目的 Agent 目录候选。
+#[derive(Debug, Clone, Serialize)]
+pub struct ProjectAgentCandidate {
+    pub agent_id: String,
+    pub agent_name: String,
+    /// 项目根目录下的 Agent 目录名，如 `.zcode`
+    pub dir_name: String,
+    /// 建议的项目内技能目录，如 `.zcode/skills`
+    pub skills_subdir: String,
+    pub has_skills_dir: bool,
+    pub skill_count: usize,
+}
+
+/// 这些目录在任何仓库里都可能出现，只有存在 `skills` 子目录才算 Agent 证据。
+const GENERIC_DIRS: &[&str] = &[
+    ".git",
+    ".github",
+    ".agents",
+    ".config",
+    ".vscode",
+    ".idea",
+    ".husky",
+    ".devcontainer",
+];
+
+/// 真实目录（不跟随链接 / Junction），与 `resolve_project_dir` 的边界策略一致。
+fn is_real_dir(path: &Path) -> bool {
+    std::fs::symlink_metadata(path)
+        .map(|meta| meta.is_dir())
+        .unwrap_or(false)
+        && !deploy::is_junction(path)
+}
+
+/// 扫描项目根目录，识别已存在但未登记的 Agent 目录；纯只读，不创建、不修改任何内容。
+pub(crate) fn scan_project_agent_dirs(
+    root: &Path,
+    agents: &[AgentDef],
+    existing: &[ProjectAgent],
+) -> Vec<ProjectAgentCandidate> {
+    // 目录名 → 候选 Agent：多个 Agent 共用目录时优先 id 与目录名一致的，否则取注册顺序第一个。
+    let mut by_dir: Vec<(String, &AgentDef)> = Vec::new();
+    for agent in agents {
+        let subdir = default_project_subdir(&agent.id);
+        let Some(dir) = subdir.split('/').next() else { continue };
+        let index = by_dir.iter().position(|(name, _)| name.as_str() == dir);
+        match index {
+            Some(slot) => {
+                if agent.id == dir.trim_start_matches('.') {
+                    by_dir[slot].1 = agent;
+                }
+            }
+            None => by_dir.push((dir.to_string(), agent)),
+        }
+    }
+    // 已被现有项目 Agent 占用的目录不再提示，避免两个 Agent 写同一目录。
+    let taken: Vec<String> = existing
+        .iter()
+        .map(|pa| {
+            let raw = pa.skills_subdir.trim();
+            let subdir = if raw.is_empty() {
+                default_project_subdir(&pa.agent_id)
+            } else {
+                raw
+            };
+            subdir
+                .replace('\\', "/")
+                .split('/')
+                .next()
+                .unwrap_or("")
+                .to_string()
+        })
+        .collect();
+    let mut out = Vec::new();
+    for (dir, agent) in by_dir {
+        if existing.iter().any(|pa| pa.agent_id == agent.id) {
+            continue;
+        }
+        if taken.iter().any(|name| name.eq_ignore_ascii_case(&dir)) {
+            continue;
+        }
+        let dir_path = root.join(&dir);
+        if !is_real_dir(&dir_path) {
+            continue;
+        }
+        let skills_path = dir_path.join("skills");
+        let has_skills_dir = is_real_dir(&skills_path);
+        if GENERIC_DIRS.contains(&dir.as_str()) && !has_skills_dir {
+            continue;
+        }
+        let skill_count = if has_skills_dir {
+            std::fs::read_dir(&skills_path)
+                .map(|entries| entries.flatten().filter(|entry| entry.path().is_dir()).count())
+                .unwrap_or(0)
+        } else {
+            0
+        };
+        out.push(ProjectAgentCandidate {
+            agent_id: agent.id.clone(),
+            agent_name: agent.name.clone(),
+            dir_name: dir.clone(),
+            skills_subdir: default_project_subdir(&agent.id).to_string(),
+            has_skills_dir,
+            skill_count,
+        });
+    }
+    out.sort_by(|a, b| a.dir_name.cmp(&b.dir_name));
+    out
+}
+
+/// 识别项目内已存在的 Agent 目录（含用过但没有技能的情况）；只读，不写配置、不创建目录。
+#[tauri::command]
+pub async fn detect_project_agents(
+    state: State<'_, AppState>,
+    project_id: String,
+) -> Result<Vec<ProjectAgentCandidate>, String> {
+    let cfg = state.config.lock().unwrap().clone();
+    let project = find_project(&cfg, &project_id).cloned().ok_or("项目不存在")?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = validate_project_path(&cfg, &project.path)?;
+        Ok(scan_project_agent_dirs(
+            Path::new(&root),
+            &cfg.agents,
+            &project.agents,
+        ))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[cfg(test)]
@@ -746,6 +994,106 @@ mod tests {
         assert!(config.lock().unwrap().projects.is_empty(), "项目配置应被移除");
     }
 
+    fn agent_def(id: &str) -> AgentDef {
+        AgentDef {
+            id: id.into(),
+            name: format!("{id} 显示名"),
+            skills_dir: String::new(),
+            builtin: true,
+        }
+    }
+
+    #[test]
+    fn zcode_dir_without_skills_is_detected() {
+        let root = scratch("project-detect-zcode");
+        std::fs::create_dir_all(root.join(".zcode")).unwrap();
+        let found = scan_project_agent_dirs(&root, &[agent_def("zcode")], &[]);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].agent_id, "zcode");
+        assert_eq!(found[0].dir_name, ".zcode");
+        assert_eq!(found[0].skills_subdir, ".zcode/skills");
+        assert!(!found[0].has_skills_dir, "没有 skills 子目录也要识别");
+        assert_eq!(found[0].skill_count, 0);
+    }
+
+    #[test]
+    fn existing_skills_dir_reports_count() {
+        let root = scratch("project-detect-count");
+        std::fs::create_dir_all(root.join(".claude/skills/a")).unwrap();
+        std::fs::create_dir_all(root.join(".claude/skills/b")).unwrap();
+        std::fs::write(root.join(".claude/skills/readme.md"), "x").unwrap();
+        let found = scan_project_agent_dirs(&root, &[agent_def("claude")], &[]);
+        assert_eq!(found.len(), 1);
+        assert!(found[0].has_skills_dir);
+        assert_eq!(found[0].skill_count, 2, "只统计技能子目录");
+    }
+
+    #[test]
+    fn generic_dirs_need_skills_subdir() {
+        let root = scratch("project-detect-generic");
+        std::fs::create_dir_all(root.join(".github")).unwrap();
+        assert!(
+            scan_project_agent_dirs(&root, &[agent_def("copilot")], &[]).is_empty(),
+            "通用目录不应误报"
+        );
+        std::fs::create_dir_all(root.join(".github/skills")).unwrap();
+        let found = scan_project_agent_dirs(&root, &[agent_def("copilot")], &[]);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].dir_name, ".github");
+    }
+
+    #[test]
+    fn already_added_agents_are_not_returned() {
+        let root = scratch("project-detect-existing");
+        std::fs::create_dir_all(root.join(".claude/skills")).unwrap();
+        std::fs::create_dir_all(root.join(".codex")).unwrap();
+        let by_id = scan_project_agent_dirs(
+            &root,
+            &[agent_def("claude"), agent_def("codex")],
+            &[ProjectAgent {
+                agent_id: "claude".into(),
+                ..ProjectAgent::default()
+            }],
+        );
+        assert_eq!(
+            by_id.iter().map(|c| c.agent_id.as_str()).collect::<Vec<_>>(),
+            ["codex"]
+        );
+        let by_dir = scan_project_agent_dirs(
+            &root,
+            &[agent_def("claude"), agent_def("codex")],
+            &[ProjectAgent {
+                agent_id: "other".into(),
+                skills_subdir: ".claude/custom".into(),
+                ..ProjectAgent::default()
+            }],
+        );
+        assert!(
+            by_dir.iter().all(|c| c.dir_name != ".claude"),
+            "目录已被其他项目 Agent 占用时不应再提示"
+        );
+    }
+
+    #[test]
+    fn shared_project_dir_reports_single_candidate() {
+        let root = scratch("project-detect-shared");
+        std::fs::create_dir_all(root.join(".trae")).unwrap();
+        let found = scan_project_agent_dirs(&root, &[agent_def("trae-cn"), agent_def("trae")], &[]);
+        assert_eq!(found.len(), 1, "共用目录只产出一个候选");
+        assert_eq!(found[0].agent_id, "trae");
+    }
+
+    #[test]
+    fn scan_never_creates_directories() {
+        let root = scratch("project-detect-readonly");
+        std::fs::create_dir_all(&root).unwrap();
+        let found = scan_project_agent_dirs(&root, &[agent_def("claude"), agent_def("zcode")], &[]);
+        assert!(found.is_empty());
+        assert!(!root.join(".claude").exists());
+        assert!(!root.join(".zcode").exists());
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 0, "扫描不得创建任何目录");
+    }
+
     #[test]
     fn project_assignments_create_and_remove_managed_links() {
         let root = scratch("project-assign");
@@ -795,5 +1143,130 @@ mod tests {
         assert!(link.exists());
         cleanup_managed_links(&cfg, &project_dir.join(".claude/skills"), &["01-分类/demo".into()]);
         assert!(!link.exists());
+    }
+
+    /// 项目分配夹具：技能库 + 项目 + 一个项目 Agent。
+    fn rollback_fixture(tag: &str) -> (PathBuf, PathBuf, AppConfig) {
+        let root = scratch(tag);
+        let repo = root.join("repo");
+        let project_dir = root.join("project");
+        let skill = repo.join("01-分类/demo");
+        std::fs::create_dir_all(&skill).unwrap();
+        std::fs::write(
+            skill.join("SKILL.md"),
+            "---\nname: demo\ndescription: 项目回滚\n---\n\n# demo\n",
+        )
+        .unwrap();
+        std::fs::create_dir_all(&project_dir).unwrap();
+        let mut cfg = AppConfig {
+            skills_root: repo.to_string_lossy().to_string(),
+            ..AppConfig::default()
+        };
+        cfg.agents.push(AgentDef {
+            id: "claude".into(),
+            name: "Claude".into(),
+            skills_dir: root.join("home/.claude/skills").to_string_lossy().to_string(),
+            builtin: false,
+        });
+        cfg.projects.push(Project {
+            id: "p".into(),
+            name: "P".into(),
+            path: project_dir.to_string_lossy().to_string(),
+            agents: vec![ProjectAgent {
+                agent_id: "claude".into(),
+                skills_subdir: ".claude/skills".into(),
+                deploy_mode: "junction".into(),
+                enabled_skills: vec![],
+            }],
+        });
+        (root, project_dir, cfg)
+    }
+
+    #[test]
+    fn project_apply_audit_allows_rollback_and_restores_assignment() {
+        let (_root, project_dir, mut cfg) = rollback_fixture("project-rollback");
+        let (_, _, _, agent, temp) = project_agent_context(&cfg, "p", "claude").unwrap();
+        let change = SkillAssignment {
+            agent_id: agent.id.clone(),
+            skill_key: "01-分类/demo".into(),
+            enabled: true,
+            deploy_mode: String::new(),
+        };
+        let actions = assignments::apply(&temp, &[change]).unwrap();
+        assert_eq!(actions.len(), 1, "应只创建一个链接");
+        let link = project_dir.join(".claude/skills/demo");
+        assert!(link.exists());
+        cfg.projects[0].agents[0].enabled_skills = vec!["01-分类/demo".into()];
+        record_audit(
+            &mut cfg,
+            &agent.id,
+            "deploy",
+            "项目「P」· Claude：1 项技能链接".into(),
+            actions.clone(),
+        );
+        assert_eq!(cfg.audit.len(), 1);
+        assert_eq!(cfg.audit[0].agent_id, "project:p:claude");
+        assert_eq!(cfg.audit[0].action, "deploy");
+
+        // 回滚最近一次项目部署：链接被移除，分配清单同步取消。
+        let (_, _, _, agent, temp) = project_agent_context(&cfg, "p", "claude").unwrap();
+        let rolled = deploy::rollback_last(&temp, &agent.id);
+        assert!(rolled.ok, "回滚应成功：{}", rolled.summary);
+        assert!(!link.exists(), "回滚后链接应被移除");
+        let mut pa = cfg.projects[0].agents[0].clone();
+        reconcile_project_skills(&mut pa, &rolled.actions);
+        assert!(pa.enabled_skills.is_empty(), "回滚后清单应取消该技能");
+    }
+
+    #[test]
+    fn project_deploy_repairs_link_removed_outside() {
+        let (_root, project_dir, cfg) = rollback_fixture("project-deploy-repair");
+        let (_, _, _, agent, temp) = project_agent_context(&cfg, "p", "claude").unwrap();
+        let change = SkillAssignment {
+            agent_id: agent.id.clone(),
+            skill_key: "01-分类/demo".into(),
+            enabled: true,
+            deploy_mode: String::new(),
+        };
+        assignments::apply(&temp, &[change]).unwrap();
+        let link = project_dir.join(".claude/skills/demo");
+        assert!(link.exists());
+        std::fs::remove_dir(&link).unwrap();
+
+        // 配置仍启用该技能，差异应报告待创建；部署后恢复链接。
+        let mut next = cfg.clone();
+        next.projects[0].agents[0].enabled_skills = vec!["01-分类/demo".into()];
+        let (_, _, _, agent, temp) = project_agent_context(&next, "p", "claude").unwrap();
+        let diff = deploy::compute_diff(&agent, &temp);
+        assert!(
+            diff.iter().any(|item| item.kind == "to_create" && item.skill_key == "01-分类/demo"),
+            "外部删除链接后应出现待创建差异：{diff:?}"
+        );
+        let result = deploy::deploy(&agent, &temp, false);
+        assert!(result.ok, "部署应成功：{}", result.summary);
+        assert!(link.exists(), "部署应恢复被外部删除的链接");
+    }
+
+    #[test]
+    fn reconcile_project_skills_follows_reversed_actions() {
+        let mut pa = ProjectAgent {
+            agent_id: "claude".into(),
+            ..ProjectAgent::default()
+        };
+        let action = |kind: &str, ok: bool| DeployAction {
+            kind: kind.into(),
+            skill_key: "01-分类/demo".into(),
+            link_path: "link".into(),
+            target: "target".into(),
+            ok,
+            message: String::new(),
+        };
+        reconcile_project_skills(&mut pa, &[action("create_link", true)]);
+        assert_eq!(pa.enabled_skills, vec!["01-分类/demo".to_string()]);
+        reconcile_project_skills(&mut pa, &[action("remove_link", true)]);
+        assert!(pa.enabled_skills.is_empty());
+        // 失败的动作不得改写分配清单。
+        reconcile_project_skills(&mut pa, &[action("create_link", false)]);
+        assert!(pa.enabled_skills.is_empty());
     }
 }
