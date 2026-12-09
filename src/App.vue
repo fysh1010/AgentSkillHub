@@ -13,6 +13,7 @@ import PageView from "./components/PageView.vue";
 import WindowTitlebar from "./components/WindowTitlebar.vue";
 import ChevronIcon from "./components/ChevronIcon.vue";
 import AssignDialog from "./components/AssignDialog.vue";
+import McpInstallationTasks from "./components/McpInstallationTasks.vue";
 import { useAttention } from "./composables/useAttention";
 import { appearanceOptions, useAppearance, type Appearance } from "./composables/useAppearance";
 import { useLiveRefresh, liveRefresh } from "./composables/useLiveRefresh";
@@ -174,8 +175,8 @@ onBeforeUnmount(() => {
             v-for="p in group.pages"
             :key="p.id"
             class="nav-item"
-            :class="{ active: current === p.id || p.id === 'skills' && (current === 'install' || current === 'presets') }"
-            :aria-current="current === p.id ? 'page' : p.id === 'skills' && (current === 'install' || current === 'presets') ? 'location' : undefined"
+            :class="{ active: current === p.id || p.id === 'skills' && current === 'install' }"
+            :aria-current="current === p.id ? 'page' : p.id === 'skills' && current === 'install' ? 'location' : undefined"
             @click="nav(p.id)"
           >
             <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
@@ -229,6 +230,7 @@ onBeforeUnmount(() => {
     </main>
 
     <!-- Toast -->
+    <McpInstallationTasks />
     <AssignmentPreview />
     <DeployModePicker />
     <SkillLinkDialog />
@@ -292,7 +294,7 @@ body.sidebar-resizing, body.sidebar-resizing * { cursor:col-resize !important; u
 .dot.ok { background:var(--green); }
 .sidebar button:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
 /* 正文保留普通定位容器，页面内 fixed 弹窗仍覆盖整个窗口。 */
-.main { flex:1; min-width:0; min-height:0; overflow:auto; margin:0 10px 10px 0; padding:24px 24px 28px; position:relative; background:var(--bg-soft); border:1px solid var(--border-soft); border-radius:14px; }
+.main { flex:1; min-width:0; min-height:0; overflow:auto; margin:0 10px 10px 0; padding:16px 18px 22px; position:relative; background:var(--bg-soft); border:1px solid var(--border-soft); border-radius:14px; }
 .palette-trigger { display:flex; align-items:center; gap:7px; flex-shrink:0; min-height:32px; margin:0 7px 18px; padding:5px 8px; border-radius:5px; border:1px solid var(--border); background:var(--panel); color:var(--faint); font:inherit; font-size:11px; cursor:pointer; }
 .palette-trigger:hover { border-color:var(--faint); color:var(--muted); }
 .palette-trigger kbd { margin-left:auto; padding:0 4px; border-radius:3px; border:1px solid var(--border); background:var(--panel); color:var(--faint); font:9px/1.6 "Consolas",monospace; }
@@ -313,7 +315,7 @@ body.sidebar-resizing, body.sidebar-resizing * { cursor:col-resize !important; u
 .scan-bar::before { content:""; position:absolute; inset:0; background:linear-gradient(90deg,transparent,var(--accent),transparent); animation:scan-slide 1.1s linear infinite; }
 @keyframes scan-slide { from { transform:translateX(-100%); } to { transform:translateX(100%); } }
 @media(max-width:1100px) {
-  .main { padding-left:20px; padding-right:20px; }
+  .main { padding:14px 15px 18px; }
 }
 @media(prefers-reduced-motion:reduce) { .scan-bar::before { animation-duration:3s; } }
 

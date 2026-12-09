@@ -138,7 +138,7 @@ async function apply() {
         <button class="btn ghost" :disabled="store.assigning" aria-label="关闭" @click="closeBulkAssign">✕</button>
       </div>
       <div class="modal-body">
-        <p class="assign-note">一次完成「选目标 Agent + 启用/停用 + 落地方式」，只处理当前筛选中的 {{ keys.length }} 个技能。</p>
+        <p class="assign-note">选择目标 Agent、启用方式和部署方式，仅处理本次选中的 {{ keys.length }} 个技能。</p>
 
         <div class="assign-section">
           <div class="assign-section-head">

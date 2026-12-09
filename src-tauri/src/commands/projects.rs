@@ -168,6 +168,15 @@ fn validate_project_path(cfg: &AppConfig, path: &str) -> Result<String, String> 
     Ok(canonical.to_string_lossy().to_string())
 }
 
+/// 仅检查项目根目录，既不创建目录也不修改分配；用于在用户操作前提供重新定位入口。
+#[tauri::command]
+pub async fn check_project_directory(state: State<'_, AppState>, project_id: String) -> Result<(), String> {
+    let cfg = state.config.lock().unwrap().clone();
+    let project = find_project(&cfg, &project_id).cloned().ok_or("项目不存在")?;
+    tauri::async_runtime::spawn_blocking(move || validate_project_path(&cfg, &project.path).map(|_| ()))
+        .await.map_err(|e| e.to_string())?
+}
+
 fn cleanup_managed_links(cfg: &AppConfig, dir: &Path, enabled: &[String]) {
     for key in enabled {
         let Some(target) = scan::resolve_skill_target(&cfg.skills_root, key) else { continue };
@@ -648,6 +657,17 @@ mod tests {
             ..ProjectAgent::default()
         };
         assert!(project_agent_dir(&project, &escape).is_err());
+    }
+
+    #[test]
+    fn project_directory_check_reports_missing_root_without_creating_it() {
+        let root = scratch("project-missing-root");
+        std::fs::create_dir_all(&root).unwrap();
+        let missing = root.join("moved-project");
+        let cfg = AppConfig::default();
+        let err = validate_project_path(&cfg, &missing.to_string_lossy()).unwrap_err();
+        assert!(err.contains("不存在"));
+        assert!(!missing.exists(), "检查路径不得创建项目目录");
     }
 
     #[test]

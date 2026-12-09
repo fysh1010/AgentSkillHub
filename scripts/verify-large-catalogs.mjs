@@ -61,7 +61,7 @@ export async function verifyLargeCatalogs({invoke,dom,click,waitText,setField,cd
     await dom(()=>document.querySelector('.main').scrollTop=0);await pause(200);
     assert(!await dom(s=>!!document.querySelector(s+' .installed-badge'),firstCard),'取消编辑不得标记安装');
     const configureFirst=async()=>{await dom(s=>document.querySelector(s+' button:last-child').click(),firstCard);await setField('.market .dialog input','fixture-key');await click('选择 Agent →');await waitText('命令与参数写在一起');};
-    await configureFirst();await click('安装并验证');await waitText('安装/连接验证失败');await click('关闭编辑器');
+    await configureFirst();await click('安装并验证');await waitText('安装/连接验证失败');await click('关闭任务');
     assert(!await dom(s=>!!document.querySelector(s+' .installed-badge'),firstCard),'失败不得标记安装');
     await configureFirst();await setField('#mcp-name','fixture-renamed-installed');
     await dom(()=>{document.querySelectorAll('.agent-picker .agent-chip.selected').forEach(b=>b.click());document.querySelector('.auto-check input').click();});

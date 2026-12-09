@@ -137,6 +137,7 @@ pub fn run() {
             commands::save_preset,
             commands::delete_preset,
             commands::projects::save_project,
+            commands::projects::check_project_directory,
             commands::projects::remove_project,
             commands::projects::save_project_agent,
             commands::projects::remove_project_agent,

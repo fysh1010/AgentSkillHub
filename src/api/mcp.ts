@@ -22,7 +22,7 @@ export interface McpGuide { agent_id: string; path: string; format: string; docs
 export interface McpInventory { servers: McpServer[]; sources: McpSource[]; targets: McpTarget[]; warnings: string[]; guides: McpGuide[] }
 export interface McpPreview { ticket: string; path: string; actions: { name: string; kind: string }[] }
 export const mcpInventory = () => invoke<McpInventory>("mcp_inventory");
-export const mcpSaveServer = (server: McpServer) => invoke<void>("mcp_save_server", { server });
+export const mcpSaveServer = (server: McpServer, expected?: {server: McpServer | null}) => invoke<void>("mcp_save_server", { server, expected });
 export const mcpRemoveServer = (name: string) => invoke<void>("mcp_remove_server", { name });
 export const mcpSaveBinding = (binding: McpBinding) => invoke<void>("mcp_save_binding", { binding });
 export const mcpAdoptSource = (path: string, format: string, agentId: string) =>

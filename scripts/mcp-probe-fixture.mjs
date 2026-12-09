@@ -25,7 +25,7 @@ if(mode.startsWith('stdio')){
   if(pidFile)writeFileSync(pidFile+'.child',String(child.pid));
  }
  if(mode==='stdio-exit'){process.stderr.write('failed '+process.env.MCP_FIXTURE_TOKEN);process.exit(2);}
- readline.createInterface({input:process.stdin}).on('line',line=>{let m;try{m=JSON.parse(line);}catch{return;}if(mode==='stdio-ping'&&m.method==='initialize')process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:1,method:'ping'})+'\n');const result=reply(m,mode==='stdio-timeout'||mode==='stdio-tree'?'timeout':mode==='stdio-auth'?'auth':mode==='stdio-empty'?'empty':mode==='stdio-bad-tools'?'bad-tools':mode==='stdio-version'?'bad-version':mode==='stdio-tool-secret'?'tool-secret':'normal');if(result)process.stdout.write(JSON.stringify(result)+'\n');});
+ readline.createInterface({input:process.stdin}).on('line',line=>{let m;try{m=JSON.parse(line);}catch{return;}if(mode==='stdio-ping'&&m.method==='initialize')process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:1,method:'ping'})+'\n');const result=reply(m,mode==='stdio-timeout'||mode==='stdio-tree'?'timeout':mode==='stdio-auth'?'auth':mode==='stdio-empty'?'empty':mode==='stdio-bad-tools'?'bad-tools':mode==='stdio-version'?'bad-version':mode==='stdio-tool-secret'?'tool-secret':'normal');if(result){const write=()=>process.stdout.write(JSON.stringify(result)+'\n');if(mode==='stdio-delayed'&&m.method==='initialize')setTimeout(write,2000);else write();}});
 }else{
  const streams=new Map(),pingPending=new Map();let counter=0;
  const server=http.createServer((req,res)=>{

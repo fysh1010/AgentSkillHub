@@ -10,7 +10,7 @@ const tooltipId=useId();
 const description=computed(()=>(prefs.autoTranslate&&transMap[props.text])||props.text||'发布者未提供说明');
 let observer:IntersectionObserver|undefined;let timer:ReturnType<typeof setTimeout>|undefined;
 watchEffect(()=>{if(visible.value)ensureTranslate(props.text);});
-function close(){clearTimeout(timer);opened.value=false;document.removeEventListener('scroll',scrolled,true);document.removeEventListener('keydown',keydown);window.removeEventListener('resize',close);}
+function close(){clearTimeout(timer);opened.value=false;document.removeEventListener('scroll',scrolled,true);document.removeEventListener('keydown',keydown,true);window.removeEventListener('resize',close);}
 function keydown(event:KeyboardEvent){if(event.key==='Escape')close();}
 function scrolled(event:Event){if(!(event.target instanceof HTMLElement&&event.target.closest('.market-description-popup')))close();}
 function hide(){clearTimeout(timer);timer=setTimeout(close,150);}
@@ -23,7 +23,7 @@ async function show(){
     const below=innerHeight-rect.bottom-20;const above=rect.top-20;const height=Math.min(320,Math.max(below,above));
     position.value={left:`${Math.max(12,Math.min(rect.left,innerWidth-width-12))}px`,top:`${below>=Math.min(height,220)?rect.bottom+8:Math.max(12,rect.top-height-8)}px`,width:`${width}px`,maxHeight:`${Math.max(120,height)}px`};
     opened.value=true;await nextTick();
-    document.addEventListener('scroll',scrolled,true);document.addEventListener('keydown',keydown);window.addEventListener('resize',close);
+    document.addEventListener('scroll',scrolled,true);document.addEventListener('keydown',keydown,true);window.addEventListener('resize',close);
   },250);
 }
 onMounted(()=>{

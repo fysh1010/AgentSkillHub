@@ -1,8 +1,7 @@
 /**
  * 页面导航注册表：导航、命令面板、深链共用同一份定义。
- * 首页独立；资源：技能库 / MCP；配置：Agents / 项目工作区；维护：备份。
- * 安装与场景包由技能库进入，仍保留独立路由和命令面板入口。
- * 技能库是全局资产清单；项目与项目 Agent 只在工作区管理，避免重复入口。
+ * 首页独立；资源：技能库 / MCP；配置：Agents / 项目工作区 / 场景包；维护：备份。
+ * 场景包有独立管理入口；项目与项目 Agent 仍只在工作区管理。
  */
 export interface PageDef {
   id: PageId;
@@ -73,7 +72,7 @@ export const PAGES: PageDef[] = [
 export const NAV_GROUPS: { name: string; pages: PageDef[] }[] = [
   { name: "", pages: PAGES.filter(p => p.id === "dashboard") },
   { name: "资源", pages: ["skills", "mcp"].map(id => PAGES.find(p => p.id === id)!) },
-  { name: "配置", pages: ["agents", "workspaces"].map(id => PAGES.find(p => p.id === id)!) },
+  { name: "配置", pages: ["agents", "workspaces", "presets"].map(id => PAGES.find(p => p.id === id)!) },
   { name: "维护", pages: PAGES.filter(p => p.id === "backups") },
 ];
 

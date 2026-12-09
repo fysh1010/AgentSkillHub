@@ -1,0 +1,11 @@
+import assert from 'node:assert/strict';
+import {presetSkills,presetCoverage} from '../src/utils/presets.ts';
+const skills = [{key:'dev/code',category:'dev/tools'}, {key:'devops/build',category:'devops'}, {key:'doc/pdf',category:'doc'}, {key:'root',category:'(根)'}];
+const preset = {id:'p',name:'project',skills:['doc/pdf','dev/code','missing'],categories:['dev'],updated_ts:0};
+assert.deepEqual(presetSkills(preset,skills).map(s=>s.key),['dev/code','doc/pdf']);
+assert.deepEqual(presetCoverage(['dev/code','doc/pdf'],['dev/code','unrelated']),{count:1,total:2,full:false,partial:true});
+assert.deepEqual(presetCoverage(['dev/code','doc/pdf'],['dev/code','doc/pdf']),{count:2,total:2,full:true,partial:false});
+assert.deepEqual(presetCoverage([],['dev/code']),{count:0,total:0,full:false,partial:false});
+assert(!presetCoverage(['dev/code'],['doc/pdf']).full);
+assert.deepEqual(presetSkills({...preset,skills:[],categories:['(根)']},skills).map(s=>s.key),['root']);
+console.log('场景包：成员并集去重、分类边界、缺失技能忽略、完整/部分/空包分配通过');

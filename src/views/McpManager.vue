@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import {computed,nextTick,onMounted,onUnmounted,ref,watch} from 'vue';
 import * as api from '../api/mcp';
-import {refreshDiscovery} from '../api/tauri';
 import type {McpInventory,McpServer,McpSource,McpTarget,McpPreview} from '../api/mcp';
 import {toast,openAgentSettings,openSkillAllocation,store,ui} from '../store';
 import McpMarket from '../components/McpMarket.vue';
 import McpEditor from '../components/McpEditor.vue';
 import McpCheckStatus from '../components/McpCheckStatus.vue';
 import {useMcpChecks} from '../composables/useMcpChecks';
+import {mcpInstallations,startMcpInstallation,installationWorking,type McpInstallation} from '../composables/useMcpInstallations';
 import AgentIcon from '../components/AgentIcon.vue';
 import McpIcon from '../components/McpIcon.vue';
 import ChevronIcon from '../components/ChevronIcon.vue';
@@ -23,6 +23,10 @@ const editorAgents=ref<string[]>([]);
 const data=ref<McpInventory>({servers:[],sources:[],targets:[],warnings:[],guides:[]});
 const tab=ref(embedded.value?'agents':ui.mcpTab==='agents'||ui.mcpTab==='market'?ui.mcpTab:'mine');
 const busy=ref(false);const error=ref('');const search=ref('');const filter=ref('all');
+const refreshing=ref(false);
+let refreshTask:Promise<void>|undefined;
+let refreshAgain=false;
+let disposed=false;
 const embeddedFilter=ref('all');
 const marketBackTab=ref('mine');
 watch(()=>ui.mcpTab,t=>{if(!embedded.value&&(t==='mine'||t==='agents'||t==='market'))tab.value=t;});
@@ -141,13 +145,18 @@ function restoreInlineFocus(){
  const element=inlineOpener?.isConnected&&inlineOpener.getClientRects().length?inlineOpener:matching?.getClientRects().length?matching:document.querySelector<HTMLElement>('.mcp-workspace .heading-actions button');
  element?.focus();inlineOpener=null;inlineOpenerLabel='';inlineServiceName='';
 }
-async function refresh(rescan=false){
- if(rescan&&inlinePlanEntryId.value)await closeInlinePlan();
+function refresh(afterChange=false){
+ if(refreshTask){if(afterChange)refreshAgain=true;return refreshTask;}
+ refreshTask=(async()=>{do{refreshAgain=false;await readInventory();}while(refreshAgain&&!disposed);})().finally(()=>{refreshTask=undefined;});
+ return refreshTask;
+}
+async function readInventory(){
  const previewedEntry=entries.value.find(e=>e.id===inlinePlanEntryId.value);
- busy.value=true;error.value='';
+ refreshing.value=true;error.value='';
  try{
-  if(rescan)await refreshDiscovery();
-  data.value=await api.mcpInventory();
+  const inventory=await api.mcpInventory();
+  if(disposed)return;
+  data.value=inventory;
   if(previewedEntry&&pending.value.length){const row=entries.value.find(e=>same(e.server,previewedEntry.server));if(row)inlinePlanEntryId.value=row.id;else{pending.value=[];inlinePlanEntryId.value='';toast('服务定义已变化，请重新检查分配。','info');}}
   if(embedded.value)agentId.value=props.embeddedAgentId!;
   else if(!targets.value.some(t=>t.agent_id===agentId.value)){
@@ -156,9 +165,9 @@ async function refresh(rescan=false){
   }
   initializeAgent=false;
  }
- catch(e){error.value=String(e);}finally{busy.value=false;}
+ catch(e){if(!disposed)error.value=String(e);}finally{refreshing.value=false;}
 }
-function openEditor(server?:McpServer,instance?:Instance,existing=false){if(pending.value.length)return;editServer.value=server;editInstance.value=instance;editorExisting.value=existing;suggestedAgent.value=(embedded.value||tab.value==='agents'||tab.value==='market'&&marketBackTab.value==='agents')&&target.value?.writable?agentId.value:'';const e=server?entries.value.find(e=>e.library&&e.server.name===server.name):undefined;editorAgents.value=embedded.value?(suggestedAgent.value?[suggestedAgent.value]:[]):instance?[instance.source.agent_id]:e?data.value.targets.filter(t=>enabledOn(e,t)).map(t=>t.agent_id):suggestedAgent.value?[suggestedAgent.value]:[];editorError.value='';editorOpen.value=true;}
+function openEditor(server?:McpServer,instance?:Instance,existing=false){if(pending.value.length)return;editorBatch.value=undefined;editServer.value=server;editInstance.value=instance;editorExisting.value=existing;suggestedAgent.value=(embedded.value||tab.value==='agents'||tab.value==='market'&&marketBackTab.value==='agents')&&target.value?.writable?agentId.value:'';const e=server?entries.value.find(e=>e.library&&e.server.name===server.name):undefined;editorAgents.value=embedded.value?(suggestedAgent.value?[suggestedAgent.value]:[]):instance?[instance.source.agent_id]:e?data.value.targets.filter(t=>enabledOn(e,t)).map(t=>t.agent_id):suggestedAgent.value?[suggestedAgent.value]:[];editorError.value='';editorOpen.value=true;}
 function openMarket(){marketBackTab.value=tab.value==='agents'?'agents':'mine';tab.value='market';}
 function closeMarket(){tab.value=marketBackTab.value==='agents'&&target.value?'agents':'mine';}
 function addFromMarket(server:McpServer){const saved=data.value.servers.find(s=>s.name===server.name&&canonical(s.config)===canonical(server.config));openEditor(server,undefined,!!saved);}
@@ -166,27 +175,58 @@ function autoDetect(server:McpServer){if(!disabled(server)&&!hosted(server))void
 function checkAll(){if(tab.value==='agents'){for(const i of toolInstances.value)if(!paused(i)&&!disabled(i.server))autoDetect(i.server);}else for(const e of entries.value)if(!disabled(e.server)&&(!e.instances.length||e.instances.some(i=>!paused(i))))autoDetect(e.server);}
 function removeFromEditor(){const i=editInstance.value;editorOpen.value=false;if(i)void directChange(i,'remove');else removeEntry.value=entries.value.find(e=>e.library&&e.server.name===editServer.value?.name);}
 async function saveEditor(servers:McpServer[],assign:boolean,agentIds:string[],autoCheck:boolean){
- busy.value=true;editorError.value='';
+ editorError.value='';
  try{
   if(!editInstance.value)for(const server of servers){
    const exists=data.value.servers.find(s=>s.name===server.name);
    if(exists&&!editorExisting.value)throw new Error('服务库已有同名 MCP：'+server.name+'，请修改名称后保存');
   }
-  // 默认先准备依赖并确认可连接；失败时保持编辑器及目标配置原样。
-  if(autoCheck)for(const server of servers){
-   if(disabled(server)||hosted(server))continue;
-   const result=await check(server);
-   if(!['ok','connected'].includes(result.state))throw new Error(server.name+'：安装/连接验证失败，尚未保存或分配。'+result.message+(result.details&&result.details!==result.message?'\n'+result.details:''));
+  // 安装与握手独立于页面操作，配置分配仍由用户预览确认。
+  if(autoCheck){
+   startMcpInstallation({servers,agents:assign?agentIds:[],existing:editorExisting.value,previous:servers.map(s=>data.value.servers.find(old=>old.name===s.name)||null),direct:editInstance.value});
+   editorOpen.value=false;
+   return;
   }
+  busy.value=true;
   if(editInstance.value){const i=editInstance.value;const preview=await api.mcpPreviewChange(i.source,i.server,'edit',servers[0].config);editorOpen.value=false;pending.value=[{agent:i.source.agent_name,agentId:i.source.agent_id,preview,probe:autoCheck&&!paused(i)?servers[0]:undefined}];previewTitle.value='确认修改服务配置';}
   else{
    for(const server of servers)await api.mcpSaveServer(server);
-   editorOpen.value=false;await refresh();toast('已保存 '+servers.length+' 个 MCP 服务','success');
+   editorOpen.value=false;await refresh(true);toast('已保存 '+servers.length+' 个 MCP 服务','success');
    if(assign&&servers.length===1){const e=entries.value.find(e=>e.library&&e.server.name===servers[0].name);if(e){openAssign(e);selected.value=[...agentIds];await prepareAssignments(true,autoCheck);}}
    else if(servers.length>1)tab.value='mine';
   }
  }catch(e){editorError.value=String(e);}finally{busy.value=false;}
 }
+async function continueInstallation(task:McpInstallation){
+ if(installationWorking(task)||busy.value||hasOpenDialog.value)return;
+ await refresh(true);
+ if(disposed)return;
+ try{
+  if(task.state==='failed'||task.state==='cancelled'){
+   openEditor(task.draft.servers[0],task.draft.direct,task.draft.existing);
+   editorBatch.value=task.draft.servers.length>1?task.draft.servers:undefined;
+   editorAgents.value=[...task.draft.agents];editorError.value=task.error;
+  }else if(task.draft.direct){
+   const i=task.draft.direct;
+   const preview=await api.mcpPreviewChange(i.source,i.server,'edit',task.draft.servers[0].config);
+   pending.value=[{agent:i.source.agent_name,agentId:i.source.agent_id,preview}];previewTitle.value='确认修改服务配置';
+   task.acknowledged=true;
+  }else{
+   const e=entries.value.find(e=>e.library&&same(e.server,task.draft.servers[0]));
+   if(!e)throw new Error('服务库定义已变化，请重新检查后分配');
+   openAssign(e);selected.value=[...task.draft.agents];await prepareAssignments(true,false);
+   if(assignmentError.value)throw new Error(assignmentError.value);
+   task.acknowledged=true;
+  }
+ }catch(e){toast(String(e),'error');}
+}
+const editorBatch=ref<McpServer[]>();
+watch([()=>ui.mcpInstallationId,hasOpenDialog,busy],([id,dialog,working])=>{
+ if(embedded.value||!id||dialog||working)return;
+ const task=mcpInstallations.find(t=>t.id===id);
+ ui.mcpInstallationId='';
+ if(task)void continueInstallation(task);
+},{immediate:true});
 function openAssign(e:Entry){assignEntry.value=e;selected.value=(embedded.value?assignTargets.value:data.value.targets).filter(t=>enabledOn(e,t)).map(t=>t.agent_id);assignmentError.value='';}
 function needsSync(e:Entry,t:McpTarget){return e.library&&t.managed.includes(e.server.name)&&userSources.value.some(s=>s.agent_id===t.agent_id&&s.kind==='user'&&s.servers.some(s=>s.name===e.server.name&&!same(s,e.server)));}
 async function prepareAssignments(fromEditor=false,autoCheck=true,scope?:string[]){
@@ -260,16 +300,16 @@ function handleDialogKey(event:KeyboardEvent){
 watch(()=>props.embeddedAgentId,id=>{if(!id)return;agentId.value=id;search.value='';embeddedFilter.value='all';});
 watch([search,filter,tab],()=>{if(inlinePlanEntryId.value&&!busy.value)void closeInlinePlan();});
 onMounted(()=>{void refresh();document.addEventListener('keydown',handleDialogKey,true);});
-onUnmounted(()=>{document.removeEventListener('keydown',handleDialogKey,true);restoreBackground();});
+onUnmounted(()=>{disposed=true;document.removeEventListener('keydown',handleDialogKey,true);restoreBackground();});
 // 外部编辑后更新清单；编辑、差异确认期间保留用户正在审阅的状态。
-watch(()=>store.revision,()=>{if(!busy.value&&!editorOpen.value&&!assignEntry.value&&!pending.value.length&&!removeEntry.value&&!restoreTarget.value)void refresh();});
+watch(()=>store.revision,()=>{if(!busy.value&&!editorOpen.value&&!assignEntry.value&&!pending.value.length&&!removeEntry.value&&!restoreTarget.value)void refresh(true);});
 </script>
 
 <template>
 <section class="mcp-workspace" :class="{'is-embedded':embedded}" :data-agent-id="embedded?embeddedAgentId:undefined">
  <header v-if="!embedded" class="page-head">
   <div><h1>MCP 服务 <span class="page-count">{{entries.length}}</span></h1></div>
-  <div v-if="tab!=='market'" class="heading-actions"><button class="btn scan-btn" :disabled="busy" title="重新扫描 MCP 配置" aria-label="重新扫描" @click="refresh(true)"><span :class="{spinning:busy}">↻</span></button><button v-if="entries.length" class="btn" :disabled="busy" @click="checkAll()">{{tab==='agents'?'检测此 Agent':'检测全部'}}</button><button class="btn market-entry" :disabled="busy" @click="openMarket()"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M3 8h14v9H3zM2 8l2-5h12l2 5M7 17v-5h6v5M2 8c0 2 4 2 4 0 0 2 4 2 4 0 0 2 4 2 4 0 0 2 4 2 4 0"/></svg>MCP 市场</button><button class="btn primary" :disabled="busy||!!pending.length" title="手动配置或导入 JSON" @click="openEditor()">＋ 添加 MCP</button></div>
+  <div v-if="tab!=='market'" class="heading-actions"><button class="btn scan-btn" :disabled="busy||refreshing" title="刷新 MCP 配置" aria-label="重新扫描" @click="refresh()"><span :class="{spinning:refreshing}">↻</span></button><button v-if="entries.length" class="btn" :disabled="busy" @click="checkAll()">{{tab==='agents'?'检测此 Agent':'检测全部'}}</button><button class="btn market-entry" :disabled="busy" @click="openMarket()"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M3 8h14v9H3zM2 8l2-5h12l2 5M7 17v-5h6v5M2 8c0 2 4 2 4 0 0 2 4 2 4 0 0 2 4 2 4 0 0 2 4 2 4 0"/></svg>MCP 市场</button><button class="btn primary" :disabled="busy||!!pending.length" title="手动配置或导入 JSON" @click="openEditor()">＋ 添加 MCP</button></div>
   <button v-else class="btn market-back" type="button" @click="closeMarket()">← 返回服务清单</button>
  </header>
  <div v-if="!embedded&&tab!=='market'" class="list-toolbar">
@@ -277,19 +317,20 @@ watch(()=>store.revision,()=>{if(!busy.value&&!editorOpen.value&&!assignEntry.va
   <select v-model="filter" class="state-filter" aria-label="按状态筛选 MCP" :disabled="busy"><option value="all">全部状态</option><option value="active">已启用</option><option v-if="tab==='mine'" value="saved">未分配</option><option value="paused">已暂停</option></select>
   <select v-model="selectedAgentId" class="mcp-agent-filter" aria-label="按 Agent 筛选 MCP" :disabled="busy"><option value="">全部 Agent</option><option v-for="t in targets" :key="t.agent_id" :value="t.agent_id">{{t.name}}</option></select>
  </div>
+ <p v-if="refreshing" class="refresh-status" role="status">正在刷新 MCP 配置… 可继续操作</p>
  <div v-if="error" class="workspace-error" role="alert">{{error}} <button @click="refresh()">重试</button></div>
 
  <template v-if="embedded">
   <div class="embedded-toolbar">
    <div class="search-field"><span>⌕</span><input v-model="search" placeholder="搜索 MCP 服务…" aria-label="搜索当前 Agent 的 MCP"/></div>
-   <button class="btn compact" :disabled="busy" @click="refresh()">刷新</button>
+   <button class="btn compact" :disabled="busy||refreshing" @click="refresh()">刷新</button>
    <button class="btn compact" :disabled="busy||!target||!canAssign(target)" @click="openEditor()">＋ 添加服务</button>
   </div>
   <div class="embedded-filters" aria-label="当前 Agent 的 MCP 筛选">
    <button v-for="item in [{id:'all',name:'全部'},{id:'configured',name:'已配置'},{id:'library',name:'服务库'}]" :key="item.id" type="button" :class="{active:embeddedFilter===item.id}" :aria-pressed="embeddedFilter===item.id" @click="embeddedFilter=item.id">{{item.name}}</button>
    <span>选择变更后预览确认</span>
   </div>
-  <p v-if="busy&&!data.targets.length" class="embedded-hint" role="status">正在读取 MCP 配置…</p>
+  <p v-if="refreshing&&!data.targets.length" class="embedded-hint" role="status">正在读取 MCP 配置…</p>
   <template v-if="target">
    <p v-if="!canAssign(target)" class="workspace-error" role="status">{{target.blocked_reason||'此 Agent 尚未开启 MCP 配置管理，请先在本机工具中确认配置位置。'}}</p>
    <div v-for="s in sourceErrors.filter(s=>s.agent_id===agentId)" :key="s.id" class="workspace-error" role="alert">{{s.error}} · {{s.path}}</div>
@@ -311,7 +352,7 @@ watch(()=>store.revision,()=>{if(!busy.value&&!editorOpen.value&&!assignEntry.va
    </section>
    <p class="embedded-hint">{{target.reload_notice||'配置变更后，目标 Agent 可能需要重新加载或授权。'}} 启用表示配置已保存，运行状态需在原工具确认。</p>
   </template>
-  <p v-else-if="!busy&&!error" class="embedded-empty">未找到该 Agent 的 MCP 配置目标，请在本机工具中确认配置管理已开启。</p>
+  <p v-else-if="!refreshing&&!error" class="embedded-empty">未找到该 Agent 的 MCP 配置目标，请在本机工具中确认配置管理已开启。</p>
  </template>
 
  <template v-if="!embedded&&tab==='mine'">
@@ -337,7 +378,7 @@ watch(()=>store.revision,()=>{if(!busy.value&&!editorOpen.value&&!assignEntry.va
    </article>
    <div v-if="!visibleEntries.length" class="empty-state small"><h3>没有符合条件的服务</h3><p>试试其他关键词或筛选条件。</p></div>
   </div>
-  <div v-else-if="!busy" class="empty-state"><div class="empty-plug">⌘</div><h2>还没有 MCP 服务</h2><p>从「MCP 市场」查找服务，或点击「添加 MCP」填写已有配置。</p><button v-if="!targets.length" class="text-action" @click="openAgentSettings()">先允许管理 Agent →</button></div>
+  <div v-else-if="!refreshing" class="empty-state"><div class="empty-plug">⌘</div><h2>还没有 MCP 服务</h2><p>从「MCP 市场」查找服务，或点击「添加 MCP」填写已有配置。</p><button v-if="!targets.length" class="text-action" @click="openAgentSettings()">先允许管理 Agent →</button></div>
   <div v-if="entries.length" class="subtle-note"><span>ⓘ</span> 已配置表示定义已写入；连接状态以检测结果为准。分配变更经预览确认后保存，目标 Agent 可能需要重载或授权。</div>
  </template>
 
@@ -367,7 +408,7 @@ watch(()=>store.revision,()=>{if(!busy.value&&!editorOpen.value&&!assignEntry.va
  <McpMarket v-if="!embedded&&tab==='market'" :servers="data.servers" @configure="addFromMarket"/>
 
  <Teleport to="body">
- <McpEditor v-if="editorOpen" :key="(editInstance?.source.id||'library')+':'+(editServer?.name||'new')" :server="editServer" :direct="!!editInstance" :lock-name="editorExisting" :targets="embedded?assignTargets:targets" :initial-agents="editorAgents" :busy="busy" :error="editorError" @close="editorOpen=false" @remove="removeFromEditor" @save="saveEditor"/>
+ <McpEditor v-if="editorOpen" :key="(editInstance?.source.id||'library')+':'+(editServer?.name||'new')" :server="editServer" :initial-servers="editorBatch" :direct="!!editInstance" :lock-name="editorExisting" :targets="embedded?assignTargets:targets" :initial-agents="editorAgents" :busy="busy" :error="editorError" @close="editorOpen=false" @remove="removeFromEditor" @save="saveEditor"/>
  <div v-if="pending.length&&!inlinePlanEntryId" class="mcp-overlay assignment-overlay" @click.self="!busy&&(pending=[])"><section class="workspace-dialog assignment-dialog preview-dialog" role="dialog" aria-modal="true" aria-labelledby="preview-title"><header><div><span class="eyebrow">确认配置变更</span><h2 id="preview-title">{{previewTitle}}</h2><p>确认后写入对应配置。其他服务保持原样，修改前自动备份。</p></div><button class="icon-close" :disabled="busy" aria-label="关闭预览" @click="pending=[]">×</button></header><div class="dialog-body"><section v-for="p in pending" :key="p.preview.ticket" class="preview-agent"><h3><AgentIcon v-if="p.agentId" :id="p.agentId" :name="p.agent" :size="22"/>{{p.agent}} <span v-if="p.done" class="success-text">已应用</span></h3><code>{{p.preview.path}}</code><div v-for="a in p.preview.actions" :key="a.name" class="preview-action"><span :class="a.kind">{{actionNames[a.kind]||a.kind}}</span><b>{{a.name}}</b></div><p v-if="p.error" class="workspace-error">{{p.error}}</p></section><p v-if="pending.some(p=>p.error)" class="info-card">部分操作未应用。已成功的配置会保留，请关闭预览、重新扫描后处理其余服务。</p></div><footer><span>仅修改上方列出的配置</span><button class="btn" :disabled="busy" @click="pending=[]">{{pending.some(p=>p.error)?'关闭':'取消'}}</button><button class="btn primary" :disabled="busy||pending.some(p=>p.error)" @click="applyPlans()">确认应用变更</button></footer></section></div>
  <div v-if="removeEntry||restoreTarget" class="mcp-overlay"><section class="workspace-dialog compact-dialog" role="dialog" aria-modal="true"><header><div><h2>{{restoreTarget?'恢复上次修改':'移除服务库定义'}}</h2><p>{{restoreTarget?'恢复 '+restoreTarget.name+' 上次修改前的完整配置。文件有外部变化时会停止。':'从服务库移除 '+removeEntry?.server.name+'。已有分配需先暂停，原 Agent 的外部配置不会被删除。'}}</p></div></header><footer><button class="btn" :disabled="busy" @click="removeEntry=undefined;restoreTarget=undefined">取消</button><button class="btn primary" :disabled="busy" @click="restoreTarget?restore():removeLibrary()">确认</button></footer></section></div>
  </Teleport>
@@ -375,6 +416,7 @@ watch(()=>store.revision,()=>{if(!busy.value&&!editorOpen.value&&!assignEntry.va
 </template>
 
 <style scoped>
+.refresh-status { margin: 8px 0; font-size: 11px; color: var(--muted); }
 .mcp-workspace { width: 100%; min-width: 0; padding: 0 0 35px; }
 .page-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 16px; }
 .eyebrow { font-size: 10px; font-weight: 600; letter-spacing: 2px; color: var(--accent); opacity: 0.9; }

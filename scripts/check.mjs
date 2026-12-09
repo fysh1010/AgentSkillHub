@@ -9,6 +9,6 @@ if (pkg.version !== tauri.version || pkg.version !== cargo) throw new Error('Pac
 if (process.env.GITHUB_REF_TYPE === 'tag' && process.env.GITHUB_REF_NAME !== `v${pkg.version}`) throw new Error('Release tag must match package version');
 execFileSync(process.execPath, [path.resolve('node_modules/vue-tsc/bin/vue-tsc.js'), '--noEmit'], { stdio: 'inherit' });
 execFileSync(process.execPath, ['scripts/check-repository.mjs'], { stdio: 'inherit' });
-for (const name of ['mcp-command', 'mcp-market-installation', 'skill-categories', 'market-categories', 'agent-status', 'markdown', 'translation-queue']) {
+for (const name of ['mcp-command', 'mcp-market-installation', 'skill-categories', 'market-categories', 'agent-status', 'markdown', 'translation-queue', 'presets']) {
   execFileSync(process.execPath, ['--experimental-strip-types', `scripts/test-${name}.mjs`], { stdio: 'inherit' });
 }

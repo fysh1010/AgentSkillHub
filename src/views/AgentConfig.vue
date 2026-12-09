@@ -22,12 +22,16 @@ import { computeDiff, importExistingLinks, revealPath, setAgentDeployMode, setTo
 import type { DiffItem, SkillAssignment } from "../types";
 import AgentIcon from "../components/AgentIcon.vue";
 import SkillIcon from "../components/SkillIcon.vue";
+import PresetGroups from "../components/PresetGroups.vue";
+import SkillReadOnlyDrawer from "../components/SkillReadOnlyDrawer.vue";
+import type { SkillInfo } from "../types";
 import { previewSkillLink, skillLinkDialog } from '../composables/useSkillLinks';
 
 const emit = defineEmits<{ configurePath: [agentId: string, opener: EventTarget | null] }>();
 const McpManager = defineAsyncComponent(() => import('./McpManager.vue'));
 type AssignmentTab = "skills" | "mcp" | "settings";
 const drawerOpen = ref(false);
+const presetDetail = ref<SkillInfo | null>(null);
 const drawerTab = ref<AssignmentTab>("skills");
 const drawer = ref<HTMLElement | null>(null);
 const previewDialog = ref<HTMLElement | null>(null);
@@ -330,7 +334,7 @@ const working = computed(() => busy.value || !!assigningKey.value || store.assig
 const overviewStatus = agentDisplayStatus;
 
 function closeAssignment() {
-  if (working.value || showPreview.value || mcpPanel.value?.hasOpenDialog || skillLinkDialog.open || document.querySelector('.check-dialog')) return;
+  if (working.value || showPreview.value || mcpPanel.value?.hasOpenDialog || skillLinkDialog.open || presetDetail.value || document.querySelector('.check-dialog')) return;
   drawerOpen.value = false;
 }
 
@@ -405,7 +409,7 @@ function handleDrawerKey(event: KeyboardEvent) {
     event.preventDefault(); event.stopImmediatePropagation();
     return;
   }
-  if (skillLinkDialog.open || ui.paletteOpen) return;
+  if (skillLinkDialog.open || ui.paletteOpen || presetDetail.value) return;
   if (event.key === 'Escape' && (nested || mcpPanel.value?.hasOpenDialog)) return;
   if (event.key === 'Escape') {
     if (showPreview.value) { if (!working.value) showPreview.value = false; }
@@ -598,6 +602,7 @@ function diffTone(kind: string): string {
             </div>
           </div>
         </div>
+          <PresetGroups :agent-id="current.agent.id" :keyword="assignKw" :busy="working" @detail="presetDetail = $event" @assign="saveAssignChanges" />
           <div class="assign-list" :aria-busy="working">
             <label v-for="s in assignSkills_sorted" :key="s.key" class="assign-row" :class="{ assigned: isEnabled(current.agent.id, s.key), external: hasExternalSkill(current.agent.id, s.key) }" :title="hasExternalSkill(current.agent.id, s.key) ? '同名外部技能会保留，请在自有技能中处理' : undefined">
               <SkillIcon :name="s.name" :identity="s.key" :description="s.description" :src="s.icon_b64" />
@@ -675,6 +680,7 @@ function diffTone(kind: string): string {
       </div>
     </div>
     </Teleport>
+    <SkillReadOnlyDrawer :skill="presetDetail" context="场景包" @close="presetDetail = null" />
   </div>
 </template>
 

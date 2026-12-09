@@ -13,6 +13,7 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use url::Url;
+use tauri::Emitter;
 
 const MAX_BYTES: usize = 8 * 1024 * 1024;
 const VERSIONS: &[&str] = &["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
@@ -1024,7 +1025,11 @@ impl Transport {
     }
 }
 
+#[cfg(test)]
 fn run(server: &Server, cancel: Arc<AtomicBool>) -> ProbeResult {
+    run_reporting(server, cancel, |_| {})
+}
+fn run_reporting(server: &Server, cancel: Arc<AtomicBool>, mut progress: impl FnMut(&str)) -> ProbeResult {
     let start = Instant::now();
     let seconds = server
         .check_timeout_sec
@@ -1057,13 +1062,17 @@ fn run(server: &Server, cancel: Arc<AtomicBool>) -> ProbeResult {
     };
     let mut secrets = Vec::new();
     let mut connection = None;
+    progress("prepare");
     let result = (|| -> Result<()> {
+        scope.check()?;
         let resolved = resolve(server)?;
         secrets = resolved.secrets;
         out.phase = "connect".into();
+        progress("connect");
         connection = Some(Transport::open(&resolved.config, &scope)?);
         let transport = connection.as_mut().unwrap();
         out.phase = "initialize".into();
+        progress("initialize");
         let initialize = json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"AgentSkillHub diagnostic","version":env!("CARGO_PKG_VERSION")}}});
         let info = transport
             .send(&initialize, &scope)?
@@ -1114,6 +1123,7 @@ fn run(server: &Server, cancel: Arc<AtomicBool>) -> ProbeResult {
             return Ok(());
         }
         out.phase = "tools".into();
+        progress("tools");
         let mut cursor = None;
         let mut cursors = std::collections::BTreeSet::new();
         for page in 0..16u64 {
@@ -1168,6 +1178,7 @@ fn run(server: &Server, cancel: Arc<AtomicBool>) -> ProbeResult {
         }
         out.partial = cursor.is_some();
         out.phase = "complete".into();
+        progress("complete");
         out.state = if out.tool_count > 0 {
             "ok"
         } else {
@@ -1224,7 +1235,7 @@ fn run(server: &Server, cancel: Arc<AtomicBool>) -> ProbeResult {
 }
 
 #[tauri::command]
-pub async fn mcp_probe_check(request: ProbeRequest) -> std::result::Result<ProbeResult, String> {
+pub async fn mcp_probe_check(app: tauri::AppHandle, request: ProbeRequest) -> std::result::Result<ProbeResult, String> {
     if request.id.is_empty() || request.id.len() > 120 {
         return Err("无效的检测标识".into());
     }
@@ -1240,7 +1251,11 @@ pub async fn mcp_probe_check(request: ProbeRequest) -> std::result::Result<Probe
         active.insert(request.id.clone(), cancel.clone());
     }
     let id = request.id.clone();
-    let result = tauri::async_runtime::spawn_blocking(move || run(&request.server, cancel)).await;
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        run_reporting(&request.server, cancel, |phase| {
+            let _ = app.emit("mcp-probe-progress", json!({"id":request.id,"phase":phase}));
+        })
+    }).await;
     ACTIVE.lock().unwrap().remove(&id);
     result.map_err(|_| "检测任务异常结束".into())
 }

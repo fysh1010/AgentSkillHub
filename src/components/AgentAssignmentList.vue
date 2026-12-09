@@ -2,7 +2,7 @@
 import { computed } from "vue";
 import AgentIcon from "./AgentIcon.vue";
 const props = withDefaults(defineProps<{
-  agents: { id: string; name: string; on: boolean; title: string; disabled?: boolean; external?: boolean }[];
+  agents: { id: string; name: string; on: boolean; title: string; disabled?: boolean; external?: boolean; partial?: boolean }[];
   busy?: boolean;
   controls?: boolean;
   label?: string;
@@ -17,7 +17,7 @@ const count = computed(() => props.agents.filter(a => a.on).length);
       <div v-if="controls && agents.some(a => !a.disabled)" class="assignment-actions"><button :disabled="busy" @click="$emit('bulk', 'all')">全选</button><button :disabled="busy" @click="$emit('bulk', 'none')">全不选</button><button :disabled="busy" @click="$emit('bulk', 'invert')">反选</button></div>
     </div>
     <div class="agent-toggles" role="group" :aria-label="label">
-      <button v-for="a in agents" :key="a.id" class="agent-toggle" :class="{ on:a.on, external:a.external }" :data-agent="a.id" :title="a.title" :aria-label="a.title" :aria-pressed="a.on" :disabled="busy || a.disabled" @click="$emit('toggle', a.id)">
+      <button v-for="a in agents" :key="a.id" class="agent-toggle" :class="{ on:a.on, external:a.external, partial:a.partial }" :data-agent="a.id" :title="a.title" :aria-label="a.title" :aria-pressed="a.partial ? 'mixed' : a.on" :disabled="busy || a.disabled" @click="$emit('toggle', a.id)">
         <AgentIcon :id="a.id" :name="a.name" :size="17" /><i v-if="a.on" class="enabled-dot"></i>
       </button>
       <span v-if="!agents.length" class="assignment-empty">先到设置添加本机 Agent</span>
@@ -40,6 +40,8 @@ const count = computed(() => props.agents.filter(a => a.on).length);
 .agent-toggle :deep(.agent-icon) { opacity: 0.42; filter: grayscale(1); transition: opacity 0.15s, filter 0.15s; }
 .agent-toggle.on { background: var(--green-soft); border-color: color-mix(in srgb, var(--green) 40%, var(--border)); box-shadow: 0 2px 8px color-mix(in srgb, var(--green) 18%, transparent); }
 .agent-toggle.external { opacity: 1 !important; background: var(--amber-soft); border-color: color-mix(in srgb, var(--amber) 38%, var(--border)); }
+.agent-toggle.partial { background: var(--amber-soft); border-color: var(--amber); }
+.agent-toggle.partial :deep(.agent-icon) { opacity: .85; filter: none; }
 .agent-toggle.external :deep(.agent-icon) { opacity: 0.92; filter: none; }
 .agent-toggle.on :deep(.agent-icon), .agent-toggle:hover:not(:disabled) :deep(.agent-icon) { filter: none; opacity: 1; }
 .agent-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }

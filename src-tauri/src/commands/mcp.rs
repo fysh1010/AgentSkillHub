@@ -1227,14 +1227,19 @@ mod discovery_regressions {
 }
 
 #[tauri::command]
-pub fn mcp_inventory(state: State<'_, AppState>) -> Result<Inventory, String> {
-    let _guard = IO.lock().unwrap();
-    inventory(&state)
+pub async fn mcp_inventory(app: tauri::AppHandle) -> Result<Inventory, String> {
+    tauri::async_runtime::spawn_blocking(move || inventory(&app.state::<AppState>()))
+        .await
+        .map_err(|e| format!("读取 MCP 清单失败：{e}"))?
 }
 fn inventory(state: &AppState) -> Result<Inventory, String> {
-    let data = load(state)?;
-    let cfg = state.config.lock().unwrap();
-    let inventory = state.inventory.lock().unwrap();
+    let data = { let _guard = IO.lock().unwrap(); load(state)? };
+    inventory_snapshot(state, data)
+}
+fn inventory_snapshot(state: &AppState, data: Store) -> Result<Inventory, String> {
+    // 只复制状态快照，扫描及配置解析期间不占用全局配置锁。
+    let cfg = state.config.lock().unwrap().clone();
+    let inventory = state.inventory.lock().unwrap().clone();
     let mut agents: BTreeMap<String, (String, bool)> = super::known_agents::KNOWN_AGENTS
         .iter()
         .filter(|a| !["agents", "config-agents"].contains(&a.id))
@@ -1368,14 +1373,24 @@ fn inventory(state: &AppState) -> Result<Inventory, String> {
     })
 }
 
+#[derive(Deserialize)]
+pub struct SaveExpectation { server: Option<Server> }
+
 #[tauri::command]
-pub fn mcp_save_server(state: State<'_, AppState>, server: Server) -> Result<(), String> {
+pub fn mcp_save_server(state: State<'_, AppState>, server: Server, expected: Option<SaveExpectation>) -> Result<(), String> {
     let _guard = IO.lock().unwrap();
     validate(&server.name, &server.config)?;
     if server.check_timeout_sec.is_some_and(|s| s == 0 || s > 300) {
         return Err("启动检测超时应为 1–300 秒".into());
     }
     let mut data = load(&state)?;
+    if let Some(expected) = expected {
+        let current = data.servers.get(&server.name);
+        if serde_json::to_value(current).map_err(|e| e.to_string())?
+            != serde_json::to_value(expected.server).map_err(|e| e.to_string())? {
+            return Err("安装期间服务库定义已变化，请重新检查后保存，未覆盖现有内容".into());
+        }
+    }
     data.servers.insert(server.name.clone(), server);
     save(&state, &data)
 }
@@ -1651,7 +1666,7 @@ pub fn mcp_preview_change(
         kind,
     } = request;
     let _guard = IO.lock().unwrap();
-    let discovered = inventory(&state)?;
+    let discovered = inventory_snapshot(&state, load(&state)?)?;
     let kind = kind.unwrap_or_else(|| {
         if operation == "resume" {
             "paused".into()

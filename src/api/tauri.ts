@@ -58,6 +58,10 @@ export function saveProject(project: Project): Promise<AppConfig> {
   return invoke("save_project", { project });
 }
 
+export function checkProjectDirectory(projectId: string): Promise<void> {
+  return invoke("check_project_directory", { projectId });
+}
+
 export function pickFolder(): Promise<string> {
   return invoke("pick_folder");
 }

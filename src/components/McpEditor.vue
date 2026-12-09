@@ -6,10 +6,10 @@ import McpCheckStatus from './McpCheckStatus.vue';
 import AgentIcon from './AgentIcon.vue';
 import McpIcon from './McpIcon.vue';
 import ChevronIcon from './ChevronIcon.vue';
-const props=defineProps<{server?:McpServer;direct?:boolean;lockName?:boolean;busy:boolean;error:string;targets:McpTarget[];initialAgents:string[]}>();
+const props=defineProps<{server?:McpServer;initialServers?:McpServer[];direct?:boolean;lockName?:boolean;busy:boolean;error:string;targets:McpTarget[];initialAgents:string[]}>();
 const emit=defineEmits<{close:[];remove:[];save:[servers:McpServer[],assign:boolean,agents:string[],autoCheck:boolean]}>();
 const name=ref(props.server?.name||'');const config=ref<Record<string,unknown>>({...props.server?.config});
-const mode=ref<'form'|'json'>('form');const raw=ref(JSON.stringify(props.server?.config||{command:'npx',args:['-y','']},null,2));
+const mode=ref<'form'|'json'>(props.initialServers?'json':'form');const raw=ref(JSON.stringify(props.initialServers?{mcpServers:Object.fromEntries(props.initialServers.map(s=>[s.name,s.config]))}:props.server?.config||{command:'npx',args:['-y','']},null,2));
 const transport=ref(props.server?.config.command?'stdio':props.server?.config.type==='sse'?'sse':props.server?'http':'stdio');
 const command=ref(joinMcpCommand(String(config.value.command||'npx'),config.value.args||['-y']));
 const url=ref(String(config.value.url||''));const cwd=ref(String(config.value.cwd||''));
@@ -61,7 +61,7 @@ function save(){
   <div v-else class="form-row"><label for="mcp-config">JSON 配置</label><div><textarea id="mcp-config" v-model="raw" :disabled="busy" spellcheck="false" rows="10"/><p class="field-hint">支持单项配置或完整 mcpServers。多项导入先保存到服务库，再分别分配。</p></div></div>
   <div class="form-row"><label for="mcp-timeout">启动超时</label><div><div class="timeout-field"><input id="mcp-timeout" v-model="startup" :disabled="busy" type="number" min="1" max="300" placeholder="自动"/><span>秒</span></div><p class="field-hint">本工具等待启动、握手与工具发现的总时间。npx/uvx 留空为 180 秒（含首次依赖下载），其他方式为 30 秒。Agent 自身的超时配置保留。</p></div></div>
   <div class="form-row"><label>Agent</label><div><div class="agent-picker"><button class="agent-all" :disabled="busy||direct||multiple" @click="toggleAll">全部</button><button v-for="t in availableTargets" :key="t.agent_id" class="agent-chip" :class="{selected:agents.includes(t.agent_id)}" :aria-pressed="agents.includes(t.agent_id)" :disabled="busy||multiple||direct||!t.writable||!t.binding||t.app_managed" :title="t.blocked_reason||t.guide?.notes" @click="toggleAgent(t.agent_id)"><AgentIcon :id="t.agent_id" :name="t.name" :size="18"/>{{t.name}}</button></div><p class="field-hint">{{direct?'当前正在编辑原 Agent 配置；分配到其他工具可使用主列表的「分配与启用」。':multiple?'多项 JSON 先保存到服务库。':'选中的 Agent 将接收配置；取消已选项会暂停对应服务。也可以不选择，仅保存到服务库。'}}</p></div></div>
-  <div class="form-row check-row"><label>可用性</label><div><McpCheckStatus v-if="draft" :server="draft" :expanded="true"/><p v-else class="field-hint">填写完整命令或地址后，可在保存前立即检测。</p><label class="inline-check auto-check"><input v-model="autoCheck" type="checkbox" :disabled="busy"/>先下载依赖并验证连接，通过后保存</label><p class="field-hint">首次 npx/uvx 启动会下载依赖；失败时保留编辑内容。取消勾选仅保存配置，不安装、不验证。不会调用业务工具。</p></div></div>
+  <div class="form-row check-row"><label>可用性</label><div><McpCheckStatus v-if="draft" :server="draft" :expanded="true"/><p v-else class="field-hint">填写完整命令或地址后，可在保存前立即检测。</p><label class="inline-check auto-check"><input v-model="autoCheck" type="checkbox" :disabled="busy"/>后台下载依赖并验证连接，通过后保存</label><p class="field-hint">安装在后台进行，可继续使用其他页面；右下角查看进度或取消，失败后可继续编辑。首次 npx/uvx 会下载依赖。取消勾选仅保存配置，不安装、不验证。</p></div></div>
   <p v-if="error||localError" class="editor-error" role="alert">{{localError||error}}</p>
  </div>
  <footer><div class="footer-left"><button v-if="lockName||direct" :disabled="busy" @click="emit('remove')">{{direct?'从此 Agent 移除':'从服务库移除'}}</button><button :disabled="busy" @click="copy()">复制配置…</button></div><button class="btn" :disabled="busy" @click="emit('close')">取消</button><button class="btn primary" :disabled="busy" @click="save()">{{busy?(autoCheck?'正在准备依赖 / 验证…':'正在保存…'):direct?'预览修改':autoCheck?'安装并验证':'仅保存配置'}}</button></footer>

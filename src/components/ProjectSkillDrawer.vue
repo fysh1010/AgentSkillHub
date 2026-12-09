@@ -7,8 +7,9 @@ import type { DeployResult, SkillAssignment, SkillInfo } from "../types";
 import AgentIcon from "./AgentIcon.vue";
 import SkillIcon from "./SkillIcon.vue";
 import SkillReadOnlyDrawer from "./SkillReadOnlyDrawer.vue";
+import PresetGroups from "./PresetGroups.vue";
 
-const props = defineProps<{ projectId: string; agentId: string }>();
+const props = defineProps<{ projectId: string; agentId: string; embedded?: boolean; blocked?: boolean }>();
 const emit = defineEmits<{ close: [] }>();
 const drawer = ref<HTMLElement | null>(null);
 const keyword = ref("");
@@ -18,10 +19,11 @@ const saving = ref(false);
 const saveError = ref("");
 const detailSkill = ref<SkillInfo | null>(null);
 const detailOpen = ref(false);
+const resource = ref<'skills' | 'presets'>('skills');
 const project = computed(() => store.config?.projects?.find(p => p.id === props.projectId));
 const agent = computed(() => project.value?.agents.find(a => a.agent_id === props.agentId));
 const name = computed(() => store.config?.agents.find(a => a.id === props.agentId)?.name || props.agentId);
-const busy = computed(() => saving.value || store.assigning);
+const busy = computed(() => saving.value || store.assigning || props.blocked === true);
 const categories = computed(() => skillCategories(store.skills));
 const enabledKeys = computed(() => new Set(agent.value?.enabled_skills ?? []));
 const mode = computed(() => (agent.value?.deploy_mode || store.config?.default_deploy_mode) === "copy" ? "直接复制" : "软连接");
@@ -126,6 +128,7 @@ function handleKey(event: KeyboardEvent) {
   else if (!event.shiftKey && (document.activeElement === last || !drawer.value?.contains(document.activeElement))) { event.preventDefault(); first.focus(); }
 }
 onMounted(async () => {
+  if (props.embedded) return;
   opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   document.addEventListener("keydown", handleKey, true);
   await nextTick();
@@ -148,29 +151,31 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <Teleport to="body">
-    <div class="project-assignment-mask" @click.self="close">
-      <aside ref="drawer" class="project-assignment-drawer" role="dialog" aria-modal="true" aria-labelledby="project-assignment-title" :data-project-id="projectId" :data-agent-id="agentId" :inert="detailOpen" :aria-hidden="detailOpen ? 'true' : undefined" tabindex="-1">
-        <header class="drawer-head">
+  <Teleport to="body" :disabled="embedded">
+    <div :class="embedded ? 'project-assignment-inline' : 'project-assignment-mask'" @click.self="!embedded && close()">
+      <aside ref="drawer" class="project-assignment-drawer" :class="{ embedded }" :role="embedded ? 'region' : 'dialog'" :aria-modal="embedded ? undefined : true" :aria-labelledby="embedded ? undefined : 'project-assignment-title'" :aria-label="embedded ? `${name} 的项目技能与场景包` : undefined" :data-project-id="projectId" :data-agent-id="agentId" :inert="detailOpen" :aria-hidden="detailOpen ? 'true' : undefined" tabindex="-1">
+        <header v-if="!embedded" class="drawer-head">
           <AgentIcon :id="agentId" :name="name" :size="36" />
           <div class="drawer-title"><span class="drawer-context">项目技能 · {{ project?.name || '项目' }}</span><h2 id="project-assignment-title">{{ name }}</h2><p>{{ agent?.enabled_skills.length ?? 0 }} 个已分配技能 · {{ mode }}</p></div>
-          <button class="drawer-close" type="button" aria-label="关闭项目技能分配" :disabled="busy" @click="close">×</button>
+          <button v-if="!embedded" class="drawer-close" type="button" aria-label="关闭项目技能分配" :disabled="busy" @click="close">×</button>
         </header>
-        <div class="drawer-location">
+        <div v-if="!embedded" class="drawer-location">
           <code :title="targetPath">{{ targetPath }}</code><div><button type="button" @click="copyPath">复制路径</button><button type="button" @click="openFolder">打开目录 ↗</button></div>
         </div>
         <div class="drawer-body">
           <section class="assign-toolbar">
-            <div class="assign-heading"><b>为此 Agent 选择技能</b><span>仅作用于当前项目</span></div>
+            <div class="resource-tabs" role="group" aria-label="分配资源类型"><button type="button" :aria-pressed="resource === 'skills'" :disabled="busy" @click="resource = 'skills'">单项技能</button><button type="button" :aria-pressed="resource === 'presets'" :disabled="busy" @click="resource = 'presets'">场景包</button></div>
+            <div class="assign-heading"><b>{{ resource === 'skills' ? '为此 Agent 选择技能' : '为此 Agent 勾选场景包' }}</b><span>仅作用于当前项目</span></div>
             <div class="assign-tools">
               <input v-model="keyword" class="input" placeholder="搜索技能名称 / 标识 / 描述…" aria-label="搜索项目 Agent 技能" :disabled="busy" />
-              <select v-model="category" class="input" aria-label="按项目技能分类筛选" :disabled="busy"><option value="">全部分类</option><option :value="ROOT_CATEGORY">未分类</option><option v-for="item in categories" :key="item" :value="item">{{ categoryLabel(item) }}</option></select>
+              <select v-if="resource === 'skills'" v-model="category" class="input" aria-label="按项目技能分类筛选" :disabled="busy"><option value="">全部分类</option><option :value="ROOT_CATEGORY">未分类</option><option v-for="item in categories" :key="item" :value="item">{{ categoryLabel(item) }}</option></select>
             </div>
-            <div class="selection-bar"><span aria-live="polite">当前筛选 {{ skills.length }} 项 · 已选 {{ selectedCount }} 项</span><div class="selection-actions" role="group" aria-label="批量分配当前项目 Agent 的筛选技能"><button class="btn" type="button" :disabled="busy || !skills.length || selectedCount === skills.length" @click="select('all')">全选</button><button class="btn" type="button" :disabled="busy || !selectedCount" @click="select('none')">全不选</button><button class="btn" type="button" :disabled="busy || !skills.length" @click="select('invert')">反选</button></div></div>
-            <label class="assigned-filter"><input v-model="onlyAssigned" type="checkbox" :disabled="busy" />只看已分配</label>
+            <div v-if="resource === 'skills'" class="selection-bar"><span aria-live="polite">当前筛选 {{ skills.length }} 项 · 已选 {{ selectedCount }} 项</span><div class="selection-actions" role="group" aria-label="批量分配当前项目 Agent 的筛选技能"><button class="btn" type="button" :disabled="busy || !skills.length || selectedCount === skills.length" @click="select('all')">全选</button><button class="btn" type="button" :disabled="busy || !selectedCount" @click="select('none')">全不选</button><button class="btn" type="button" :disabled="busy || !skills.length" @click="select('invert')">反选</button></div></div>
+            <label v-if="resource === 'skills'" class="assigned-filter"><input v-model="onlyAssigned" type="checkbox" :disabled="busy" />只看已分配</label>
             <p v-if="saveError" class="save-error" role="alert">{{ saveError }}</p>
           </section>
-          <div class="assign-list" :aria-busy="busy">
+          <PresetGroups v-show="resource === 'presets'" :agent-id="agentId" :project-id="projectId" :keyword="keyword" :busy="busy" @detail="detailSkill = $event" @assign="saveChanges" />
+          <div v-show="resource === 'skills'" class="assign-list" :aria-busy="busy">
             <label v-for="skill in skills" :key="skill.key" class="assign-row" :class="{ assigned: enabledKeys.has(skill.key) }">
               <SkillIcon :name="skill.name" :identity="skill.key" :description="skill.description" :src="skill.icon_b64" />
               <span class="skill-copy"><button class="skill-name" type="button" :title="skill.key" :aria-label="`查看项目技能详情 ${skill.name}`" :disabled="busy" @click.stop.prevent="detailSkill = skill">{{ skill.name }}</button><span class="skill-description" :title="skill.description">{{ ensureTranslate(skill.description) || '暂无描述' }}</span></span>
@@ -179,7 +184,7 @@ onUnmounted(() => {
             <p v-if="!skills.length" class="empty-message">{{ store.skills.length ? '没有匹配的技能，请调整分类或搜索条件。' : '技能库为空，请先安装或导入技能。' }}</p>
           </div>
         </div>
-        <footer class="drawer-footer"><span aria-live="polite">{{ busy ? '正在保存，请稍候…' : '开关变更后立即保存到此项目 Agent' }}</span><button class="btn" type="button" :disabled="busy" @click="close">完成</button></footer>
+        <footer class="drawer-footer"><span aria-live="polite">{{ blocked ? '项目目录不可用，请先重新定位' : busy ? '正在保存，请稍候…' : '勾选后立即保存到此项目 Agent' }}</span><button v-if="!embedded" class="btn" type="button" :disabled="busy" @click="close">完成</button></footer>
       </aside>
     </div>
   </Teleport>
@@ -187,8 +192,33 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+.project-assignment-inline { min-width: 0; height: 100%; }
+.project-assignment-drawer.embedded { width: 100%; height: 100%; min-height: 0; border: 1px solid var(--border); border-radius: 9px; box-shadow: none; animation: none; }
+.embedded .drawer-body { padding: 0 14px 12px; }
+.embedded .assign-toolbar { margin: 0 -14px 8px; padding: 9px 14px 7px; }
+.embedded .resource-tabs { gap: 5px; padding-bottom: 8px; }
+.embedded .resource-tabs button { padding: 5px 10px; border-radius: 6px; font-size: 10px; }
+.embedded .assign-heading b { font-size: 11px; }
+.embedded .assign-heading>span,.embedded .selection-bar,.embedded .assigned-filter { font-size: 9px; }
+.embedded .assign-tools { gap: 6px; margin: 8px 0 6px; }
+.embedded .assign-tools .input { min-height: 29px; padding: 5px 8px; font-size: 10px; }
+.embedded .assign-tools select { width: 155px; }
+.embedded .selection-actions .btn { padding: 2px 6px; font-size: 9px; }
+.embedded .assigned-filter { margin-top: 6px; }
+.embedded .assign-row { min-height: 58px; gap: 9px; padding: 8px; }
+.embedded .skill-name { font-size: 11px; }
+.embedded .skill-description { font-size: 10px; line-height: 1.45; }
+.embedded .drawer-footer { padding: 7px 14px; }
+.embedded .drawer-footer>span { font-size: 9px; }
+.embedded .drawer-footer .btn { min-height: 27px; padding: 4px 9px; font-size: 10px; }
+.embedded .drawer-head { padding: 16px 20px 10px; }
+.embedded .drawer-location { padding: 0 20px 12px; }
+.embedded .drawer-title h2 { font-size: 18px; }
+.resource-tabs { display: flex; gap: 6px; padding: 0 0 14px; }
+.resource-tabs button { padding: 7px 15px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel-solid); color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; }
+.resource-tabs button[aria-pressed=true] { color: var(--accent); border-color: var(--accent-ring); background: var(--accent-soft); }
 .project-assignment-mask { position: fixed; inset: 0; z-index: 80; display: flex; justify-content: flex-end; background: rgba(15, 23, 42, .25); }
-.project-assignment-drawer { display: flex; flex-direction: column; width: min(720px, 100vw); height: 100%; min-width: 0; background: var(--panel-solid); color: var(--text); border-left: var(--border-width) solid var(--border); border-radius: var(--drawer-radius) 0 0 var(--drawer-radius); box-shadow: var(--shadow-drawer); outline: none; overflow: hidden; animation: project-drawer-in .2s ease-out; }
+.project-assignment-drawer { display: flex; flex-direction: column; width: min(900px, 85vw); height: 100%; min-width: 0; background: var(--panel-solid); color: var(--text); border-left: var(--border-width) solid var(--border); border-radius: var(--drawer-radius) 0 0 var(--drawer-radius); box-shadow: var(--shadow-drawer); outline: none; overflow: hidden; animation: project-drawer-in .2s ease-out; }
 .drawer-head { display: flex; align-items: center; flex-shrink: 0; gap: 12px; padding: 22px 24px 14px; }
 .drawer-title { min-width: 0; flex: 1; }
 .drawer-context { color: var(--faint); font-size: 10.5px; }

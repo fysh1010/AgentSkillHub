@@ -15,12 +15,12 @@ const port = 9241;
 const root = await mkdtemp(path.join(tmpdir(), "agentskillhub-skills-"));
 const home = path.join(root, "home");
 const library = path.join(home, "library");
-const projectDir = path.join(root, "中文项目 空格", "文档转换");
+let projectDir = path.join(root, "中文项目 空格", "文档转换");
 const validationTarget = path.resolve("src-tauri/target");
 const exe = path.join(validationTarget, "debug/agentskillhub.exe");
 const output = path.resolve("_tmp/skill-allocation-preview.png");
 const agentNames = { codex: "Codex", claude: "Claude Code", zcode: "Zcode", workbuddy: "WorkBuddy", doubao: "豆包 Doubao", "trae-cn": "Trae CN", "qoder-cn": "Qoder CN", antigravity: "Google Antigravity" };
-const agentIds = process.argv.includes("--layouts-only") ? Object.keys(agentNames) : ["codex", "claude"];
+const agentIds = process.argv.includes("--layouts-only") || process.argv.includes("--presets-only") ? Object.keys(agentNames) : ["codex", "claude"];
 const dirs = Object.fromEntries(agentIds.map(id => [id, path.join(home, "." + id, "skills")]));
 const skill = (name, description) => `---\nname: ${name}\ndescription: ${description}\n---\n\n# ${name}\n`;
 async function makeSkill(dir, name, description) {
@@ -88,7 +88,7 @@ try {
   const wait = async (fn, message, ...args) => { for (let i = 0; i < 100; i++) { if (await dom(fn, ...args)) return; await pause(200); } throw new Error(message + "\n" + await dom(() => document.body.innerText)); };
   const click = async label => { assert(await dom(label => { const b = [...document.querySelectorAll("button, summary")].find(b => (b.textContent.trim() === label || b.getAttribute("aria-label") === label) && b.getClientRects().length); if (!b || b.disabled) return false; b.click(); return true; }, label), `不可点击 ${label}`); await pause(160); };
   const navigation = async text => {
-    if (text.includes("市场") || text.includes("场景包")) {
+    if (text.includes("市场")) {
       await navigation("技能库");
       await click(text.includes("市场") ? "安装技能" : "场景包");
     } else if (text === "设置") {
@@ -145,6 +145,20 @@ try {
   if (process.argv.includes("--layouts-only")) {
     await verifySkillLayouts({ cdp, dom, invoke, wait, navigation, click, setField, library, dirs, projectDir, root, output });
     assert.equal(exceptions.length, 0, JSON.stringify(exceptions));
+  } else if (process.argv.includes('--presets-only')) {
+    const config = await invoke('save_project', { project: { id: '', name: '验证项目', path: projectDir, agents: [] } });
+    const project = config.projects[0];
+    for (const agent_id of ['claude', 'codex', 'zcode', 'workbuddy', 'doubao']) await invoke('save_project_agent', { projectId: project.id, agent: { agent_id, skills_subdir: '', deploy_mode: '', enabled_skills: [] } });
+    await invoke('apply_project_assignments', { projectId: project.id, agentId: 'claude', changes: [{ agent_id: 'claude', skill_key: 'dev-assistant', enabled: true }], dryRun: false });
+    await cdp('Page.reload');
+    await wait(() => !!document.querySelector('.skills-page'), '重载夹具失败');
+    const pressEscape = async () => { await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }); await cdp('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }); };
+    const openAssignment = async id => { await wait(id=>!!document.querySelector(`.agent-overview-row[data-agent-id="${id}"]`),'Agent列表未就绪',id); await dom(id=>document.querySelector(`.agent-overview-row[data-agent-id="${id}"] .agent-assign-btn`).click(),id); await wait(()=>!!document.querySelector('.agent-assignment-drawer'),'分配抽屉未打开'); };
+    const closeAssignment = async () => { await click('关闭分配面板'); await wait(()=>!document.querySelector('.agent-assignment-drawer'),'分配抽屉未关闭'); };
+    const { verifyPresets } = await import('./verify-presets.mjs');
+    await verifyPresets({invoke,dom,wait,click,setField,navigation,pressEscape,cdp,checks,openAssignment,closeAssignment});
+    assert.equal(exceptions.length,0,JSON.stringify(exceptions));
+    console.log(JSON.stringify({ok:true,checks},null,2));
   } else {
   assert.equal(await dom(() => !!document.querySelector('.workspace-bar,.breadcrumb')), false, "不应重复显示全局面包屑工具栏");
   assert.equal(await dom(() => document.querySelectorAll('.skill-row .agent-chip').length), 6, "每个技能应直接显示两个 Agent 图标");
@@ -223,6 +237,10 @@ try {
 
   // 简化筛选入口；批量预览不得修改分配或文件。
   assert.equal(await dom(() => !!document.querySelector(".advanced-filters,.filter-trigger")), false);
+  assert(!await dom(() => [...document.querySelectorAll('button')].some(b => b.textContent.trim() === '存为场景包')), '未进入批量选择时不能出现保存入口');
+  await click("批量选择");
+  assert(!await dom(() => [...document.querySelectorAll('.selection-bar button')].some(b => b.textContent.startsWith('批量分配'))), '未勾选技能时不能出现分配操作');
+  await dom(() => document.querySelector('.select-all input').click());
   await dom(() => [...document.querySelectorAll("button")].find(b => b.textContent.trim().startsWith("批量分配")).click());
   await wait(() => !!document.querySelector(".assign-dialog"), "当前结果批量分配未打开");
   await dom(() => [...document.querySelectorAll(".assign-agent")].find(b => b.textContent.includes("Codex")).click());
@@ -231,6 +249,7 @@ try {
   assert(await lstat(path.join(dirs.codex, "dev-assistant")).then(() => false, () => true));
   await click("取消");
   await setField('input[aria-label="搜索技能"]', "dev-assistant");
+  await dom(() => document.querySelector('.select-all input').click());
   await click("存为场景包");
   await setField('.preset-modal input.input', "验证开发场景");
   await click("保存场景包");
@@ -238,7 +257,8 @@ try {
   const savedPreset = (await invoke("get_sync_data")).config.presets.find(p => p.name === "验证开发场景");
   assert.deepEqual(savedPreset.skills, ["dev-assistant"]);
   await setField('input[aria-label="搜索技能"]', "");
-  checks.push("移除高级筛选入口；当前结果批量分配真实干跑不落盘；保存场景包仅包含当前筛选结果");
+  await click("完成选择");
+  checks.push("批量选择后才出现保存/分配入口；只处理勾选的技能，预览取消不落盘");
 
   // Agents 默认只显示工具列表；分配技能、MCP 与配置在右侧抽屉内完成。
   const agentTab = async label => {
@@ -460,71 +480,92 @@ try {
   await navigation("工作区");
   await wait(() => document.querySelector("h1")?.textContent === "项目工作区", "工作区页面未打开");
   assert(await dom(() => document.querySelector('.project-empty h2')?.textContent === '为项目配置专属技能'
-    && document.querySelectorAll('.workspace-steps li').length === 3), "首次打开应说明添加项目、选择 Agent、分配技能的顺序");
+    && document.querySelector('.project-empty p')?.textContent.includes('勾选技能或场景包')), "首次打开应说明添加项目、选择 Agent、分配技能的顺序");
   await click("＋ 添加项目文件夹");
   await assertViewportOverlay('.modal-mask', '添加项目');
-  assert(await dom(() => [...document.querySelectorAll('.project-folder-input button')].some(button => button.textContent.trim() === '选择文件夹' && !button.disabled)), '项目路径旁应提供文件夹选择按钮');
-  const projectsBeforePicker = (await invoke('get_sync_data')).config.projects.length;
+  assert(await dom(() => { const input=document.querySelector('#project-folder-path'); return input?.type === 'text' && !document.querySelector('.project-folder-input button'); }), '项目路径应在应用弹窗内直接输入，不打开系统文件夹选择框');
+  const projectsBeforeAdd = (await invoke('get_sync_data')).config.projects.length;
   await setField('input[aria-label="项目文件夹绝对路径"]', projectDir);
-  await click('选择文件夹');
-  const nativeDialog = JSON.parse(execFileSync('powershell.exe', ['-NoProfile', '-File', path.resolve('scripts/cancel-validation-folder.ps1'), '-ValidationPid', String(pid)], { encoding: 'utf8', windowsHide: true, timeout: 15000 }));
-  assert.equal(nativeDialog.class, '#32770', '应打开真实 Windows 文件夹选择框');
-  await wait(() => [...document.querySelectorAll('.project-folder-input button')].some(button => button.textContent.trim() === '选择文件夹' && !button.disabled), '取消原生文件夹选择后表单应恢复');
-  assert.equal(await dom(() => document.querySelector('#project-folder-path')?.value), projectDir, '真实原生取消应保留中文/空格路径草稿');
-  assert.equal((await invoke('get_sync_data')).config.projects.length, projectsBeforePicker, '原生选择框取消不应保存项目');
-  assert(await dom(() => document.activeElement === document.querySelector('.project-folder-input button')), '选择结束后焦点应返回文件夹按钮');
-  await writeFile(path.resolve('_tmp/native-project-folder-evidence.json'), JSON.stringify({ ok: true, nativeDialog, cancelledDraftPreserved: true, didNotSave: true }, null, 2));
-  checks.push('真实 Windows 文件夹选择 IPC 打开原生窗口，取消后恢复表单并保留中文/空格路径草稿，不自动保存项目');
+  assert.equal((await invoke('get_sync_data')).config.projects.length, projectsBeforeAdd, '输入路径但未提交时不应保存项目');
+  checks.push('添加项目使用应用内路径输入弹窗，输入可编辑且提交前不保存');
   await setField('input[aria-label="项目名称"]', "验证项目");
   await setField('input[aria-label="项目文件夹绝对路径"]', projectDir);
   await click("添加项目");
   await wait(() => !!document.querySelector(".project-item"), "项目未加入左侧项目列表");
-  await wait(() => !!document.querySelector(".agent-config"), "新建项目应自动打开详情");
+  await wait(() => !!document.querySelector(".project-main"), "新建项目应自动打开详情");
   const projectPathText = await dom(() => document.querySelector('.project-path')?.textContent);
   assert(projectPathText.includes('中文项目 空格') && projectPathText.includes('文档转换') && !projectPathText.startsWith('\\\\?\\'), "中文/空格路径应完整显示且不暴露系统扩展前缀");
   assert(await dom(() => !!document.querySelector('[aria-label="复制项目路径"]') && !!document.querySelector('[aria-label="打开项目目录"]')), "项目路径应提供复制和打开入口");
-  await click("全局技能分配");
+  await click("全局技能");
   await navigation("工作区");
   await wait(() => document.querySelector('.project-head h2')?.textContent === '验证项目' && !!document.querySelector('.project-item.active'), "从全局返回工作区应恢复项目，无需再次选择");
+  await click('为项目 验证项目 添加 Agent');
   await setField('select[aria-label="选择 Agent"]', "claude");
-  await click("添加");
+  await click("添加 Agent");
   await wait(() => !!document.querySelector(".project-agent-line"), "项目 Agent 未添加");
-  await click("＋ 添加 Agent");
+  await click('为项目 验证项目 添加 Agent');
   await setField('select[aria-label="选择 Agent"]', "codex");
-  await click("添加");
+  await click("添加 Agent");
   await wait(() => document.querySelectorAll('.project-agent-line').length === 2, "第二个项目 Agent 未添加");
-  assert(await dom(() => !document.querySelector('.project-skills,.project-assignment-panel')
-    && [...document.querySelectorAll('.project-agent-line')].every(row => row.querySelector('.agent-icon') && row.querySelector('.pa-assign') && row.querySelector('.pa-mode'))), "工作区应先显示 Agent 及分配入口，保留图标/部署方式，不再反向列出技能矩阵");
+  assert(await dom(() => !!document.querySelector('.project-item.active') && document.querySelectorAll('.project-children .project-agent-line').length === 2 && !!document.querySelector('.project-add-agent[aria-label="为项目 验证项目 添加 Agent"]')), '项目树应折叠显示项目 Agent，并在项目行提供添加入口');
+  await click('收起项目 验证项目');
+  await wait(() => !document.querySelector('.project-children'), '项目树应能收起 Agent 子项');
+  await click('展开项目 验证项目');
+  await wait(() => document.querySelectorAll('.project-children .project-agent-line').length === 2, '展开项目后应恢复 Agent 子项');
+  assert(await dom(() => !!document.querySelector('.project-assignment-inline') && !document.querySelector('.project-assignment-mask') && [...document.querySelectorAll('.project-agent-line')].every(row => row.querySelector('.project-agent-select .agent-icon')) && document.querySelectorAll('.project-assignment-inline').length === 1), '工作区只显示一个技能与场景包分配区');
   const projectBefore = await invoke('get_sync_data');
   const projectId = projectBefore.config.projects[0].id;
   const projectSkillKeys = Object.fromEntries(projectBefore.skills.map(skill => [skill.name, skill.key]));
   const globalBeforeProjectBulk = projectBefore.config.agent_configs;
+  const missingProjectDirectory = projectDir;
+  await rm(projectDir, { recursive: true, force: true });
+  await navigation('技能库');
+  await navigation('项目工作区');
+  await wait(() => !!document.querySelector('.project-directory-error'), '丢失的项目路径应在分配前给出修复提示');
+  assert(await dom(() => !!document.querySelector('.project-directory-error .btn.primary') && document.querySelector('.project-assignment-inline .drawer-footer span')?.textContent.includes('不可用')), '失效目录应锁定分配区并提供重新定位入口');
+  const repairedProjectDir = missingProjectDirectory + '-restored';
+  await mkdir(repairedProjectDir, { recursive: true });
+  await click('重新定位文件夹');
+  await setField('input[aria-label="项目文件夹绝对路径"]', repairedProjectDir);
+  await click('保存项目');
+  await wait(() => !document.querySelector('.project-directory-error'), '重新定位后项目目录错误应清除');
+  projectDir = repairedProjectDir;
+  assert.deepEqual((await invoke('get_sync_data')).config.projects[0].agents.map(agent => agent.agent_id).sort(), ['claude', 'codex'], '重新定位应保留项目 Agent 配置');
+  checks.push('项目路径失效时提示重新定位，不创建空目录；改路径后保留 Agent');
   const openProjectAssignment = async id => {
-    const name = cfg.agents.find(agent => agent.id === id).name;
-    assert(await dom(name => {
-      const button = [...document.querySelectorAll('.project-agent-line .pa-assign')].find(button => button.getAttribute('aria-label') === `为项目 Agent ${name} 分配技能`);
-      if (!button || button.disabled) return false;
-      button.focus(); button.click(); return true;
-    }, name), `项目 Agent 分配入口不可点 ${id}`);
-    await wait((id, projectId) => document.querySelector('.project-assignment-drawer')?.dataset.agentId === id && document.querySelector('.project-assignment-drawer')?.dataset.projectId === projectId, '项目抽屉未锁定项目与 Agent', id, projectId);
-    await wait(() => !!document.querySelector('.project-assignment-drawer')?.contains(document.activeElement), '焦点未进入项目技能抽屉');
+    await dom(id => {
+      const button = document.querySelector('.project-agent-line[data-agent-id="' + id + '"] .project-agent-select');
+      if (button && button.getAttribute('aria-pressed') !== 'true') button.click();
+    }, id);
+    await wait((id, projectId) => document.querySelector('.project-assignment-inline .project-assignment-drawer')?.dataset.agentId === id && document.querySelector('.project-assignment-inline .project-assignment-drawer')?.dataset.projectId === projectId, '内嵌分配未锁定项目与 Agent', id, projectId);
   };
   const closeProjectAssignment = async id => {
-    await click('关闭项目技能分配');
-    await wait(() => !document.querySelector('.project-assignment-drawer'), '项目技能抽屉未关闭');
-    const name = cfg.agents.find(agent => agent.id === id).name;
-    await wait(name => document.activeElement?.getAttribute('aria-label') === `为项目 Agent ${name} 分配技能` && !document.querySelector('.main').inert, '关闭后焦点未返回当前项目 Agent 分配入口或背景仍不可操作', name);
+    await dom(id => {
+      const button = document.querySelector('.project-agent-line[data-agent-id="' + id + '"] .project-agent-select');
+      if (button && button.getAttribute('aria-pressed') === 'true') button.click();
+    }, id);
+    await wait(id => document.querySelector('.project-assignment-inline .project-assignment-drawer')?.dataset.agentId === id, '再次点击树中 Agent 应保留当前分配区', id);
   };
+  const assertProjectWorkspacePane = async label => {
+    const evidence = await dom(() => {
+      const panel = document.querySelector('.project-assignment-inline');
+      const rect = panel.getBoundingClientRect();
+      const main = document.querySelector('.project-main').getBoundingClientRect();
+      return { viewport:{width:innerWidth,height:innerHeight}, panel:{left:rect.left,right:rect.right,top:rect.top,bottom:rect.bottom,width:rect.width,height:rect.height}, main:{left:main.left,right:main.right}, overflow:document.querySelector('.main').scrollWidth>document.querySelector('.main').clientWidth+2 };
+    });
+    assert(evidence.panel.width>400 && evidence.panel.height>280 && evidence.panel.left>=evidence.main.left-1 && evidence.panel.right<=evidence.main.right+1 && !evidence.overflow, label+' 应只有一个完整且不横溢的项目分配区 '+JSON.stringify(evidence));
+  };
+
   const toggleProjectSkill = async name => {
     assert(await dom(name => {
-      const row = [...document.querySelectorAll('.project-assignment-drawer .assign-row')].find(row => row.querySelector('.skill-name')?.textContent === name);
+      const row = [...document.querySelectorAll('.project-assignment-inline .project-assignment-drawer .assign-row')].find(row => row.querySelector('.skill-name')?.textContent === name);
       const input = row?.querySelector('input[role="switch"]');
       if (!input || input.disabled) return false;
       input.click(); return true;
     }, name), `项目技能开关不可点 ${name}`);
   };
   const assertProjectState = async (id, names) => {
-    await wait(() => document.querySelector('.project-assignment-drawer .assign-list')?.getAttribute('aria-busy') === 'false', '项目分配未完成保存与刷新');
+    await wait(() => document.querySelector('.project-assignment-inline .project-assignment-drawer .assign-list')?.getAttribute('aria-busy') === 'false', '项目分配未完成保存与刷新');
     const snapshot = await invoke('get_sync_data');
     const current = snapshot.config.projects.find(project => project.id === projectId);
     assert.deepEqual([...current.agents.find(agent => agent.agent_id === id).enabled_skills].sort(), names.map(name => projectSkillKeys[name]).sort(), '仅应改变当前项目当前 Agent 的技能分配');
@@ -536,11 +577,10 @@ try {
     }
   };
   await openProjectAssignment('claude');
-  await assertViewportOverlay('.project-assignment-mask', '项目技能分配');
-  await assertDrawerFit('项目技能分配', '.project-assignment-drawer');
-  assert(await dom(() => document.querySelectorAll('.project-assignment-drawer .assign-row').length === 3
-    && [...document.querySelectorAll('.project-assignment-drawer .assign-row')].every(row => row.querySelector('.skill-icon') && row.querySelector('input.toggle-input[role="switch"]'))), '项目技能行应包含图标、说明与滑动开关');
-  assert((await dom(() => document.querySelector('.drawer-location code')?.textContent)).includes('中文项目 空格'), '项目抽屉应展示中文目标目录');
+  await assertProjectWorkspacePane('1320×840 项目分配');
+  assert(await dom(() => document.querySelectorAll('.project-assignment-inline .project-assignment-drawer .assign-row').length === 3
+    && [...document.querySelectorAll('.project-assignment-inline .project-assignment-drawer .assign-row')].every(row => row.querySelector('.skill-icon') && row.querySelector('input.toggle-input[role="switch"]'))), '项目技能行应包含图标、说明与滑动开关');
+  assert((await dom(() => document.querySelector('.project-head .project-path')?.textContent)).includes('中文项目 空格'), '项目抽屉应展示中文目标目录');
   await toggleProjectSkill('web-design');
   await assertProjectState('claude', ['web-design']);
   const projectLink = path.join(projectDir, '.claude/skills/web-design');
@@ -555,19 +595,19 @@ try {
   const projectCategoryOptions = await dom(() => [...document.querySelector('select[aria-label="按项目技能分类筛选"]').options].map(option => option.value));
   for (const category of ["包一层", "包一层/再包一层", "包一层/再包一层/01-开发工程"]) assert(projectCategoryOptions.includes(category), `项目分类缺少层级 ${category}`);
   await setField('select[aria-label="按项目技能分类筛选"]', "包一层");
-  await wait(() => document.querySelectorAll('.project-assignment-drawer .assign-row').length === 1 && document.querySelector('.project-assignment-drawer .skill-name')?.textContent === 'web-design', "项目父分类应包含深层子目录技能");
+  await wait(() => document.querySelectorAll('.project-assignment-inline .project-assignment-drawer .assign-row').length === 1 && document.querySelector('.project-assignment-inline .project-assignment-drawer .skill-name')?.textContent === 'web-design', "项目父分类应包含深层子目录技能");
   await setField('select[aria-label="按项目技能分类筛选"]', "包一层/再包一层/01-开发工程");
-  await wait(() => document.querySelectorAll('.project-assignment-drawer .assign-row').length === 1, '项目深层子分类筛选未生效');
+  await wait(() => document.querySelectorAll('.project-assignment-inline .project-assignment-drawer .assign-row').length === 1, '项目深层子分类筛选未生效');
   await setField('input[aria-label="搜索项目 Agent 技能"]', 'web');
-  await dom(() => document.querySelector('.project-assignment-drawer .assigned-filter input').click());
-  await wait(() => document.querySelectorAll('.project-assignment-drawer .assign-row').length === 1, '分类、关键词和当前 Agent 已分配应取交集');
+  await dom(() => document.querySelector('.project-assignment-inline .project-assignment-drawer .assigned-filter input').click());
+  await wait(() => document.querySelectorAll('.project-assignment-inline .project-assignment-drawer .assign-row').length === 1, '分类、关键词和当前 Agent 已分配应取交集');
   await setField('input[aria-label="搜索项目 Agent 技能"]', 'dev-assistant');
-  await wait(() => document.querySelectorAll('.project-assignment-drawer .assign-row').length === 0, '项目分类与关键词必须取交集');
+  await wait(() => document.querySelectorAll('.project-assignment-inline .project-assignment-drawer .assign-row').length === 0, '项目分类与关键词必须取交集');
   await setField('input[aria-label="搜索项目 Agent 技能"]', '');
   await setField('select[aria-label="按项目技能分类筛选"]', "05-文档知识库");
-  await wait(() => document.querySelectorAll('.project-assignment-drawer .assign-row').length === 0, '只看已分配应过滤当前 Agent 未分配项，即使另一个项目 Agent 已分配此技能');
-  await dom(() => document.querySelector('.project-assignment-drawer .assigned-filter input').click());
-  await wait(() => document.querySelectorAll('.project-assignment-drawer .assign-row').length === 1, '关闭只看已分配后应显示当前分类技能');
+  await wait(() => document.querySelectorAll('.project-assignment-inline .project-assignment-drawer .assign-row').length === 0, '只看已分配应过滤当前 Agent 未分配项，即使另一个项目 Agent 已分配此技能');
+  await dom(() => document.querySelector('.project-assignment-inline .project-assignment-drawer .assigned-filter input').click());
+  await wait(() => document.querySelectorAll('.project-assignment-inline .project-assignment-drawer .assign-row').length === 1, '关闭只看已分配后应显示当前分类技能');
   await click('全选');
   await assertProjectState('claude', ['web-design', 'data-analysis']);
   await click('全不选');
@@ -580,45 +620,32 @@ try {
   assert.deepEqual(afterProjectBulk.agents.find(agent => agent.agent_id === 'codex').enabled_skills, [projectSkillKeys['data-analysis']], 'Claude 筛选批量操作不得改变本项目 Codex 分配');
   assert((await lstat(path.join(projectDir, '.codex/skills/data-analysis'))).isSymbolicLink(), 'Claude 批量取消不得清理 Codex 的真实链接');
   await setField('select[aria-label="按项目技能分类筛选"]', "(根)");
-  await wait(() => document.querySelectorAll('.project-assignment-drawer .assign-row').length === 1 && document.querySelector('.project-assignment-drawer .skill-name')?.textContent === 'dev-assistant', '项目未分类筛选未生效');
+  await wait(() => document.querySelectorAll('.project-assignment-inline .project-assignment-drawer .assign-row').length === 1 && document.querySelector('.project-assignment-inline .project-assignment-drawer .skill-name')?.textContent === 'dev-assistant', '项目未分类筛选未生效');
   await setField('select[aria-label="按项目技能分类筛选"]', '');
-  await wait(() => document.querySelectorAll('.project-assignment-drawer .assign-row').length === 3, '清空分类应恢复全部技能');
+  await wait(() => document.querySelectorAll('.project-assignment-inline .project-assignment-drawer .assign-row').length === 3, '清空分类应恢复全部技能');
   assert((await lstat(projectLink)).isSymbolicLink(), "项目筛选不应改变已部署技能");
   checks.push('工作区以项目 Agent 为入口；抽屉图标/开关、中文路径、父子分类与搜索/已分配筛选有效，批量只改当前筛选的当前 Agent，其他项目 Agent 和全局分配保持');
   await toggleProjectSkill('web-design');
   await assertProjectState('claude', []);
   assert(await lstat(projectLink).then(() => false, () => true), "项目移除后链接未清理");
-  await dom(() => [...document.querySelectorAll('.project-assignment-drawer .assign-row')].find(row => row.querySelector('.skill-name')?.textContent === 'web-design').querySelector('.skill-name').click());
+  await dom(() => [...document.querySelectorAll('.project-assignment-inline .project-assignment-drawer .assign-row')].find(row => row.querySelector('.skill-name')?.textContent === 'web-design').querySelector('.skill-name').click());
   await wait(() => !!document.querySelector('.skill-detail-drawer') && document.querySelector('.skill-detail-content')?.textContent.includes('web-design'), "项目技能详情未读取正文");
   assert.equal(await dom(() => !!document.querySelector('.project-item.selected,.project-item.active')), true, "查看详情应保留当前项目");
   await pressEscape();
-  await wait(() => !document.querySelector('.skill-detail-drawer') && !!document.querySelector('.project-assignment-drawer'), '关闭详情应返回项目分配抽屉');
-  assert(await dom(() => document.querySelector('.main').inert), '返回项目分配抽屉后背景应继续禁止交互');
-  await pressEscape();
-  await wait(() => !document.querySelector('.project-assignment-drawer') && !document.querySelector('.main').inert && document.activeElement?.getAttribute('aria-label') === '为项目 Agent Claude Code 分配技能', 'Esc 关闭后应恢复项目操作并归还分配入口焦点');
+  await wait(() => !document.querySelector('.skill-detail-drawer') && !!document.querySelector('.project-assignment-inline .project-assignment-drawer'), '关闭详情应返回唯一项目分配区');
+  assert(await dom(() => !document.querySelector('.main').inert), '关闭内嵌技能详情后工作区保持可用');
+  await closeProjectAssignment('claude');
   await openProjectAssignment('codex');
-  await dom(() => document.querySelector('.project-assignment-mask').click());
-  await wait(() => !document.querySelector('.project-assignment-drawer') && !document.querySelector('.main').inert, '项目抽屉遮罩关闭未恢复背景');
-  checks.push('项目抽屉单项开关创建/清理真实链接；详情 Esc 返回分配抽屉，再次 Esc/点击遮罩关闭并归还项目 Agent 入口焦点');
-
-  // 项目场景包：预览不写入，确认后只补齐缺失技能，不改变全局配置。
-  await click("应用场景包");
-  await click("预览变更");
-  await wait(() => !!document.querySelector(".preset-preview"), "项目场景包未生成预览");
-  const presetProjectLink = path.join(projectDir, ".claude/skills/dev-assistant");
-  assert(await lstat(presetProjectLink).then(() => false, () => true), "项目场景包干跑不应创建链接");
-  await click("确认应用");
-  await wait(() => !document.querySelector("#project-preset-title"), "项目场景包未应用并关闭");
-  assert((await lstat(presetProjectLink)).isSymbolicLink());
-  const afterPreset = await invoke("get_sync_data");
-  assert(afterPreset.config.projects[0].agents[0].enabled_skills.includes("dev-assistant"));
-  assert(!(afterPreset.config.agent_configs.claude?.enabled_skills || []).includes("dev-assistant"));
-  checks.push("场景包可应用到项目：先真实干跑、确认后落盘，全局配置保持不变");
+  await closeProjectAssignment('codex');
+  checks.push('项目单技能开关创建/清理真实链接；技能详情关闭后仍可操作，树中 Agent 保持当前分配区');
+  // 项目场景包直接在唯一分配区勾选；应用范围预览在场景包仓库单独验证。
+  const {verifyPresets} = await import('./verify-presets.mjs');
+  await verifyPresets({invoke,dom,wait,click,setField,navigation,pressEscape,cdp,checks,openAssignment,closeAssignment});
 
   // 外部项目选择变化时关闭旧目标抽屉，避免分配到错误项目。
   const secondProjectDir = path.join(root, '中文项目 空格', '第二个项目');
   await mkdir(secondProjectDir, { recursive: true });
-  await click('＋ 添加项目文件夹');
+  await click('＋ 添加项目');
   await setField('input[aria-label="项目名称"]', '第二个验证项目');
   await setField('input[aria-label="项目文件夹绝对路径"]', secondProjectDir);
   await click('添加项目');
@@ -626,7 +653,7 @@ try {
   await dom(() => [...document.querySelectorAll('.project-item')].find(item => item.querySelector('.pj-name')?.textContent === '验证项目').click());
   await openProjectAssignment('claude');
   await dom(() => [...document.querySelectorAll('.project-item')].find(item => item.querySelector('.pj-name')?.textContent === '第二个验证项目').click());
-  await wait(() => !document.querySelector('.project-assignment-drawer') && document.querySelector('.project-head h2')?.textContent === '第二个验证项目' && !document.querySelector('.main').inert, '切换项目应关闭旧分配目标并恢复背景');
+  await wait(() => !document.querySelector('.project-assignment-inline .project-assignment-drawer') && document.querySelector('.project-head h2')?.textContent === '第二个验证项目' && !document.querySelector('.main').inert, '切换项目应关闭旧分配目标并恢复背景');
   const afterProjectSwitch = await invoke('get_sync_data');
   assert.deepEqual(afterProjectSwitch.config.projects.find(project => project.name === '第二个验证项目').agents, [], '切换项目不得向新项目带入旧 Agent 或技能分配');
   assert.deepEqual(afterProjectSwitch.config.agent_configs, globalBeforeProjectBulk, '切换项目不得更改全局分配');
@@ -932,22 +959,22 @@ try {
   await dom(() => document.querySelector(".project-item")?.click());
   await capture("projects");
   await openProjectAssignment('claude');
-  await assertDrawerFit('1320×840 项目技能分配', '.project-assignment-drawer');
+  await assertProjectWorkspacePane('1320×840 项目分配');
   await capture('project-drawer', 'ui-agent');
   const projectToolbarFit = await dom(() => {
-    const body = document.querySelector('.project-assignment-drawer .drawer-body');
+    const body = document.querySelector('.project-assignment-inline .project-assignment-drawer .drawer-body');
     const toolbar = body.querySelector('.assign-toolbar');
     const top = toolbar.getBoundingClientRect().top;
     body.scrollTop = body.scrollHeight;
     return { top, maxScroll: body.scrollHeight - body.clientHeight };
   });
   await pause(100);
-  assert(await dom(top => Math.abs(document.querySelector('.project-assignment-drawer .assign-toolbar').getBoundingClientRect().top - top) <= 1, projectToolbarFit.top), '项目列表滚动时搜索、分类和批量栏应保持固定');
+  assert(await dom(top => Math.abs(document.querySelector('.project-assignment-inline .project-assignment-drawer .assign-toolbar').getBoundingClientRect().top - top) <= 1, projectToolbarFit.top), '项目列表滚动时搜索、分类和批量栏应保持固定');
   if (await dom(() => CSS.supports('appearance', 'base-select'))) {
-    await cdp('Runtime.evaluate', { expression: 'document.querySelector(".project-assignment-drawer .assign-tools select").showPicker()', userGesture: true });
-    await wait(() => document.querySelector('.project-assignment-drawer .assign-tools select').matches(':open'), '项目分类下拉未打开');
+    await cdp('Runtime.evaluate', { expression: 'document.querySelector(".project-assignment-inline .project-assignment-drawer .assign-tools select").showPicker()', userGesture: true });
+    await wait(() => document.querySelector('.project-assignment-inline .project-assignment-drawer .assign-tools select').matches(':open'), '项目分类下拉未打开');
     await pressEscape();
-    await wait(() => !!document.querySelector('.project-assignment-drawer') && !document.querySelector('.project-assignment-drawer .assign-tools select').matches(':open'), 'Esc 应只收起项目分类菜单，保留分配抽屉');
+    await wait(() => !!document.querySelector('.project-assignment-inline .project-assignment-drawer') && !document.querySelector('.project-assignment-inline .project-assignment-drawer .assign-tools select').matches(':open'), 'Esc 应只收起项目分类菜单，保留分配抽屉');
   }
   await closeProjectAssignment('claude');
   await navigation("备份与同步");
@@ -973,7 +1000,7 @@ try {
   await assertFit("1080×720 项目工作区");
   await capture("projects-1080");
   await openProjectAssignment('claude');
-  await assertDrawerFit('1080×720 项目技能分配', '.project-assignment-drawer');
+  await assertProjectWorkspacePane('1080×720 项目分配');
   await capture('project-drawer-1080', 'ui-agent');
   await closeProjectAssignment('claude');
   await navigation('设置');
@@ -982,9 +1009,9 @@ try {
   await wait(() => document.documentElement.style.zoom === '1.08', '项目大字号检查未启用');
   await navigation('工作区');
   await openProjectAssignment('claude');
-  await assertDrawerFit('1080×720 大字号项目技能分配', '.project-assignment-drawer');
+  await assertProjectWorkspacePane('1080×720 大字号项目分配');
   assert(await dom(() => {
-    const drawer = document.querySelector('.project-assignment-drawer');
+    const drawer = document.querySelector('.project-assignment-inline .project-assignment-drawer');
     const panel = drawer.getBoundingClientRect();
     const controls = [...drawer.querySelectorAll('.drawer-head,.assign-toolbar,.drawer-footer')].map(control => control.getBoundingClientRect());
     return controls.every(rect => rect.top >= panel.top - 1 && rect.bottom <= panel.bottom + 1 && rect.left >= panel.left - 1 && rect.right <= panel.right + 1);
@@ -995,7 +1022,7 @@ try {
   await click('通用');
   await click('标准');
   await wait(() => document.documentElement.style.zoom === '1' || document.documentElement.style.zoom === '', '项目字号检查未恢复标准');
-  checks.push('项目技能右侧抽屉在1320/1080窗口及大字号均完整；搜索分类与批量栏固定，下拉Esc只关闭菜单');
+  checks.push('项目与Agent只保留一个分配区；快速切换Agent可直接勾选技能/场景包，面板与筛选栏在窗口和大字号下可用');
   await navigation("备份与同步");
   await assertPageGeometry("1080×720 备份与同步", ".backups", ".primary-backup .skill-backup");
   await assertBackupLayout("1080×720", false);
@@ -1015,7 +1042,7 @@ try {
     { nav: "工作区", name: "projects", root: ".workspaces", content: ".project-panel" },
     { nav: "备份与同步", name: "backups", root: ".backups", content: ".primary-backup .skill-backup" },
     { nav: "设置", name: "settings", root: ".settings", content: ".settings-section" },
-    { nav: "场景包", name: "presets", root: ".presets", content: ".preset-grid" },
+    { nav: "场景包", name: "presets", root: ".presets-page", content: ".library-panel" },
   ];
   const captureWidePage = async (page, width, height, theme) => {
     await navigation(page.nav);

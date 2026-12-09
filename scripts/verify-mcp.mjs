@@ -366,16 +366,24 @@ try {
   assert(inv.sources.some(s=>s.kind==='user'&&s.agent_id==='mcp-fixture-two'&&s.servers.some(s=>s.name==='fixture-market')));
   checks.push('暂停后移除库定义再恢复，不残留失效分配');
 
-  // 安装失败必须保留编辑器，不保存库定义，也不改写目标 Agent。
+  const {verifyMcpResponsiveness}=await import('./verify-mcp-responsiveness.mjs');
+  await verifyMcpResponsiveness({invoke,dom,click,waitText,setField,saveEditor,selectAgent,cdp,output,root,checks,probeFixtures});
+
+  // 后台安装失败必须保留草稿，不保存库定义，也不改写目标 Agent。
   await selectAgent();await click('＋ 添加 MCP');
   await setField('#mcp-name','fixture-install-failed');
   await setField('#mcp-command','agentskillhub-nonexistent-install-fixture');
   const failedBefore=await readFile(configFile,'utf8');
   await saveEditor(true);await waitText('安装/连接验证失败');
+  assert(!await dom(()=>!!document.querySelector('.mcp-editor')));
+  await click('继续编辑');
+  await waitText('命令与参数写在一起');
   assert(await dom(()=>!!document.querySelector('.mcp-editor')));
+  assert.equal(await dom(()=>document.querySelector('#mcp-name').value),'fixture-install-failed');
   assert(!(await invoke('mcp_inventory')).servers.some(s=>s.name==='fixture-install-failed'));
   assert.equal(await readFile(configFile,'utf8'),failedBefore);
   await click('关闭编辑器');
+  await click('关闭任务');
   checks.push('安装失败保留编辑内容，不保存服务库或目标 Agent 配置');
 
   // 新弹窗完成参数、Agent 选择、保存、真实自动检测，无需去其他客户端验证握手。
@@ -386,7 +394,7 @@ try {
   await setField('#mcp-timeout','3');await click('＋ 添加');
   await setField('input[aria-label="参数 1 名称"]','MCP_FIXTURE_TOKEN');await setField('input[aria-label="参数 1 值"]','fixture-ui-private-token');
   await dom(()=>{const chip=[...document.querySelectorAll('.mcp-editor .agent-chip')].find(c=>c.textContent.includes('MCP 验证工具 · 二'));if(!chip.classList.contains('selected'))chip.click();});
-  await saveEditor(true);await applyChanges();await selectAgent();
+  await saveEditor(true);await waitText('已安装，已保存到服务库');await click('预览分配');await applyChanges();await click('关闭任务');await selectAgent();
   for(let i=0;i<120;i++){if(await dom(()=>[...document.querySelectorAll('.service-row')].some(r=>r.querySelector('h3')?.textContent.startsWith('fixture-auto-check')&&r.querySelector('.mcp-check.ok'))))break;await pause(100);}
   assert(await dom(()=>[...document.querySelectorAll('.service-row')].some(r=>r.querySelector('h3')?.textContent.startsWith('fixture-auto-check')&&r.textContent.includes('已发现 2 个工具'))),'保存后未自动完成真实检测');
   assert(!await dom(()=>document.body.innerText.includes('fixture-ui-private-token')));

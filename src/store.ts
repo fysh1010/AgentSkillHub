@@ -117,6 +117,10 @@ export const ui = reactive({
   mcpTab: "",
   /** 命令面板请求定位的 MCP 服务名 */
   mcpQuery: "",
+  /** 后台安装任务的继续编辑或分配入口。 */
+  mcpInstallationId: "",
+  presetId: "",
+  projectPresetId: "",
 });
 
 function hashForRoute(): string {

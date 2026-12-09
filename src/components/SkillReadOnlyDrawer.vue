@@ -4,8 +4,9 @@ import { formatBytes, readSkillDetail, revealPath, scanSkillSecurity } from "../
 import { toast } from "../store";
 import type { SecurityReport, SkillDetail, SkillInfo } from "../types";
 import { renderMarkdown } from "../utils/markdown";
+import SkillIcon from "./SkillIcon.vue";
 
-const props = defineProps<{ skill: SkillInfo | null; context?: string }>();
+const props = defineProps<{ skill: SkillInfo | null; context?: string; layer?: number }>();
 const emit = defineEmits<{ close: [] }>();
 const panel = ref<HTMLElement | null>(null);
 const detail = ref<SkillDetail | null>(null);
@@ -107,9 +108,10 @@ onUnmounted(() => {
 <template>
   <Teleport to="body">
     <Transition name="skill-detail">
-      <div v-if="skill" class="skill-detail-mask" @click.self="emit('close')">
+      <div v-if="skill" class="skill-detail-mask" :style="layer ? { zIndex: layer } : undefined" @click.self="emit('close')">
         <aside ref="panel" class="skill-detail-drawer" :data-skill-key="skill.key" role="dialog" aria-modal="true" aria-labelledby="skill-readonly-title" tabindex="-1">
           <header class="skill-detail-head">
+            <SkillIcon :name="skill.name" :identity="skill.key" :description="skill.description" :src="skill.icon_b64" />
             <div><span class="detail-context">{{ context ? `项目技能 · ${context}` : '技能详情' }}</span><h2 id="skill-readonly-title">{{ skill.name }}</h2><code>{{ skill.key }}</code></div>
             <button class="detail-close" type="button" aria-label="关闭技能详情" @click="emit('close')">×</button>
           </header>
@@ -135,9 +137,9 @@ onUnmounted(() => {
 
 <style scoped>
 .skill-detail-mask { position: fixed; inset: 0; z-index: 80; display: flex; justify-content: flex-end; background: rgba(15, 23, 42, .25); }
-.skill-detail-drawer { display: flex; flex-direction: column; width: min(720px, 100vw); height: 100%; min-width: 0; background: var(--panel-solid); color: var(--text); border-left: 1px solid var(--border); box-shadow: -10px 0 35px rgba(15, 23, 42, .10); outline: none; }
+.skill-detail-drawer { display: flex; flex-direction: column; width: min(900px, 90vw); height: 100%; min-width: 0; background: var(--panel-solid); color: var(--text); border-left: 1px solid var(--border); box-shadow: var(--shadow-drawer); outline: none; }
 .skill-detail-head { display: flex; align-items: flex-start; justify-content: space-between; flex-shrink: 0; gap: 14px; padding: 20px 24px 16px; border-bottom: 1px solid var(--border); }
-.skill-detail-head > div { min-width: 0; }
+.skill-detail-head > div { min-width: 0; flex: 1; }
 .detail-context { color: var(--faint); font-size: 11px; }
 .skill-detail-head h2 { margin: 5px 0; font-size: 20px; line-height: 1.4; overflow-wrap: anywhere; }
 .skill-detail-head code { color: var(--muted); font: 11px Consolas, monospace; overflow-wrap: anywhere; }

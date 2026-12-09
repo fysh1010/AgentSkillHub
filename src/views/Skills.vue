@@ -34,7 +34,7 @@ import SkillIcon from "../components/SkillIcon.vue";
 import SkillRow from "../components/SkillRow.vue";
 import CategoryPicker from "../components/CategoryPicker.vue";
 import SkillAssignments from "../components/SkillAssignments.vue";
-import { categoryLabel, ROOT_CATEGORY } from "../utils/skillCategories";
+import { categoryLabel, inSkillCategory, ROOT_CATEGORY } from "../utils/skillCategories";
 
 function stored(key: string, fallback: string): string {
   try { return localStorage.getItem(key) ?? fallback; } catch { return fallback; }
@@ -192,6 +192,17 @@ function toggleChecked(key: string) {
 function toggleAllChecked() {
   checkedKeys.value = allChecked.value ? new Set() : new Set(filtered.value.map(skill => skill.key));
 }
+const checkedSkills = computed(() => filtered.value.filter(skill => checkedKeys.value.has(skill.key)));
+const selectionTops = computed(() => [...new Set(filtered.value.map(skill => topCategory(skill.category)))]);
+function selectCategory(category: string, mode: 'all' | 'invert' | 'none', groupOnly = false) {
+  if (deleting.value || store.assigning) return;
+  const next = new Set(checkedKeys.value);
+  for (const skill of filtered.value.filter(skill => groupOnly ? (skill.category === ROOT_CATEGORY ? ROOT_CATEGORY : skill.category.split('/').slice(0, 2).join('/')) === category : inSkillCategory(skill.category, category))) {
+    if (mode === 'none' || mode === 'invert' && next.has(skill.key)) next.delete(skill.key);
+    else next.add(skill.key);
+  }
+  checkedKeys.value = next;
+}
 function finishSelection() { selecting.value = false; checkedKeys.value = new Set(); }
 function requestBulkDelete() { requestDelete(filtered.value.filter(skill => checkedKeys.value.has(skill.key))); }
 function changePage(page: number) {
@@ -267,7 +278,7 @@ const activeFilters = computed(() => {
 });
 
 function assignFiltered() {
-  openBulkAssign(`批量分配 ${filtered.value.length} 个技能`, filtered.value.map(skill => skill.key));
+  openBulkAssign(`批量分配 ${checkedSkills.value.length} 个技能`, checkedSkills.value.map(skill => skill.key));
 }
 
 // 按当前列表保存具体技能，避免分类之外的标签、收藏等筛选条件被忽略。
@@ -276,8 +287,8 @@ const presetName = ref("");
 const presetKeys = ref<string[]>([]);
 const presetSaving = ref(false);
 function openSavePreset() {
-  if (!filtered.value.length) return;
-  presetKeys.value = filtered.value.map(skill => skill.key);
+  if (!checkedSkills.value.length) return;
+  presetKeys.value = checkedSkills.value.map(skill => skill.key);
   presetName.value = activeCat.value && activeCat.value !== ROOT_CATEGORY ? `${categoryLabel(activeCat.value)}场景包` : "";
   presetOpen.value = true;
 }
@@ -742,17 +753,18 @@ function runLibraryAction(action: () => void) {
           <div class="layout-switch" role="group" aria-label="技能布局">
             <button v-for="option in layoutOptions" :key="option.id" type="button" :title="`${option.label}布局`" :aria-label="`${option.label}布局`" :aria-pressed="layout === option.id" :class="{ active: layout === option.id }" @click="layout = option.id"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path :d="option.icon" /></svg><span>{{ option.label }}</span></button>
           </div>
-          <button class="btn" type="button" :disabled="!filtered.length || presetSaving" @click="openSavePreset">存为场景包</button>
-          <button class="btn" type="button" :disabled="!filtered.length || store.assigning" @click="assignFiltered">批量分配<span class="action-count">{{ filtered.length }}</span></button>
-          <button class="btn" type="button" :class="{ active: selecting }" :aria-pressed="selecting" :disabled="deleting" @click="selecting ? finishSelection() : selecting = true">{{ selecting ? '完成选择' : '批量管理' }}</button>
+          <button class="btn" type="button" :class="{ active: selecting }" :aria-pressed="selecting" :disabled="deleting" @click="selecting ? finishSelection() : selecting = true">{{ selecting ? '完成选择' : '批量选择' }}</button>
         </div>
       </div>
 
       <div v-if="selecting" class="selection-bar" role="region" aria-label="批量管理技能">
         <label class="select-all"><input type="checkbox" :checked="allChecked" :indeterminate="checkedKeys.size > 0 && !allChecked" :disabled="deleting" @change="toggleAllChecked" /><span>全选当前筛选结果</span></label>
         <span class="selection-count" role="status">已选 {{ checkedKeys.size }} / {{ filtered.length }} 个</span>
+        <button class="btn" type="button" :disabled="deleting || store.assigning" @click="selectCategory('', 'invert')">反选当前筛选结果</button>
+        <div v-if="checkedKeys.size" class="selected-actions"><button class="btn" type="button" :disabled="presetSaving || deleting" @click="openSavePreset">存为场景包</button><button class="btn" type="button" :disabled="store.assigning || deleting" @click="assignFiltered">批量分配<span class="action-count">{{ checkedKeys.size }}</span></button></div>
         <button class="btn danger" type="button" :disabled="!checkedKeys.size || deleting || store.assigning" @click="requestBulkDelete">删除所选 {{ checkedKeys.size || '' }}</button>
       </div>
+      <div v-if="selecting" class="category-selection-controls" aria-label="一级目录批量选择"><span v-for="top in selectionTops" :key="top"><b>{{ categoryLabel(top) }}</b><button type="button" :aria-label="`全选一级目录 ${categoryLabel(top)}`" @click="selectCategory(top, 'all')">全选</button><button type="button" :aria-label="`反选一级目录 ${categoryLabel(top)}`" @click="selectCategory(top, 'invert')">反选</button></span></div>
 
         <div class="skill-groups" :data-layout="layout">
           <section v-for="group in skillGroups" :key="group.category" class="card skill-group" :data-category="group.category" :aria-label="`${categoryLabel(group.category)} 下的技能`">
@@ -762,6 +774,7 @@ function runLibraryAction(action: () => void) {
                 <span v-if="!activeCat && group.top !== ROOT_CATEGORY" class="group-top">{{ categoryLabel(group.top) }}</span>
                 <h2>{{ group.name }}</h2>
                 <span class="group-count">{{ group.skills.length }} 个技能{{ pageCount > 1 ? ' · 本页' : '' }}</span>
+                <div v-if="selecting" class="group-selection"><button type="button" :aria-label="`全选目录 ${categoryLabel(group.category)}`" @click="selectCategory(group.category, 'all', true)">全选</button><button type="button" :aria-label="`反选目录 ${categoryLabel(group.category)}`" @click="selectCategory(group.category, 'invert', true)">反选</button></div>
               </div>
               <div v-if="group.path" class="group-directory">
                 <div class="group-path"><span>目录</span><code :title="group.path">{{ group.path }}</code></div>
@@ -980,7 +993,7 @@ function runLibraryAction(action: () => void) {
         <div class="modal-head"><b id="save-preset-title">保存为场景包</b><button class="btn ghost" :disabled="presetSaving" aria-label="关闭" @click="presetOpen = false">✕</button></div>
         <div class="modal-body">
           <label class="field"><span>场景包名称</span><input v-model="presetName" class="input" placeholder="例如：日常开发" :disabled="presetSaving" @keyup.enter="saveCurrentPreset" /></label>
-          <p class="field-hint">保存当前列表中的 {{ presetKeys.length }} 个技能，之后可在「场景包」中重复分配。不会改变当前 Agent 配置。</p>
+          <p class="field-hint">仅保存已勾选的 {{ presetKeys.length }} 个技能，之后可在「场景包」中重复分配。</p>
         </div>
         <div class="modal-foot"><button class="btn" :disabled="presetSaving" @click="presetOpen = false">取消</button><button class="btn primary" :disabled="presetSaving || !presetName.trim()" @click="saveCurrentPreset">{{ presetSaving ? '保存中…' : '保存场景包' }}</button></div>
       </section>
@@ -990,6 +1003,12 @@ function runLibraryAction(action: () => void) {
 </template>
 
 <style scoped>
+.selected-actions { display: flex; flex-wrap: wrap; gap: 7px; margin-left: auto; }
+.category-selection-controls { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; }
+.category-selection-controls > span { display: flex; gap: 10px; align-items: center; padding: 7px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); font-size: 11px; }
+.category-selection-controls b { font-weight: 500; color: var(--muted); }
+.group-selection { display: flex; gap: 10px; margin-left: auto; }
+.category-selection-controls button, .group-selection button { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; font-size: 11px; cursor: pointer; }
 .agent-banner { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:7px 10px; margin:8px 0; border-left:2px solid var(--accent); background:var(--accent-soft); color:var(--muted); font-size:11.5px; }
 .agent-banner b { color:var(--text); font-weight:600; }
 .agent-banner .btn { padding:3px 8px; font-size:11px; }
