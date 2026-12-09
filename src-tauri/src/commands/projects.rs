@@ -1231,7 +1231,8 @@ mod tests {
         assignments::apply(&temp, &[change]).unwrap();
         let link = project_dir.join(".claude/skills/demo");
         assert!(link.exists());
-        std::fs::remove_dir(&link).unwrap();
+        // 模拟外部删除链接：按平台删除链接本身（Windows junction / Unix 符号链接）。
+        deploy::remove_junction(&link).unwrap();
 
         // 配置仍启用该技能，差异应报告待创建；部署后恢复链接。
         let mut next = cfg.clone();
