@@ -1,6 +1,6 @@
 [package]
 name = "agentskillhub"
-version = "2.5.0"
+version = "2.5.1"
 description = "Skills and MCP management for AI agents"
 authors = ["fysh1010"]
 license = "MIT"
@@ -42,7 +42,8 @@ debug = 0
 incremental = false
 
 [profile.release]
-opt-level = "z"
+# 以运行性能优先：扫描、解密与 JSON 序列化都在 Rust 侧，opt-level="z" 会明显拖慢这些路径。
+opt-level = 2
 lto = true
 codegen-units = 1
 panic = "abort"

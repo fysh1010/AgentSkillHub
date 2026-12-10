@@ -521,9 +521,7 @@ select { border: 1px solid var(--border); border-radius: var(--radius-sm); backg
   position: fixed;
   inset: 0;
   z-index: 100;
-  background: rgba(15, 23, 42, 0.34);
-  backdrop-filter: blur(10px) saturate(140%);
-  -webkit-backdrop-filter: blur(10px) saturate(140%);
+  background: rgba(15, 23, 42, 0.28);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -536,10 +534,8 @@ select { border: 1px solid var(--border); border-radius: var(--radius-sm); backg
   display: flex;
   flex-direction: column;
   background: var(--modal-bg);
-  backdrop-filter: blur(26px) saturate(185%);
-  -webkit-backdrop-filter: blur(26px) saturate(185%);
   border: 1px solid var(--glass-rim);
-  border-radius: 20px;
+  border-radius: var(--radius-lg);
   box-shadow: var(--shadow-modal), var(--glass-highlight);
   overflow: hidden;
 }

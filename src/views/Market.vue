@@ -1032,7 +1032,7 @@ onMounted(loadSources);
   font-weight: 500;
   cursor: pointer;
   box-shadow: var(--glass-highlight);
-  transition: all 0.16s ease;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
 }
 .source-pill:hover {
   border-color: color-mix(in srgb, var(--accent) 46%, var(--border));

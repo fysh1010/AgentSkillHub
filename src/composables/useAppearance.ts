@@ -1,7 +1,7 @@
 import { readonly, ref } from "vue";
 
 export const appearanceOptions = [
-  { id: "fluent", name: "Fluent 云母", color: "#1769d2", description: "清透蓝灰 · 细边框与悬浮层次" },
+  { id: "fluent", name: "Fluent 云母", color: "#0f6cbd", description: "清透蓝灰 · 细边框与悬浮层次" },
   { id: "material", name: "Material You", color: "#6750a4", description: "柔和紫调 · 圆润分层色面" },
   { id: "bento", name: "便当网格", color: "#426951", description: "模块卡片 · 清晰紧凑的层次" },
   { id: "glass", name: "玻璃拟态", color: "#5c54c7", description: "半透材质 · 高光与柔和光晕" },

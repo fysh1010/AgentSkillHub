@@ -217,7 +217,7 @@ function evidenceLabel(agent: MachineAgent) {
 .manager-actions { gap:9px; flex-shrink:0; }.manager-summary { gap:24px; padding:18px 0 22px; color:var(--muted); font-size:12px; }.manager-summary b { color:var(--text); font-weight:600; margin-right:4px; }
 .catalog-note { margin-left: auto; color: var(--faint); font-size: 11px; }
 .manager-tabs { display: flex; gap: 4px; background: var(--panel-2); border: 1px solid var(--border-soft); padding: 4px; border-radius: 10px; box-shadow: var(--glass-highlight); }
-.manager-tabs button { border: 1px solid transparent; border-radius: 7px; background: none; color: var(--muted); font-size: 12px; padding: 7px 12px; cursor: pointer; white-space: nowrap; transition: all 0.15s; }
+.manager-tabs button { border: 1px solid transparent; border-radius: 7px; background: none; color: var(--muted); font-size: 12px; padding: 7px 12px; cursor: pointer; white-space: nowrap; transition: background-color .14s, border-color .14s, color .14s; }
 .manager-tabs button:hover { color: var(--text); }
 .manager-tabs button.active { background: var(--nav-active-bg); color: var(--nav-active-text); border-color: var(--glass-rim); font-weight: 600; box-shadow: var(--shadow-sm); }
 .manager-tabs span { margin-left: 5px; font-size: 10.5px; color: var(--faint); }

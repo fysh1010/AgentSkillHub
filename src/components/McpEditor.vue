@@ -73,7 +73,7 @@ function save(){
 header { display: flex; gap: 12px; align-items: center; padding: 18px 26px; border-bottom: 1px solid var(--border-soft); }
 h2 { font-size: 16.5px; font-weight: 650; margin: 0; overflow-wrap: anywhere; }
 .header-actions { display: flex; gap: 14px; align-items: center; margin-left: auto; }
-.json-toggle { padding: 6px 10px; font-size: 11px; border: 1px solid var(--border); border-radius: 8px; color: var(--muted); background: var(--panel); cursor: pointer; transition: all 0.15s; }
+.json-toggle { padding: 6px 10px; font-size: 11px; border: 1px solid var(--border); border-radius: 8px; color: var(--muted); background: var(--panel); cursor: pointer; transition: background-color .14s, border-color .14s, color .14s; }
 .json-toggle:hover { color: var(--text); border-color: var(--accent); }
 .json-toggle.active { background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 40%, transparent); color: var(--accent); }
 .icon-close { background: none; border: 0; padding: 0 2px; color: var(--faint); font-size: 21px; cursor: pointer; }
@@ -87,7 +87,7 @@ textarea, #mcp-command, .pair-row input { font-family: "Cascadia Code", Consolas
 textarea { resize: vertical; line-height: 1.7; }
 .field-hint { font-size: 10.5px; color: var(--faint); line-height: 1.8; margin: 6px 0 0; }
 .transport-picker { display: flex; background: var(--panel-2); border: 1px solid var(--border-soft); padding: 3px; border-radius: 10px; width: max-content; }
-.transport-picker button { padding: 6px 14px; border: 1px solid transparent; border-radius: 7px; background: none; color: var(--muted); font-size: 12px; cursor: pointer; transition: all 0.15s; }
+.transport-picker button { padding: 6px 14px; border: 1px solid transparent; border-radius: 7px; background: none; color: var(--muted); font-size: 12px; cursor: pointer; transition: background-color .14s, border-color .14s, color .14s; }
 .transport-picker button.active { color: var(--nav-active-text); background: var(--nav-active-bg); border-color: var(--glass-rim); font-weight: 600; box-shadow: var(--shadow-sm); }
 .pair-row { display: grid; grid-template-columns: minmax(120px, 1fr) minmax(130px, 1.2fr) 18px; gap: 9px; align-items: center; margin-bottom: 8px; }
 .pair-row input { min-width: 0; font-size: 11px; }
@@ -103,7 +103,7 @@ details input { margin-top: 9px; }
 .timeout-field input { width: 155px; }
 .timeout-field span { font-size: 11.5px; color: var(--faint); }
 .agent-picker { display: flex; gap: 7px; flex-wrap: wrap; }
-.agent-picker button { display: flex; align-items: center; gap: 6px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); padding: 7px 10px; color: var(--muted); font-size: 11px; cursor: pointer; line-height: 1.2; transition: all 0.15s; }
+.agent-picker button { display: flex; align-items: center; gap: 6px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); padding: 7px 10px; color: var(--muted); font-size: 11px; cursor: pointer; line-height: 1.2; transition: background-color .14s, border-color .14s, color .14s; }
 .agent-chip.selected { background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 52%, transparent); color: var(--text); font-weight: 550; }
 .agent-picker button:disabled { opacity: 0.42; cursor: not-allowed; }
 .agent-chip.selected:disabled { opacity: 0.75; }

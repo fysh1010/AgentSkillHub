@@ -127,8 +127,8 @@ function openStat(label: string) {
 
 <style scoped>
 .dashboard { width: 100%; min-width: 0; }
-.page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 20px; }
-h1 { font-size: 26px; font-weight: 700; }
+.page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 16px; }
+h1 { font-size: 21px; font-weight: 650; letter-spacing: -.4px; }
 .sub { color: var(--muted); font-size: 12.5px; margin-top: 3px; }
 .head-actions { display: flex; gap: 8px; }
 

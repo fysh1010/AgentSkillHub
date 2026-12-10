@@ -1017,7 +1017,7 @@ function runLibraryAction(action: () => void) {
 .page-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 16px; }
 .page-heading { min-width: 0; }
 .title-line { display: flex; align-items: center; gap: 9px; }
-h1 { font-size: 24px; font-weight: 650; line-height: 1.3; letter-spacing: -0.35px; }
+h1 { font-size: 21px; font-weight: 650; line-height: 1.3; letter-spacing: -0.4px; }
 .total-count { padding: 1px 7px; border: 1px solid var(--border-soft); border-radius: 6px; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
 .library-meta { display: flex; align-items: center; gap: 8px; margin-top: 5px; color: var(--faint); font-size: 11px; }
 .library-location { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0; border: 0; background: none; color: var(--muted); font: inherit; cursor: pointer; }

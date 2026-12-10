@@ -338,8 +338,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKeydown));
   align-items: flex-start;
   justify-content: center;
   padding: 12vh 20px 20px;
-  background: rgba(15, 23, 42, 0.32);
-  backdrop-filter: blur(3px);
+  background: rgba(15, 23, 42, 0.30);
 }
 .command-panel {
   width: min(620px, 100%);

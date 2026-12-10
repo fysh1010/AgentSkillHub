@@ -6,16 +6,26 @@ import { appearanceOptions, useAppearance, type Appearance } from "../composable
 import { openMarketLink, setDefaultDeployMode, setTrayEnabled } from "../api/tauri";
 import UpdateSettings from "../components/UpdateSettings.vue";
 import pkg from "../../package.json";
-import projectLicense from "../../LICENSE?raw";
-import thirdPartyNotices from "../../THIRD_PARTY_NOTICES.md?raw";
-import dependencyLicenses from "../../THIRD_PARTY_LICENSES.txt?raw";
-import lobeLicense from "../../public/agent-icons/LICENSE.lobe-icons?raw";
-import magpieLicense from "../../public/agent-icons/LICENSE.magpie?raw";
 
-const licenseText = [projectLicense, thirdPartyNotices, lobeLicense, magpieLicense, dependencyLicenses].join("\n\n");
+// 许可证全文体积较大，仅在展开“关于”页的许可详情时按需加载，避免拖慢设置页首开。
+const licenseText = ref("");
+let licenseLoaded = false;
+async function loadLicenseText() {
+  if (licenseLoaded) return;
+  licenseLoaded = true;
+  const [project, notices, lobe, magpie, dependencies] = await Promise.all([
+    import("../../LICENSE?raw"),
+    import("../../THIRD_PARTY_NOTICES.md?raw"),
+    import("../../public/agent-icons/LICENSE.lobe-icons?raw"),
+    import("../../public/agent-icons/LICENSE.magpie?raw"),
+    import("../../THIRD_PARTY_LICENSES.txt?raw"),
+  ]);
+  licenseText.value = [project.default, notices.default, lobe.default, magpie.default, dependencies.default].join("\n\n");
+}
 const licenseOpen = ref(false);
 function toggleLicenseDetails(event: Event) {
   licenseOpen.value = (event.target as HTMLDetailsElement).open;
+  if (licenseOpen.value) void loadLicenseText();
 }
 
 const REPO_URL = "https://github.com/fysh1010/AgentSkillHub";

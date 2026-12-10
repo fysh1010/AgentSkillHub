@@ -241,8 +241,8 @@ a { font-size: 12px; color: var(--accent); }
 input, select { padding: 9px 12px; background: var(--input-bg); color: var(--text); border: 1px solid var(--border); border-radius: var(--radius-sm); width: 100%; }
 .more { margin: 20px auto; display: block; }
 .error { color: var(--red); font-size: 12px; margin: 14px 0; }
-.mask { position: fixed; inset: 0; z-index: 110; background: rgba(15, 23, 42, 0.34); backdrop-filter: blur(10px) saturate(140%); -webkit-backdrop-filter: blur(10px) saturate(140%); display: flex; align-items: center; justify-content: center; padding: 24px; }
-.dialog { background: var(--modal-bg); backdrop-filter: blur(26px) saturate(185%); -webkit-backdrop-filter: blur(26px) saturate(185%); border: 1px solid var(--glass-rim); border-radius: 20px; box-shadow: var(--shadow-modal), var(--glass-highlight); padding: 26px; width: 620px; max-width: 100%; max-height: 85vh; overflow: auto; }
+.mask { position: fixed; inset: 0; z-index: 110; background: rgba(15, 23, 42, 0.30); display: flex; align-items: center; justify-content: center; padding: 24px; }
+.dialog { background: var(--modal-bg); border: 1px solid var(--glass-rim); border-radius: var(--radius-lg); box-shadow: var(--shadow-modal), var(--glass-highlight); padding: 26px; width: 620px; max-width: 100%; max-height: 85vh; overflow: auto; }
 .dialog label { display: block; margin: 16px 0; font-size: 12px; }
 .dialog small { display: block; color: var(--muted); margin: 6px 0; line-height: 1.6; }
 .dialog input, .dialog select { margin-top: 8px; }

@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, nextTick, ref, watch } from "vue";
+import { isTauri } from "@tauri-apps/api/core";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { applyRouteFromHash, discoverMachine, discovery, loadAll, navigate, removeToast, store, toast, ui } from "./store";
 import { useUpdates } from "./composables/useUpdates";
 import { NAV_GROUPS, PAGES, SETTINGS_PAGES, type PageId } from "./navigation";
@@ -32,6 +34,12 @@ const workspaceName = computed(() => store.config?.skills_root.replace(/[\\/]+$/
 
 function openLibrarySettings() {
   ui.librarySettingsOpen = true;
+}
+
+/** 原生窗口默认隐藏；首屏数据就绪后再显示，避免白屏与布局闪动。 */
+function revealWindow() {
+  if (!isTauri()) return;
+  void getCurrentWindow().show().catch(() => { /* 浏览器预览或权限受限时忽略。 */ });
 }
 
 // ---------- 侧栏宽度拖拽 ----------
@@ -92,9 +100,14 @@ function copyToast(text: string) {
   );
 }
 
+/** 记录每个页面的滚动位置，返回时恢复，避免每次都跳回顶部。 */
+const scrollPositions = new Map<PageId, number>();
+
 function showPage(id: PageId) {
+  const el = mainEl.value;
+  if (el && id !== current.value) scrollPositions.set(current.value, el.scrollTop);
   current.value = id;
-  void nextTick(() => mainEl.value?.scrollTo({ top: 0 }));
+  void nextTick(() => mainEl.value?.scrollTo({ top: scrollPositions.get(id) ?? 0 }));
 }
 
 function nav(id: string) {
@@ -138,9 +151,14 @@ onMounted(async () => {
   applyRouteFromHash();
   if (ui.page !== current.value) showPage(ui.page);
   window.addEventListener("hashchange", applyRouteFromHash);
-  void updates.initialize();
+  // 原生窗口默认隐藏，首屏数据就绪后再显示，避免启动时的白屏和空布局闪现。
+  const revealFallback = window.setTimeout(revealWindow, 2500);
   await loadAll();
-  await discoverMachine(false);
+  revealWindow();
+  window.clearTimeout(revealFallback);
+  // 更新检查与本机扫描都不参与首屏，放到窗口显示之后异步进行。
+  void updates.initialize();
+  void discoverMachine(false);
 });
 onBeforeUnmount(() => {
   window.removeEventListener("keydown", trapModalFocus);
@@ -252,11 +270,11 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.update-banner { display:flex; align-items:center; flex-wrap:wrap; gap:8px; padding:9px 12px; margin-bottom:16px; border:1px solid var(--border); border-radius:6px; background:var(--accent-soft); font-size:12px; }
+.update-banner { display:flex; align-items:center; flex-wrap:wrap; gap:8px; padding:9px 12px; margin-bottom:16px; border:1px solid var(--border); border-radius:var(--radius-sm); background:var(--accent-soft); font-size:12px; }
 .update-banner > span { flex:1; }
 .app-shell { height:100%; display:flex; flex-direction:column; background:var(--bg); }
 .layout { display:flex; flex:1; min-height:0; position:relative; background:var(--bg); }
-.sidebar { width:var(--sidebar-width,216px); flex-shrink:0; position:relative; background:var(--sidebar-bg); color:var(--text); display:flex; flex-direction:column; min-height:0; padding:18px 10px 14px; z-index:8; }
+.sidebar { width:var(--sidebar-width,216px); flex-shrink:0; position:relative; background:var(--sidebar-bg); border-right:1px solid var(--border-soft); color:var(--text); display:flex; flex-direction:column; min-height:0; padding:16px 10px 12px; z-index:8; }
 .logo { display:flex; align-items:center; gap:9px; padding:0 10px 16px; }
 .logo-icon { width:29px; height:29px; border-radius:7px; display:grid; place-items:center; overflow:hidden; flex-shrink:0; }
 .logo-icon img { width:100%; height:100%; display:block; }
@@ -274,6 +292,7 @@ body.sidebar-resizing, body.sidebar-resizing * { cursor:col-resize !important; u
 .nav-item { position:relative; display:flex; align-items:center; gap:9px; min-height:34px; padding:6px 10px; border-radius:var(--radius-sm); border:1px solid transparent; background:transparent; color:var(--muted); font-size:12.5px; font-weight:450; cursor:pointer; transition:background-color .12s,color .12s; text-align:left; }
 .nav-item:hover { background:var(--panel-2); color:var(--text); }
 .nav-item.active { background:var(--nav-active-bg); color:var(--nav-active-text); font-weight:600; }
+.nav-item.active::before { content:""; position:absolute; left:-1px; top:8px; bottom:8px; width:3px; border-radius:3px; background:var(--accent); }
 .nav-icon { width:16px; height:16px; flex-shrink:0; }
 .nav-count { margin-left:auto; color:var(--faint); padding:0 5px; min-width:22px; text-align:center; font:10px/18px "Consolas",monospace; }
 .nav-item.active .nav-count { color:var(--nav-active-text); }
@@ -282,8 +301,8 @@ body.sidebar-resizing, body.sidebar-resizing * { cursor:col-resize !important; u
 .sidebar-utilities { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:0 10px 5px; }
 .nav-settings { width:100%; margin-top:6px; }
 .ver { margin-left:auto; color:var(--faint); font:9px "Consolas",monospace; }
-.workspace-location { display:flex; align-items:center; gap:9px; width:100%; padding:10px 8px 7px; border:0; border-top:1px solid var(--border); border-radius:0; background:none; color:var(--text); font:inherit; text-align:left; cursor:pointer; }
-.workspace-location:hover { background:var(--panel-2); }
+.workspace-location { display:flex; align-items:center; gap:9px; width:100%; margin-top:6px; padding:8px; border:1px solid var(--border-soft); border-radius:var(--radius-sm); background:var(--panel); color:var(--text); font:inherit; text-align:left; cursor:pointer; transition:background-color .12s,border-color .12s; }
+.workspace-location:hover { background:var(--panel-hover); border-color:var(--border); }
 .workspace-symbol { width:25px; height:25px; display:grid; place-items:center; border:1px solid var(--border); border-radius:5px; background:var(--panel); flex-shrink:0; }
 .workspace-symbol svg { width:14px; height:14px; color:var(--muted); }
 .workspace-label { display:flex; flex-direction:column; min-width:0; flex:1; gap:1px; }
@@ -294,9 +313,9 @@ body.sidebar-resizing, body.sidebar-resizing * { cursor:col-resize !important; u
 .dot.ok { background:var(--green); }
 .sidebar button:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
 /* 正文保留普通定位容器，页面内 fixed 弹窗仍覆盖整个窗口。 */
-.main { flex:1; min-width:0; min-height:0; overflow:auto; margin:0 10px 10px 0; padding:16px 18px 22px; position:relative; background:var(--bg-soft); border:1px solid var(--border-soft); border-radius:14px; }
-.palette-trigger { display:flex; align-items:center; gap:7px; flex-shrink:0; min-height:32px; margin:0 7px 18px; padding:5px 8px; border-radius:5px; border:1px solid var(--border); background:var(--panel); color:var(--faint); font:inherit; font-size:11px; cursor:pointer; }
-.palette-trigger:hover { border-color:var(--faint); color:var(--muted); }
+.main { flex:1; min-width:0; min-height:0; overflow:auto; overscroll-behavior:contain; scrollbar-gutter:stable; margin:0; padding:18px 22px 24px; position:relative; background:transparent; border:0; border-radius:0; }
+.palette-trigger { display:flex; align-items:center; gap:7px; flex-shrink:0; min-height:32px; margin:0 4px 16px; padding:5px 9px; border-radius:var(--radius-sm); border:1px solid var(--border); background:var(--panel); color:var(--faint); font:inherit; font-size:11.5px; cursor:pointer; transition:border-color .12s,color .12s; }
+.palette-trigger:hover { border-color:color-mix(in srgb, var(--accent) 40%, var(--border)); color:var(--muted); }
 .palette-trigger kbd { margin-left:auto; padding:0 4px; border-radius:3px; border:1px solid var(--border); background:var(--panel); color:var(--faint); font:9px/1.6 "Consolas",monospace; }
 .local-status { display:inline-flex; align-items:center; gap:6px; color:var(--faint); font-size:10px; }
 .local-status i { width:5px; height:5px; border-radius:50%; background:var(--green); }

@@ -99,7 +99,7 @@ async function apply() {
 .preview-note { color:var(--muted); margin-bottom:12px; font-size:12px; }
 .batch-mode-row { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:14px; padding:8px 12px; border-radius:var(--radius-sm); background:var(--panel-2); border:1px solid var(--border-soft); font-size:12px; color:var(--muted); }
 .batch-mode-switch { display:inline-flex; gap:2px; padding:2px; border-radius:8px; border:1px solid var(--border); background:var(--panel); }
-.batch-mode-switch button { border:1px solid transparent; border-radius:6px; background:transparent; color:var(--muted); font-size:11.5px; padding:4px 9px; cursor:pointer; transition:all 0.15s; }
+.batch-mode-switch button { border:1px solid transparent; border-radius:6px; background:transparent; color:var(--muted); font-size:11.5px; padding:4px 9px; cursor:pointer; transition:background-color .14s, border-color .14s, color .14s; }
 .batch-mode-switch button:hover:not(:disabled) { color:var(--text); }
 .batch-mode-switch button.active { background:var(--nav-active-bg); color:var(--nav-active-text); border-color:var(--glass-rim); font-weight:600; }
 .preview-error { color:var(--red); white-space:pre-wrap; }

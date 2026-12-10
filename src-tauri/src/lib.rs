@@ -89,6 +89,16 @@ pub fn run() {
                 // 托盘创建失败不应阻止应用启动；设置页仍可重新开启。
                 let _ = ensure_tray(app.handle());
             }
+            // 窗口默认隐藏，由前端首屏就绪后显示；前端异常时兜底显示，避免应用“看不见”。
+            let handle = app.handle().clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_secs(3));
+                if let Some(window) = handle.get_webview_window("main") {
+                    if !window.is_visible().unwrap_or(true) {
+                        let _ = window.show();
+                    }
+                }
+            });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

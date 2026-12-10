@@ -46,15 +46,15 @@ onBeforeUnmount(() => { disposed = true; unlisten?.(); });
 </template>
 
 <style scoped>
-.window-titlebar { height: 42px; flex-shrink: 0; display: flex; align-items: stretch; background: linear-gradient(110deg, var(--sidebar-bg), var(--bg-soft) 70%); color: var(--muted); user-select: none; }
-.titlebar-drag { display: flex; align-items: center; flex: 1; min-width: 0; gap: 10px; padding: 0 18px; font-size: 11px; }
-.titlebar-drag img { width: 19px; height: 19px; border-radius: 5px; pointer-events: none; }
+.window-titlebar { height: 38px; flex-shrink: 0; display: flex; align-items: stretch; background: var(--topbar-bg); border-bottom: 1px solid var(--border-soft); color: var(--muted); user-select: none; }
+.titlebar-drag { display: flex; align-items: center; flex: 1; min-width: 0; gap: 9px; padding: 0 16px; font-size: 11px; }
+.titlebar-drag img { width: 18px; height: 18px; border-radius: 5px; pointer-events: none; }
 .titlebar-drag b { font-size: 12px; font-weight: 600; letter-spacing: -.2px; color: var(--text); }
 .titlebar-divider { width: 1px; height: 12px; background: var(--border); margin: 0 2px; }
 .window-controls { display: flex; align-items: stretch; }
-.window-controls button { display: grid; place-items: center; width: 46px; padding: 0; border: 0; background: transparent; color: var(--muted); cursor: default; transition: background .12s, color .12s; }
+.window-controls button { display: grid; place-items: center; width: 44px; padding: 0; border: 0; background: transparent; color: var(--muted); cursor: default; transition: background .12s, color .12s; }
 .window-controls button:hover { background: var(--panel-2); color: var(--text); }
-.window-controls .window-close:hover { background: #c84040; color: #fff; }
+.window-controls .window-close:hover { background: #c42b1c; color: #fff; }
 .window-controls svg { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 1; }
 .window-controls button:focus-visible { outline: 2px solid var(--accent); outline-offset: -4px; }
 </style>
