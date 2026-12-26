@@ -1,0 +1,3361 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AgentSkillHub · 全功能原型</title>
+<style>
+  :root {
+    --bg: #f3f4f6;
+    --panel: #ffffff;
+    --panel-alt: #fbfbfc;
+    --panel-2: #f3f5f8;
+    --border: #dfe3e8;
+    --border-soft: #eceff3;
+    --text: #1b1f24;
+    --muted: #5b6470;
+    --muted-2: #98a1af;
+    --accent: #0f6cbd;
+    --accent-deep: #0b5697;
+    --accent-soft: #e9f2fd;
+    --accent-ring: #cfe3fa;
+    --ok: #107c41;
+    --ok-soft: #e9f6ef;
+    --danger: #b4233b;
+    --danger-soft: #fdecef;
+    --warn-bg: #fff8e6;
+    --warn-border: #f0d58c;
+    --warn-text: #7a5b00;
+    --radius: 10px;
+    --shadow: 0 1px 2px rgba(16, 24, 40, .04);
+    --shadow-pop: 0 12px 30px rgba(16, 24, 40, .12);
+    --mono: ui-monospace, "Cascadia Code", Consolas, "Courier New", monospace;
+  }
+
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { height: 100%; }
+
+  body {
+    margin: 0;
+    overflow: hidden;
+    background: var(--bg);
+    color: var(--text);
+    font: 14px/1.5 "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  button, input, select { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  button:focus-visible, input:focus-visible, select:focus-visible {
+    outline: 2px solid var(--accent-ring);
+    outline-offset: 1px;
+  }
+
+  .app { height: 100vh; min-width: 1100px; display: flex; flex-direction: column; }
+  .mono { font-family: var(--mono); }
+
+  /* Title bar */
+  .titlebar {
+    flex: 0 0 38px;
+    height: 38px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding-left: 14px;
+    background: var(--panel-alt);
+    border-bottom: 1px solid var(--border-soft);
+    user-select: none;
+  }
+  .tb-left { display: flex; align-items: center; gap: 9px; min-width: 0; }
+  .logo {
+    width: 11px;
+    height: 11px;
+    border-radius: 50%;
+    background: var(--accent);
+    box-shadow: 0 0 0 3px var(--accent-soft);
+    flex: 0 0 auto;
+  }
+  .tb-title { font-size: 12.5px; font-weight: 600; color: #3a4250; letter-spacing: .02em; white-space: nowrap; }
+  .tb-right { display: flex; height: 100%; flex: 0 0 auto; }
+  .win-btn {
+    width: 42px;
+    height: 100%;
+    border: 0;
+    background: transparent;
+    color: var(--muted);
+    font-size: 13px;
+    line-height: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .win-btn:hover { background: #eef1f5; }
+  .win-btn.close:hover { background: #e81123; color: #fff; }
+
+  /* Layout */
+  .layout { flex: 1; display: flex; min-height: 0; }
+
+  .sidebar {
+    width: 216px;
+    flex: 0 0 216px;
+    display: flex;
+    flex-direction: column;
+    padding: 10px 10px 0;
+    background: var(--panel-alt);
+    border-right: 1px solid var(--border-soft);
+    overflow-y: auto;
+  }
+  .nav { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+  .nav-group {
+    margin: 12px 10px 6px;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--muted-2);
+    letter-spacing: .08em;
+  }
+  .nav-item {
+    position: relative;
+    height: 34px;
+    flex: 0 0 34px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 0 10px;
+    margin-bottom: 2px;
+    border: 0;
+    border-radius: 7px;
+    background: transparent;
+    color: #3f4756;
+    font-size: 13px;
+    text-align: left;
+    transition: background .12s ease, color .12s ease;
+  }
+  .nav-item:hover { background: #f1f4f8; }
+  .nav-item.active { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+  .nav-item.active::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 7px;
+    bottom: 7px;
+    width: 3px;
+    border-radius: 2px;
+    background: var(--accent);
+  }
+  .nav-count { margin-left: auto; font-size: 11px; font-weight: 500; color: var(--muted-2); }
+  .nav-item.active .nav-count { color: var(--accent); opacity: .8; }
+  .sidebar-note {
+    margin: auto 8px 12px;
+    padding-top: 10px;
+    border-top: 1px solid var(--border-soft);
+    font-size: 11px;
+    line-height: 1.7;
+    color: var(--muted-2);
+  }
+
+  /* Main */
+  .main { position: relative; flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  .content { flex: 1; overflow-y: auto; padding: 18px 22px 84px; }
+  .view { display: none; }
+  .view.active { display: block; }
+
+  .page-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 16px;
+    margin-bottom: 14px;
+  }
+  .page-title {
+    margin: 0;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 21px;
+    font-weight: 650;
+    letter-spacing: -.01em;
+  }
+  .title-count {
+    padding: 1px 7px;
+    border: 1px solid var(--accent-ring);
+    border-radius: 6px;
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .page-sub { margin: 3px 0 0; font-size: 12px; color: var(--muted); }
+  .page-actions { flex: 0 0 auto; display: flex; gap: 8px; margin-top: 2px; }
+
+  /* Buttons */
+  .btn {
+    height: 30px;
+    padding: 0 12px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    background: #fff;
+    color: #2f3742;
+    font-size: 12.5px;
+    white-space: nowrap;
+    transition: background .12s, border-color .12s, color .12s;
+  }
+  .btn:hover { background: #f5f7fa; border-color: #cfd6df; }
+  .btn:active { background: #eef1f5; }
+  .btn-primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+  .btn-primary:hover:not(:disabled) { background: var(--accent-deep); border-color: var(--accent-deep); }
+  .btn-primary:active { background: #0a4c85; }
+  .btn-primary:disabled { background: #a9c6e4; border-color: #a9c6e4; cursor: not-allowed; }
+  .btn-ghost { border-color: transparent; background: transparent; color: var(--muted); }
+  .btn-ghost:hover { background: #f1f4f8; border-color: transparent; color: var(--text); }
+  .btn-danger { border-color: #efc6cf; color: var(--danger); background: #fff; }
+  .btn-danger:hover { background: var(--danger-soft); border-color: #e3a9b5; }
+  .btn-sm { height: 26px; padding: 0 9px; font-size: 11.5px; }
+  .link-btn {
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--accent);
+    font-size: 12px;
+  }
+  .link-btn:hover { text-decoration: underline; }
+  .link-danger { color: var(--danger); }
+
+  /* Cards */
+  .card {
+    padding: 16px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+  }
+  .card-title { margin: 0 0 6px; font-size: 14px; font-weight: 650; }
+  .card-sub { margin: 0 0 10px; font-size: 11.5px; color: var(--muted); }
+  .section-card { margin-top: 14px; }
+  .card-head-row { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
+  .card-head-row .card-title { margin-bottom: 0; }
+  .card-hint { font-size: 11px; color: var(--muted-2); }
+
+  /* Toolbar, search, chips */
+  .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
+  .toolbar-spacer { flex: 1 1 auto; }
+  .search { position: relative; width: 224px; flex: 0 1 224px; }
+  .search::before {
+    content: "";
+    position: absolute;
+    left: 10px;
+    top: 50%;
+    width: 9px;
+    height: 9px;
+    margin-top: -6px;
+    border: 1.5px solid var(--muted-2);
+    border-radius: 50%;
+    pointer-events: none;
+  }
+  .search::after {
+    content: "";
+    position: absolute;
+    left: 19px;
+    top: 50%;
+    width: 5px;
+    height: 1.5px;
+    margin-top: 2px;
+    background: var(--muted-2);
+    transform: rotate(45deg);
+    transform-origin: left center;
+    pointer-events: none;
+  }
+  .search input {
+    width: 100%;
+    height: 30px;
+    padding: 0 10px 0 30px;
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    background: #fff;
+    font-size: 12.5px;
+    outline: none;
+  }
+  .search input::placeholder { color: var(--muted-2); }
+  .search input:focus { border-color: var(--accent-ring); box-shadow: 0 0 0 3px rgba(15, 108, 189, .10); }
+  .select {
+    height: 30px;
+    padding: 0 8px;
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    background: #fff;
+    color: #3f4756;
+    font-size: 12px;
+    outline: none;
+  }
+  .select:focus { border-color: var(--accent-ring); }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chip {
+    height: 27px;
+    padding: 0 10px;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    background: #fff;
+    color: #46505e;
+    font-size: 12px;
+    transition: background .12s, border-color .12s, color .12s;
+  }
+  .chip .n { font-size: 11px; color: var(--muted-2); }
+  .chip:hover { background: #f6f8fb; border-color: #cfd6df; }
+  .chip.active { background: var(--accent-soft); border-color: var(--accent-ring); color: var(--accent); font-weight: 600; }
+  .chip.active .n { color: var(--accent); opacity: .75; }
+
+  /* Badges and dots */
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 8px;
+    border-radius: 6px;
+    font-size: 11px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .badge.ok { background: var(--ok-soft); color: var(--ok); }
+  .badge.warn { background: var(--warn-bg); color: var(--warn-text); }
+  .badge.new { background: #f1f3f6; color: var(--muted); }
+  .badge.info { background: var(--accent-soft); color: var(--accent); }
+  .badge.muted { background: #f1f3f6; color: var(--muted); }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: #9aa3af; flex: 0 0 auto; display: inline-block; }
+  .dot.ok { background: var(--ok); }
+  .dot.diff { background: #d99a00; }
+  .dot.new { background: #9aa3af; }
+
+  /* Tables */
+  .list-card { padding: 0; overflow: hidden; }
+  .table-wrap { width: 100%; overflow: hidden; }
+  .data-table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+  .data-table th {
+    padding: 9px 10px;
+    border-bottom: 1px solid var(--border-soft);
+    background: #fcfcfd;
+    color: var(--muted-2);
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: .03em;
+    text-align: left;
+    white-space: nowrap;
+  }
+  .data-table td {
+    padding: 8px 10px;
+    overflow: hidden;
+    border-bottom: 1px solid #f2f4f7;
+    font-size: 12px;
+    text-overflow: ellipsis;
+    vertical-align: middle;
+    white-space: nowrap;
+  }
+  .data-table tbody tr:last-child td { border-bottom: 0; }
+  .data-table tbody tr:hover { background: #fafcff; }
+  .data-table .num { text-align: right; }
+  .data-table .center { text-align: center; }
+  .empty { padding: 26px 10px !important; text-align: center; color: var(--muted-2); font-size: 12.5px; }
+  .list-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 9px 12px;
+    border-top: 1px solid var(--border-soft);
+    background: #fcfcfd;
+    color: var(--muted);
+    font-size: 11.5px;
+  }
+  .list-foot b { color: var(--text); font-weight: 600; }
+  .list-foot .muted { color: var(--muted-2); }
+
+  /* Switches */
+  .switch { position: relative; display: inline-block; width: 34px; height: 19px; flex: 0 0 auto; vertical-align: middle; }
+  .switch input { position: absolute; opacity: 0; width: 0; height: 0; }
+  .switch .slider {
+    position: absolute;
+    inset: 0;
+    border-radius: 999px;
+    background: #c9ced6;
+    transition: background .15s ease;
+  }
+  .switch .slider::before {
+    content: "";
+    position: absolute;
+    left: 2px;
+    top: 2px;
+    width: 15px;
+    height: 15px;
+    border-radius: 50%;
+    background: #fff;
+    box-shadow: 0 1px 2px rgba(16, 24, 40, .25);
+    transition: transform .15s ease;
+  }
+  .switch input:checked + .slider { background: var(--accent); }
+  .switch input:checked + .slider::before { transform: translateX(15px); }
+  .switch input:focus-visible + .slider { outline: 2px solid var(--accent-ring); outline-offset: 1px; }
+  /* Overview */
+  .diagram-card { padding: 12px 14px 8px; }
+  .diagram-svg { display: block; width: 100%; height: auto; }
+  .diagram-legend { display: flex; gap: 18px; padding: 4px 4px 2px; color: var(--muted-2); font-size: 11px; }
+  .diagram-legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .lg-line { display: inline-block; width: 20px; height: 0; border-top: 1.5px solid var(--accent); }
+  .lg-dash { display: inline-block; width: 20px; height: 0; border-top: 1.5px dashed #aeb6c2; }
+  .dg-title { font-size: 15px; font-weight: 650; fill: #1b1f24; }
+  .dg-sub { font-size: 11.5px; fill: #5b6470; }
+  .dg-tiny { font-size: 10.5px; fill: #98a1af; }
+  .dg-label { font-size: 11px; font-weight: 600; fill: #0f6cbd; }
+  .dg-removed { font-size: 11.5px; font-weight: 600; fill: #8a93a0; }
+  .dg-removed-sub { font-size: 10px; fill: #a3abb7; }
+  .dg-box { fill: #ffffff; stroke: #dfe3e8; stroke-width: 1.2; }
+  .dg-box-accent { fill: #f7fbff; stroke: #cfe3fa; stroke-width: 1.2; }
+  .dg-box-muted { fill: #fbfcfd; stroke: #c9ced6; stroke-width: 1.2; stroke-dasharray: 5 4; }
+  .cols-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+  .resp-list { margin: 0; padding: 0; list-style: none; }
+  .resp-list li {
+    position: relative;
+    padding: 6px 0 6px 16px;
+    border-bottom: 1px dashed var(--border-soft);
+    font-size: 12.5px;
+    line-height: 1.55;
+    color: #3f4756;
+  }
+  .resp-list li:last-child { border-bottom: 0; }
+  .resp-list li::before {
+    content: "";
+    position: absolute;
+    left: 2px;
+    top: 13px;
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: var(--accent);
+    opacity: .55;
+  }
+  .law-row {
+    display: grid;
+    grid-template-columns: 30px 132px 1fr;
+    gap: 12px;
+    align-items: start;
+    padding: 10px 0;
+    border-bottom: 1px dashed var(--border-soft);
+    font-size: 12.5px;
+  }
+  .law-row:last-child { border-bottom: 0; padding-bottom: 2px; }
+  .law-no {
+    width: 24px;
+    height: 24px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 6px;
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-size: 11px;
+    font-weight: 700;
+  }
+  .law-name { padding-top: 2px; font-weight: 600; }
+  .law-text { padding-top: 2px; color: var(--muted); line-height: 1.6; }
+  .overview-actions { display: flex; align-items: center; gap: 12px; margin-top: 14px; }
+  .overview-actions .hint { color: var(--muted-2); font-size: 11.5px; }
+
+  /* Dashboard */
+  .stat-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+  .stat-card { padding: 13px 15px; }
+  .stat-label { color: var(--muted); font-size: 11.5px; }
+  .stat-value { margin: 3px 0 1px; font-size: 26px; font-weight: 650; letter-spacing: -.02em; }
+  .stat-meta { color: var(--muted-2); font-size: 11px; }
+  .stat-meta b { color: var(--muted); font-weight: 600; }
+  .dash-grid { display: grid; grid-template-columns: 1.12fr .88fr; gap: 14px; align-items: start; }
+  .dash-col { display: grid; gap: 14px; min-width: 0; }
+  .dash-col .section-card { margin-top: 0; }
+  .pending-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 88px auto;
+    gap: 10px;
+    align-items: center;
+    padding: 9px 0;
+    border-bottom: 1px dashed var(--border-soft);
+  }
+  .pending-row:last-child { border-bottom: 0; padding-bottom: 1px; }
+  .pending-main { min-width: 0; }
+  .pending-main b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; font-weight: 600; }
+  .pending-main span { color: var(--muted-2); font-size: 11px; }
+  .delta { display: flex; gap: 6px; font-size: 11.5px; font-weight: 600; }
+  .delta .plus { color: var(--ok); }
+  .delta .minus { color: var(--danger); }
+  .health-row {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    padding: 9px 0;
+    border-bottom: 1px dashed var(--border-soft);
+    font-size: 12.5px;
+  }
+  .health-row:last-child { border-bottom: 0; padding-bottom: 1px; }
+  .health-row .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+  .health-row .count { color: var(--muted); font-size: 11.5px; }
+  .health-row .state { width: 46px; text-align: right; color: var(--muted-2); font-size: 11px; }
+  .change-line { display: grid; grid-template-columns: 74px 1fr; gap: 10px; padding: 8px 0; border-bottom: 1px dashed var(--border-soft); font-size: 12px; line-height: 1.55; }
+  .change-line:last-child { border-bottom: 0; padding-bottom: 1px; }
+  .change-line time { color: var(--muted-2); font-size: 11px; }
+  .change-line span { color: #46505e; }
+
+  /* Library */
+  .context-banner {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    margin-bottom: 12px;
+    padding: 8px 10px 8px 12px;
+    border: 1px solid var(--accent-ring);
+    border-radius: 8px;
+    background: #f4f9ff;
+    color: #24557f;
+    font-size: 12px;
+  }
+  .context-banner .ctx-icon {
+    width: 18px;
+    height: 18px;
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 50%;
+    background: var(--accent);
+    color: #fff;
+    font-size: 11px;
+    font-weight: 700;
+  }
+  .context-banner .ctx-text { flex: 1; min-width: 0; }
+  .context-banner .icon-btn { width: 24px; height: 24px; font-size: 16px; }
+  .library-grid { display: grid; grid-template-columns: 168px minmax(0, 1fr) 252px; gap: 12px; align-items: start; }
+  .tree { padding: 10px 8px; }
+  .tree-head { display: flex; align-items: center; justify-content: space-between; padding: 2px 8px 8px; color: var(--muted-2); font-size: 11px; font-weight: 600; letter-spacing: .05em; }
+  .tree-row { display: flex; align-items: center; }
+  .tree-caret {
+    width: 20px;
+    height: 28px;
+    flex: 0 0 20px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--muted-2);
+    font-size: 10px;
+    line-height: 1;
+    text-align: center;
+  }
+  .tree-caret:hover { color: var(--text); }
+  .tree-caret .arrow { display: inline-block; transition: transform .15s ease; }
+  .tree-group.open > .tree-row .tree-caret .arrow { transform: rotate(90deg); }
+  .tree-item {
+    height: 30px;
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 0 8px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: #46505e;
+    font-size: 12px;
+    text-align: left;
+  }
+  .tree-item:hover { background: #f1f4f8; }
+  .tree-item.active { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+  .tree-item .n { margin-left: auto; color: var(--muted-2); font-size: 10.5px; font-weight: 500; }
+  .tree-item.active .n { color: var(--accent); opacity: .8; }
+  .tree-sub { display: none; padding-left: 18px; }
+  .tree-group.open > .tree-sub { display: block; }
+  .tree-sub .tree-item { height: 27px; font-size: 11.5px; padding-left: 12px; }
+  .tree-sep { height: 1px; margin: 6px 6px; background: var(--border-soft); }
+  .library-table-wrap { max-height: calc(100vh - 282px); overflow: auto; }
+  .skill-table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+  .skill-table th {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    padding: 9px 10px;
+    border-bottom: 1px solid var(--border-soft);
+    background: #fcfcfd;
+    color: var(--muted-2);
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: .03em;
+    text-align: left;
+    white-space: nowrap;
+  }
+  .skill-table td {
+    padding: 7px 10px;
+    overflow: hidden;
+    border-bottom: 1px solid #f2f4f7;
+    font-size: 12.5px;
+    text-overflow: ellipsis;
+    vertical-align: middle;
+    white-space: nowrap;
+  }
+  .skill-table tbody tr[data-id] { cursor: pointer; }
+  .skill-table tbody tr:last-child td { border-bottom: 0; }
+  .skill-table tbody tr:hover { background: #fafcff; }
+  .skill-table .c-check { text-align: center; }
+  .row-check, .head-check, .target-check {
+    width: 14px;
+    height: 14px;
+    margin: 0;
+    accent-color: var(--accent);
+    cursor: pointer;
+  }
+  .skill-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 560; font-size: 12.5px; }
+  .skill-desc { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted-2); font-size: 10.5px; margin-top: 1px; }
+  .folder {
+    display: inline-block;
+    max-width: 100%;
+    padding: 1px 6px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    border: 1px solid #e6eaf0;
+    border-radius: 5px;
+    background: #f3f5f8;
+    color: #4b5563;
+    font-family: var(--mono);
+    font-size: 10.5px;
+  }
+  .tags { display: flex; gap: 4px; overflow: hidden; }
+  .tag {
+    flex: 0 0 auto;
+    padding: 1px 6px;
+    border-radius: 5px;
+    background: #f4f6f9;
+    color: #6b7482;
+    font-size: 10.5px;
+  }
+  .c-ref { text-align: right; color: var(--muted); font-size: 11.5px; white-space: nowrap; }
+  .c-ref b { color: var(--text); font-weight: 600; }
+  .c-ref .zero { color: var(--muted-2); }
+  .c-time { color: var(--muted-2); font-size: 11px; }
+  .drawer { position: sticky; top: 0; padding: 14px; min-height: 210px; }
+  .drawer-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 178px; padding: 18px 12px; text-align: center; color: var(--muted-2); font-size: 11.5px; line-height: 1.7; }
+  .drawer-empty .glyph { width: 34px; height: 34px; display: flex; align-items: center; justify-content: center; margin-bottom: 8px; border: 1px dashed #cfd6df; border-radius: 8px; color: #aeb6c2; font-size: 17px; }
+  .drawer-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 6px; }
+  .drawer-name { margin: 0; font-size: 14.5px; font-weight: 650; line-height: 1.35; word-break: break-all; }
+  .drawer-path { margin: 4px 0 9px; color: var(--muted-2); font-family: var(--mono); font-size: 10.5px; word-break: break-all; }
+  .drawer-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 10px; }
+  .drawer-desc { margin: 0 0 11px; color: #46505e; font-size: 11.5px; line-height: 1.65; }
+  .kv { display: grid; grid-template-columns: 58px 1fr; gap: 5px 8px; padding: 9px 0; border-top: 1px solid var(--border-soft); border-bottom: 1px solid var(--border-soft); font-size: 11px; }
+  .kv dt { color: var(--muted-2); }
+  .kv dd { margin: 0; color: #3f4756; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .drawer-section-title { margin: 11px 0 6px; color: var(--muted-2); font-size: 10.5px; font-weight: 600; letter-spacing: .05em; }
+  .ref-list { margin: 0; padding: 0; list-style: none; }
+  .ref-item { display: flex; align-items: center; gap: 6px; padding: 5px 0; border-bottom: 1px dashed var(--border-soft); font-size: 11.5px; }
+  .ref-item:last-child { border-bottom: 0; }
+  .ref-item .scope { flex: 0 0 auto; padding: 0 5px; border-radius: 4px; background: #f1f3f6; color: var(--muted-2); font-size: 10px; }
+  .ref-item .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ref-empty { padding: 5px 0; color: var(--muted-2); font-size: 11px; }
+  .drawer-actions { display: flex; gap: 6px; margin-top: 12px; }
+  .drawer-actions .btn { flex: 1; padding: 0 6px; font-size: 11.5px; }
+  .bulkbar {
+    position: absolute;
+    left: 22px;
+    right: 22px;
+    bottom: 16px;
+    z-index: 30;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 12px;
+    background: #fff;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    box-shadow: var(--shadow-pop);
+    opacity: 0;
+    transform: translateY(8px);
+    pointer-events: none;
+    transition: opacity .16s ease, transform .16s ease;
+  }
+  .bulkbar.show { opacity: 1; transform: translateY(0); pointer-events: auto; }
+  .bulk-info { display: flex; align-items: baseline; gap: 10px; font-size: 12.5px; }
+  .bulk-info b { font-size: 13px; font-weight: 650; }
+  .bulk-info .muted { color: var(--muted-2); font-size: 11.5px; }
+  .bulk-actions { display: flex; align-items: center; gap: 8px; }
+  /* Agents */
+  .split { display: grid; grid-template-columns: 224px minmax(0, 1fr); gap: 12px; align-items: start; }
+  .agent-list { padding: 8px; }
+  .agent-list-head { padding: 4px 8px 8px; color: var(--muted-2); font-size: 11px; font-weight: 600; letter-spacing: .05em; }
+  .agent-item {
+    width: 100%;
+    display: block;
+    padding: 9px 10px;
+    margin-bottom: 4px;
+    border: 1px solid transparent;
+    border-radius: 8px;
+    background: transparent;
+    text-align: left;
+    transition: background .12s, border-color .12s;
+  }
+  .agent-item:hover { background: #f5f8fb; }
+  .agent-item.active { background: var(--accent-soft); border-color: var(--accent-ring); }
+  .agent-item-top { display: flex; align-items: center; gap: 7px; }
+  .agent-item-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; font-weight: 600; color: #2f3742; }
+  .agent-item.active .agent-item-name { color: var(--accent); }
+  .agent-item-meta { display: flex; align-items: center; gap: 6px; margin-top: 3px; padding-left: 14px; color: var(--muted-2); font-size: 10.5px; }
+  .agent-item-meta .sep { width: 2px; height: 2px; border-radius: 50%; background: #c3c9d2; }
+  .agent-detail { min-height: 520px; }
+  .detail-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; }
+  .detail-title-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .detail-title { margin: 0; font-size: 17px; font-weight: 650; letter-spacing: -.01em; }
+  .detail-path { margin: 3px 0 0; color: var(--muted-2); font-family: var(--mono); font-size: 11px; }
+  .detail-meta { margin-top: 4px; color: var(--muted); font-size: 11.5px; }
+  .detail-actions { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; flex: 0 0 auto; }
+  .tabs { display: flex; gap: 2px; margin-top: 14px; border-bottom: 1px solid var(--border-soft); }
+  .tab {
+    position: relative;
+    height: 34px;
+    padding: 0 12px;
+    border: 0;
+    background: transparent;
+    color: var(--muted);
+    font-size: 12.5px;
+  }
+  .tab:hover { color: var(--text); }
+  .tab.active { color: var(--accent); font-weight: 600; }
+  .tab.active::after { content: ""; position: absolute; left: 8px; right: 8px; bottom: -1px; height: 2px; border-radius: 1px; background: var(--accent); }
+  .panel { padding-top: 12px; }
+  .inline-hint {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 10px;
+    padding: 8px 10px;
+    border: 1px solid var(--border-soft);
+    border-radius: 7px;
+    background: #f8fafc;
+    color: var(--muted);
+    font-size: 11.5px;
+  }
+  .inline-hint .link-btn { flex: 0 0 auto; }
+  .inline-hint.warn { border-color: var(--warn-border); background: var(--warn-bg); color: var(--warn-text); }
+  .table-actions { display: flex; align-items: center; gap: 8px; }
+  .mcp-mini { display: flex; align-items: center; gap: 8px; padding: 10px 0; border-bottom: 1px dashed var(--border-soft); font-size: 12px; }
+  .mcp-mini:last-child { border-bottom: 0; }
+  .mcp-mini .m-name { flex: 1; min-width: 0; font-weight: 600; }
+  .mcp-mini .m-transport { color: var(--muted-2); font-family: var(--mono); font-size: 10.5px; }
+  .mcp-mini .m-tools { width: 58px; color: var(--muted); font-size: 11px; }
+  .diff-group { margin-bottom: 10px; overflow: hidden; border: 1px solid var(--border); border-radius: 8px; }
+  .diff-head { display: flex; align-items: center; gap: 8px; padding: 8px 11px; background: #fafbfd; border-bottom: 1px solid var(--border-soft); }
+  .diff-head .d-name { flex: 1; font-size: 12px; font-weight: 600; }
+  .diff-head .d-count { font-size: 11px; font-weight: 600; }
+  .diff-head.add .d-count { color: var(--ok); }
+  .diff-head.update .d-count { color: var(--warn-text); }
+  .diff-head.remove .d-count { color: var(--danger); }
+  .diff-body { padding: 3px 11px; }
+  .diff-line { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px dashed var(--border-soft); font-size: 11.5px; }
+  .diff-line:last-child { border-bottom: 0; }
+  .diff-line .badge { min-width: 43px; justify-content: center; }
+  .diff-line .path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .diff-empty { padding: 7px 0; color: var(--muted-2); font-size: 11.5px; }
+
+  /* Projects */
+  .project-grid { display: grid; grid-template-columns: 164px 206px minmax(0, 1fr); gap: 12px; align-items: start; }
+  .project-list { padding: 8px; }
+  .project-list-head { display: flex; align-items: center; justify-content: space-between; padding: 4px 8px 8px; color: var(--muted-2); font-size: 11px; font-weight: 600; letter-spacing: .05em; }
+  .project-item {
+    width: 100%;
+    display: block;
+    padding: 9px 10px;
+    margin-bottom: 4px;
+    border: 1px solid transparent;
+    border-radius: 8px;
+    background: transparent;
+    text-align: left;
+  }
+  .project-item:hover { background: #f5f8fb; }
+  .project-item.active { background: var(--accent-soft); border-color: var(--accent-ring); }
+  .project-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #2f3742; font-size: 12.5px; font-weight: 600; }
+  .project-item.active .project-name { color: var(--accent); }
+  .project-meta { display: block; margin-top: 2px; color: var(--muted-2); font-size: 10.5px; }
+  .project-agents { padding: 8px; }
+  .project-agents-head { padding: 4px 8px 8px; border-bottom: 1px solid var(--border-soft); margin-bottom: 5px; }
+  .project-agents-head b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; }
+  .project-agents-head span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted-2); font-family: var(--mono); font-size: 10px; margin-top: 2px; }
+  .pagent {
+    width: 100%;
+    display: block;
+    padding: 8px 9px;
+    margin-bottom: 3px;
+    border: 1px solid transparent;
+    border-radius: 7px;
+    background: transparent;
+    text-align: left;
+  }
+  .pagent:hover { background: #f5f8fb; }
+  .pagent.active { background: var(--accent-soft); border-color: var(--accent-ring); }
+  .pagent-top { display: flex; align-items: center; gap: 6px; }
+  .pagent-top .dot { width: 6px; height: 6px; }
+  .pagent-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 600; }
+  .pagent.active .pagent-name { color: var(--accent); }
+  .pagent-meta { display: block; margin-top: 2px; padding-left: 12px; color: var(--muted-2); font-size: 10.5px; }
+  .project-detail { min-height: 520px; }
+  .meta-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 12px; }
+  .meta-cell { padding: 9px 11px; border: 1px solid var(--border-soft); border-radius: 8px; background: #fcfcfd; min-width: 0; }
+  .meta-cell .k { color: var(--muted-2); font-size: 10.5px; }
+  .meta-cell .v { margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 600; }
+  .meta-cell .v.mono { font-family: var(--mono); font-size: 11px; font-weight: 500; }
+  .subcard { padding: 12px; border: 1px solid var(--border); border-radius: 8px; }
+  .subcard-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; margin-bottom: 3px; }
+  .subcard-title { margin: 0; font-size: 12.5px; font-weight: 650; }
+  .subcard-sub { margin: 0 0 8px; color: var(--muted-2); font-size: 11px; }
+  .dist-row { display: grid; grid-template-columns: 68px 1fr 28px; gap: 8px; align-items: center; padding: 4px 0; font-size: 11.5px; }
+  .dist-label { color: var(--muted); font-family: var(--mono); font-size: 10.5px; }
+  .dist-bar { height: 6px; overflow: hidden; border-radius: 3px; background: #eef1f5; }
+  .dist-bar i { display: block; height: 100%; border-radius: 3px; background: var(--accent); opacity: .68; }
+  .dist-num { text-align: right; color: var(--muted); font-size: 11px; }
+  .settings-stack { display: grid; gap: 10px; }
+  .setting-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 0; border-bottom: 1px dashed var(--border-soft); font-size: 12.5px; }
+  .setting-row:last-child { border-bottom: 0; }
+  .setting-row .label b { display: block; font-size: 12.5px; font-weight: 600; }
+  .setting-row .label span { display: block; color: var(--muted-2); font-size: 11px; margin-top: 1px; }
+  .seg { display: inline-flex; gap: 2px; padding: 3px; border-radius: 8px; background: var(--panel-2); }
+  .seg button { height: 26px; padding: 0 11px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); font-size: 11.5px; }
+  .seg button:hover { color: var(--text); }
+  .seg button.active { background: #fff; color: var(--accent); font-weight: 600; box-shadow: 0 1px 2px rgba(16, 24, 40, .08); }
+
+  /* Market */
+  .market-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+  .market-card { display: flex; flex-direction: column; gap: 8px; padding: 14px; }
+  .market-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+  .market-name { margin: 0; font-size: 13.5px; font-weight: 650; word-break: break-all; }
+  .market-meta { color: var(--muted-2); font-size: 11px; }
+  .market-desc { margin: 0; color: var(--muted); font-size: 11.5px; line-height: 1.6; flex: 1; }
+  .market-tags { display: flex; flex-wrap: wrap; gap: 4px; }
+  .market-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-top: 2px; }
+  .market-installs { color: var(--muted-2); font-size: 10.5px; }
+
+  /* MCP page */
+  .mcp-name { display: flex; align-items: center; gap: 7px; font-weight: 600; }
+  .transport { padding: 1px 6px; border-radius: 5px; background: #f1f3f6; color: #5b6470; font-family: var(--mono); font-size: 10px; }
+  .row-actions { display: flex; gap: 10px; justify-content: flex-end; }
+  .status-text { font-size: 11.5px; font-weight: 600; }
+  .status-text.ok { color: var(--ok); }
+  .status-text.warn { color: var(--warn-text); }
+  .status-text.off { color: var(--muted-2); }
+
+  /* Backup */
+  .repo-box { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+  .repo-main { min-width: 0; }
+  .repo-path { margin: 2px 0 6px; color: #3f4756; font-family: var(--mono); font-size: 12px; word-break: break-all; }
+  .repo-meta { display: flex; flex-wrap: wrap; gap: 14px; color: var(--muted-2); font-size: 11px; }
+  .repo-meta b { color: var(--muted); font-weight: 600; }
+  .repo-actions { flex: 0 0 auto; display: flex; gap: 8px; }
+  .backup-row { display: grid; grid-template-columns: 122px 1fr 78px 66px auto; gap: 10px; align-items: center; padding: 10px 0; border-bottom: 1px dashed var(--border-soft); font-size: 12px; }
+  .backup-row:last-child { border-bottom: 0; }
+  .backup-row .time { color: var(--muted); font-family: var(--mono); font-size: 10.5px; }
+  .backup-row .size { color: var(--muted-2); font-size: 11px; }
+  .backup-row .type { color: var(--muted); font-size: 11px; }
+
+  /* Settings */
+  .settings-grid { display: grid; grid-template-columns: 1.05fr .95fr; gap: 14px; align-items: start; }
+  .settings-col { display: grid; gap: 14px; min-width: 0; }
+  .theme-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; }
+  .theme-card {
+    position: relative;
+    padding: 8px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: #fff;
+    text-align: left;
+    transition: border-color .12s, box-shadow .12s;
+  }
+  .theme-card:hover { border-color: #cfd6df; }
+  .theme-card.selected { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+  .theme-preview { position: relative; display: block; height: 58px; overflow: hidden; border: 1px solid var(--border-soft); border-radius: 6px; }
+  .theme-preview i { position: absolute; display: block; border-radius: 4px; }
+  .tp-fluent { background: linear-gradient(135deg, #eef3f8, #dbe5f0); }
+  .tp-fluent i:nth-child(1) { left: 9px; top: 9px; width: 34px; height: 7px; background: #0f6cbd; opacity: .8; }
+  .tp-fluent i:nth-child(2) { left: 9px; top: 21px; width: 58px; height: 4px; background: #9fb1c5; }
+  .tp-fluent i:nth-child(3) { right: 9px; top: 9px; width: 26px; height: 34px; background: #fff; box-shadow: 0 2px 6px rgba(16,24,40,.12); }
+  .tp-material { background: linear-gradient(135deg, #f2ebff, #ffe9f0); }
+  .tp-material i:nth-child(1) { left: 9px; top: 9px; width: 30px; height: 30px; border-radius: 50%; background: #7c4dff; opacity: .7; }
+  .tp-material i:nth-child(2) { left: 44px; top: 12px; width: 44px; height: 7px; background: #ff7aa2; opacity: .7; }
+  .tp-material i:nth-child(3) { left: 44px; top: 25px; width: 30px; height: 5px; background: #b39ddb; }
+  .tp-glass { background: linear-gradient(135deg, #2f5d8a, #7d5fa8); }
+  .tp-glass i:nth-child(1) { left: 9px; top: 9px; width: 62px; height: 38px; background: rgba(255,255,255,.24); border: 1px solid rgba(255,255,255,.45); backdrop-filter: blur(2px); }
+  .tp-glass i:nth-child(2) { left: 17px; top: 18px; width: 28px; height: 5px; background: rgba(255,255,255,.8); }
+  .tp-glass i:nth-child(3) { right: 8px; bottom: 8px; width: 18px; height: 18px; border-radius: 50%; background: rgba(255,255,255,.35); }
+  .tp-oled { background: #08090b; }
+  .tp-oled i:nth-child(1) { left: 9px; top: 9px; width: 48px; height: 7px; background: #47d7ff; opacity: .85; }
+  .tp-oled i:nth-child(2) { left: 9px; top: 21px; width: 64px; height: 4px; background: #35404d; }
+  .tp-oled i:nth-child(3) { right: 9px; top: 9px; width: 20px; height: 34px; background: #12161b; border: 1px solid #2a3038; }
+  .theme-name { display: flex; align-items: center; justify-content: space-between; gap: 4px; margin-top: 6px; font-size: 11.5px; font-weight: 600; }
+  .theme-check { color: var(--accent); font-size: 12px; visibility: hidden; }
+  .theme-card.selected .theme-check { visibility: visible; }
+  .setting-block { margin-bottom: 12px; }
+  .setting-block:last-child { margin-bottom: 0; }
+  .setting-block-title { margin-bottom: 6px; font-size: 12px; font-weight: 600; }
+  .setting-block-hint { margin-top: 5px; color: var(--muted-2); font-size: 10.5px; }
+  .radio-row { display: flex; gap: 6px; }
+
+  /* Modal */
+  .overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 100;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+    background: rgba(17, 24, 39, .42);
+  }
+  .overlay.open { display: flex; }
+  .modal {
+    width: min(780px, 100%);
+    max-height: 100%;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    background: #fff;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    box-shadow: 0 24px 60px rgba(16, 24, 40, .24);
+  }
+  .modal-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 16px 18px 10px; }
+  .modal-head h2 { margin: 0; font-size: 16px; font-weight: 650; }
+  .modal-sub { margin: 3px 0 0; font-size: 12px; color: var(--muted); }
+  .icon-btn {
+    width: 28px;
+    height: 28px;
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid transparent;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--muted);
+    font-size: 18px;
+    line-height: 1;
+  }
+  .icon-btn:hover { background: #f1f4f8; color: var(--text); }
+  .stepbar { display: flex; align-items: center; gap: 8px; padding: 2px 18px 14px; }
+  .step { display: flex; flex: 0 0 auto; align-items: center; gap: 7px; }
+  .step .dot-num {
+    width: 20px;
+    height: 20px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid var(--border);
+    border-radius: 50%;
+    background: #fff;
+    color: var(--muted-2);
+    font-size: 11px;
+    font-weight: 600;
+  }
+  .step .step-label { color: var(--muted-2); font-size: 12px; white-space: nowrap; }
+  .step.active .dot-num { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .step.active .step-label { color: var(--text); font-weight: 600; }
+  .step.done .dot-num { background: var(--accent-soft); border-color: var(--accent-ring); color: var(--accent); }
+  .step.done .step-label { color: var(--muted); }
+  .step-line { flex: 1 1 auto; min-width: 16px; height: 1px; margin: 0 2px; background: var(--border-soft); }
+  .modal-body { flex: 1; min-height: 0; padding: 2px 18px 16px; overflow-y: auto; }
+  .step-panel { display: none; }
+  .step-panel.active { display: block; }
+  .scope-tabs { display: inline-flex; gap: 2px; padding: 3px; margin-bottom: 12px; border-radius: 8px; background: var(--panel-2); }
+  .scope-tab { height: 28px; padding: 0 14px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); font-size: 12.5px; }
+  .scope-tab:hover { color: var(--text); }
+  .scope-tab.active { background: #fff; color: var(--accent); font-weight: 600; box-shadow: 0 1px 2px rgba(16, 24, 40, .08); }
+  .scope-panel { display: none; }
+  .scope-panel.active { display: block; }
+  .panel-hint { margin: 0 0 8px; color: var(--muted-2); font-size: 11.5px; }
+  .target-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 9px 12px;
+    margin-bottom: 7px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: #fff;
+    cursor: pointer;
+    transition: border-color .12s, background .12s;
+  }
+  .target-row:last-child { margin-bottom: 0; }
+  .target-row:hover { border-color: #cfd9e6; background: #fbfdff; }
+  .target-row.selected { border-color: var(--accent-ring); background: #f7fbff; }
+  .tname { flex: 1; min-width: 0; font-size: 12.5px; font-weight: 600; }
+  .tmeta { flex: 0 0 auto; color: var(--muted-2); font-size: 11px; }
+  .proj { margin-bottom: 10px; overflow: hidden; border: 1px solid var(--border); border-radius: 8px; }
+  .proj:last-child { margin-bottom: 0; }
+  .proj-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 12px; background: #fafbfd; border-bottom: 1px solid var(--border-soft); }
+  .proj-name { font-size: 12.5px; font-weight: 600; }
+  .proj-path { margin-left: 8px; color: var(--muted-2); font-family: var(--mono); font-size: 11px; }
+  .proj-meta { flex: 0 0 auto; color: var(--muted-2); font-size: 11px; }
+  .proj-body { padding: 8px 10px 9px 26px; }
+  .proj-body .target-row { padding: 7px 10px; }
+  .field { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border-soft); }
+  .field-label { margin-bottom: 8px; font-size: 12px; font-weight: 600; }
+  .field-hint { margin: 8px 0 0; color: var(--muted-2); font-size: 11.5px; line-height: 1.6; }
+  .pv-chips { display: flex; flex-wrap: wrap; gap: 7px; margin-bottom: 12px; }
+  .pv-chip { height: 28px; display: inline-flex; align-items: center; gap: 6px; padding: 0 10px; border: 1px solid var(--border); border-radius: 7px; background: #fbfcfd; color: var(--muted); font-size: 11.5px; }
+  .pv-chip b { color: var(--text); font-size: 12.5px; font-weight: 650; }
+  .pv-chip.add b { color: var(--ok); }
+  .pv-chip.remove b { color: var(--danger); }
+  .warn { display: flex; align-items: flex-start; gap: 8px; padding: 9px 12px; margin-bottom: 12px; border: 1px solid var(--warn-border); border-radius: 8px; background: var(--warn-bg); color: var(--warn-text); font-size: 12px; line-height: 1.55; }
+  .warn-mark { flex: 0 0 auto; width: 16px; height: 16px; margin-top: 1px; display: flex; align-items: center; justify-content: center; border-radius: 50%; background: #e7b416; color: #fff; font-size: 11px; font-weight: 700; }
+  .pv-table-wrap { overflow: hidden; border: 1px solid var(--border); border-radius: 8px; }
+  .act { display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px; border-radius: 6px; font-size: 11.5px; font-weight: 600; }
+  .act.add { background: var(--ok-soft); color: var(--ok); }
+  .act.remove { background: var(--danger-soft); color: var(--danger); }
+  .act.keep { background: #f1f3f6; color: var(--muted); }
+  .pv-note { margin: 9px 0 0; color: var(--muted-2); font-size: 11.5px; }
+  .success { padding: 22px 8px 6px; text-align: center; }
+  .success-icon { width: 48px; height: 48px; margin: 0 auto 12px; display: flex; align-items: center; justify-content: center; border-radius: 50%; background: var(--ok-soft); }
+  .success-icon i { width: 20px; height: 11px; margin-top: -4px; border-left: 2.5px solid var(--ok); border-bottom: 2.5px solid var(--ok); transform: rotate(-45deg); }
+  .success h3 { margin: 0 0 4px; font-size: 16px; font-weight: 650; }
+  .success-sub { margin: 0; color: var(--muted); font-size: 12px; }
+  .notice { max-width: 470px; margin: 18px auto 6px; padding: 10px 12px; border: 1px solid var(--border-soft); border-radius: 8px; background: #f7f9fc; color: var(--muted); font-size: 12px; line-height: 1.7; text-align: left; }
+  .modal-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 18px; border-top: 1px solid var(--border-soft); background: #fcfcfd; }
+  .foot-info { color: var(--muted-2); font-size: 11.5px; }
+  .foot-actions { display: flex; gap: 8px; }
+  .foot-group { display: none; gap: 8px; }
+  .foot-group.active { display: flex; }
+
+  /* Toast */
+  .toast {
+    position: fixed;
+    left: 50%;
+    bottom: 26px;
+    z-index: 200;
+    padding: 8px 14px;
+    border-radius: 8px;
+    background: #1b1f24;
+    color: #fff;
+    font-size: 12px;
+    opacity: 0;
+    pointer-events: none;
+    transform: translate(-50%, 8px);
+    transition: opacity .16s, transform .16s;
+  }
+  .toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+  /* Scrollbars */
+  .content::-webkit-scrollbar, .modal-body::-webkit-scrollbar, .sidebar::-webkit-scrollbar, .library-table-wrap::-webkit-scrollbar { width: 10px; height: 10px; }
+  .content::-webkit-scrollbar-thumb, .modal-body::-webkit-scrollbar-thumb, .sidebar::-webkit-scrollbar-thumb, .library-table-wrap::-webkit-scrollbar-thumb {
+    border: 3px solid transparent;
+    border-radius: 8px;
+    background: #d7dce3;
+    background-clip: padding-box;
+  }
+  .content::-webkit-scrollbar-track, .modal-body::-webkit-scrollbar-track, .sidebar::-webkit-scrollbar-track, .library-table-wrap::-webkit-scrollbar-track { background: transparent; }
+
+  @media (max-width: 1290px) {
+    .library-grid { grid-template-columns: 148px minmax(0, 1fr) 232px; }
+    .col-tags { display: none; }
+    .project-grid { grid-template-columns: 150px 192px minmax(0, 1fr); }
+  }
+  @media (max-width: 1170px) {
+    .library-grid { grid-template-columns: 140px minmax(0, 1fr) 216px; }
+    .col-time { display: none; }
+    .dash-grid { grid-template-columns: 1fr; }
+    .market-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .settings-grid { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="titlebar">
+    <div class="tb-left">
+      <span class="logo" aria-hidden="true"></span>
+      <span class="tb-title">AgentSkillHub · 全功能原型</span>
+    </div>
+    <div class="tb-right">
+      <button class="win-btn" type="button" title="最小化" aria-label="最小化" data-toast="窗口最小化由桌面端接管">—</button>
+      <button class="win-btn" type="button" title="最大化" aria-label="最大化" data-toast="窗口最大化由桌面端接管">□</button>
+      <button class="win-btn close" type="button" title="关闭" aria-label="关闭" data-toast="关闭窗口由桌面端接管">×</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar">
+      <nav class="nav">
+        <div class="nav-group">方案</div>
+        <button class="nav-item active" type="button" data-view="overview">关系总览</button>
+
+        <div class="nav-group">工作台</div>
+        <button class="nav-item" type="button" data-view="dashboard">仪表盘</button>
+
+        <div class="nav-group">资源中心</div>
+        <button class="nav-item" type="button" data-view="library">技能库 <span class="nav-count">128</span></button>
+        <button class="nav-item" type="button" data-view="market">技能市场</button>
+        <button class="nav-item" type="button" data-view="mcp">MCP 服务</button>
+
+        <div class="nav-group">部署管理</div>
+        <button class="nav-item" type="button" data-view="agents">Agents <span class="nav-count">4</span></button>
+        <button class="nav-item" type="button" data-view="projects">项目工作区</button>
+        <button class="nav-item" type="button" data-view="backup">备份与同步</button>
+
+        <div class="nav-group">系统</div>
+        <button class="nav-item" type="button" data-view="settings">设置</button>
+
+        <div class="sidebar-note">场景包 / 部署记录已移除</div>
+      </nav>
+    </aside>
+
+    <main class="main">
+      <div class="content">
+
+        <!-- 1. 关系总览 -->
+        <section class="view active" id="view-overview">
+          <div class="page-head">
+            <div>
+              <h1 class="page-title">技能库、Agent、项目怎么配合</h1>
+              <p class="page-sub">一个来源，两类目标，一次部署</p>
+            </div>
+            <div class="page-actions"><span class="badge muted">结构总览 · v2.5</span></div>
+          </div>
+
+          <div class="card diagram-card">
+            <svg class="diagram-svg" viewBox="0 0 1000 344" role="img" aria-label="技能库向全局 Agent 与项目 Agent 分配技能，两类 Agent 再部署到磁盘或项目目录">
+              <defs>
+                <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                  <path d="M0 0 L10 5 L0 10 z" fill="#0f6cbd"></path>
+                </marker>
+                <marker id="arrMuted" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                  <path d="M0 0 L10 5 L0 10 z" fill="#aeb6c2"></path>
+                </marker>
+              </defs>
+
+              <rect class="dg-box-accent" x="24" y="100" width="218" height="126" rx="10"></rect>
+              <text class="dg-title" x="40" y="128">技能库</text>
+              <text class="dg-sub" x="40" y="150">目录分类 · 128 个技能</text>
+              <text class="dg-tiny" x="40" y="174">frontend · backend · design</text>
+              <text class="dg-tiny" x="40" y="192">data · ops</text>
+              <text class="dg-tiny" x="40" y="210">真实文件夹就是天然分组</text>
+
+              <rect class="dg-box" x="360" y="28" width="250" height="100" rx="10"></rect>
+              <text class="dg-title" x="377" y="55">全局 Agent</text>
+              <text class="dg-sub" x="377" y="77">Claude Code · Codex</text>
+              <text class="dg-tiny" x="377" y="95">Cline · Cursor</text>
+              <text class="dg-tiny" x="377" y="112">单技能开关只做微调</text>
+
+              <rect class="dg-box" x="360" y="216" width="250" height="100" rx="10"></rect>
+              <text class="dg-title" x="377" y="243">项目 Agent</text>
+              <text class="dg-sub" x="377" y="265">项目 → 项目内 Agent</text>
+              <text class="dg-tiny" x="377" y="283">agent-skill-hub · shop-web</text>
+              <text class="dg-tiny" x="377" y="300">随项目目录独立部署</text>
+
+              <rect class="dg-box" x="766" y="88" width="210" height="164" rx="10"></rect>
+              <text class="dg-title" x="783" y="115">磁盘 / 项目目录</text>
+              <text class="dg-tiny" x="783" y="139">全局：~/.claude/skills</text>
+              <text class="dg-tiny" x="783" y="157">项目：&lt;项目&gt;/.agents/skills</text>
+              <text class="dg-tiny" x="783" y="179">受管链接 / 复制</text>
+              <text class="dg-tiny" x="783" y="197">部署结果可回滚</text>
+              <text class="dg-tiny" x="783" y="215">回滚依赖审计记录</text>
+
+              <path d="M242 136 C300 136 304 78 360 78" fill="none" stroke="#0f6cbd" stroke-width="1.6" marker-end="url(#arr)"></path>
+              <path d="M242 184 C300 184 304 262 360 262" fill="none" stroke="#0f6cbd" stroke-width="1.6" marker-end="url(#arr)"></path>
+              <path d="M610 78 C676 78 700 140 766 140" fill="none" stroke="#0f6cbd" stroke-width="1.6" marker-end="url(#arr)"></path>
+              <path d="M610 262 C676 262 700 202 766 202" fill="none" stroke="#0f6cbd" stroke-width="1.6" marker-end="url(#arr)"></path>
+
+              <text class="dg-label" x="252" y="100">批量分配</text>
+              <text class="dg-label" x="252" y="246">批量分配</text>
+              <text class="dg-label" x="638" y="92">部署</text>
+              <text class="dg-label" x="638" y="256">部署</text>
+
+              <rect class="dg-box-muted" x="690" y="12" width="286" height="48" rx="8"></rect>
+              <text class="dg-removed" x="833" y="32" text-anchor="middle">场景包（已移除）</text>
+              <text class="dg-removed-sub" x="833" y="47" text-anchor="middle">批量选择已替代快捷分组</text>
+
+              <rect class="dg-box-muted" x="684" y="286" width="292" height="46" rx="8"></rect>
+              <text class="dg-removed" x="830" y="306" text-anchor="middle">部署记录页面（已移除）</text>
+              <text class="dg-removed-sub" x="830" y="321" text-anchor="middle">审计数据保留，用于回滚</text>
+
+              <line x1="24" y1="328" x2="44" y2="328" stroke="#0f6cbd" stroke-width="1.6"></line>
+              <text class="dg-tiny" x="50" y="332">配置流向</text>
+              <line x1="116" y1="328" x2="136" y2="328" stroke="#aeb6c2" stroke-width="1.4" stroke-dasharray="4 3"></line>
+              <text class="dg-tiny" x="142" y="332">已移除入口</text>
+            </svg>
+            <div class="diagram-legend">
+              <span><i class="lg-line"></i>分配只改 Agent 配置</span>
+              <span><i class="lg-line"></i>部署才写入磁盘</span>
+              <span><i class="lg-dash"></i>底部审计数据继续为回滚服务</span>
+            </div>
+          </div>
+
+          <div class="cols-3 section-card">
+            <div class="card">
+              <h2 class="card-title">技能库负责什么</h2>
+              <p class="card-sub">唯一技能来源，也是唯一批量分配入口</p>
+              <ul class="resp-list">
+                <li>按真实文件夹分类：frontend / backend / design / data / ops</li>
+                <li>勾选多个技能，一次分配给全局或项目 Agent</li>
+                <li>记录每个技能被哪些 Agent 引用</li>
+                <li>安装、市场入库与移除都从这里开始</li>
+                <li>只修改配置，不写入任何磁盘目录</li>
+              </ul>
+            </div>
+            <div class="card">
+              <h2 class="card-title">Agent 负责什么</h2>
+              <p class="card-sub">运行、检查、部署与回滚的执行视图</p>
+              <ul class="resp-list">
+                <li>查看已启用技能与 MCP 服务</li>
+                <li>保留单技能开关，用于临时微调</li>
+                <li>对比配置与磁盘，列出新增 / 更新 / 删除</li>
+                <li>执行部署或回滚，并写入审计记录</li>
+                <li>打开 Agent 配置目录进行核对</li>
+              </ul>
+            </div>
+            <div class="card">
+              <h2 class="card-title">项目负责什么</h2>
+              <p class="card-sub">项目作用域容器，只消费分配结果</p>
+              <ul class="resp-list">
+                <li>绑定项目目录与项目内 Agent</li>
+                <li>维护项目级 MCP 服务</li>
+                <li>只读展示技能引用与目录分布</li>
+                <li>部署与回滚只作用于项目目录</li>
+                <li>需要调整技能时跳转技能库</li>
+              </ul>
+            </div>
+          </div>
+
+          <div class="card section-card">
+            <h2 class="card-title">三条铁律</h2>
+            <div class="law-row">
+              <span class="law-no">01</span>
+              <span class="law-name">技能只从技能库分配</span>
+              <span class="law-text">场景包、项目页签、Agent 页快捷区都不再提供第二个入口，避免同一份配置出现多个来源。</span>
+            </div>
+            <div class="law-row">
+              <span class="law-no">02</span>
+              <span class="law-name">分配与部署分离</span>
+              <span class="law-text">批量分配只写 Agent 配置；只有明确点击部署，才会把受管链接或副本写入磁盘。</span>
+            </div>
+            <div class="law-row">
+              <span class="law-no">03</span>
+              <span class="law-name">项目只读引用技能</span>
+              <span class="law-text">项目工作区展示引用分布与部署差异，不承担技能分配；需要变更时跳转技能库并带上目标上下文。</span>
+            </div>
+          </div>
+
+          <div class="overview-actions">
+            <button class="btn btn-primary" type="button" data-goto="library">进入技能库 →</button>
+            <span class="hint">部署记录页面已删除，最近部署与回滚入口保留在 Agent 与项目详情内。</span>
+          </div>
+        </section>
+
+        <!-- 2. 仪表盘 -->
+        <section class="view" id="view-dashboard">
+          <div class="page-head">
+            <div>
+              <h1 class="page-title">仪表盘</h1>
+              <p class="page-sub">今天的技能、部署与 Agent 状态</p>
+            </div>
+            <div class="page-actions">
+              <button class="btn" type="button" data-goto="library">去技能库分配</button>
+              <button class="btn btn-primary" type="button" data-goto="agents">查看 Agents</button>
+            </div>
+          </div>
+
+          <div class="stat-grid">
+            <div class="card stat-card">
+              <div class="stat-label">技能总数</div>
+              <div class="stat-value">128</div>
+              <div class="stat-meta"><b>6</b> 个目录分类</div>
+            </div>
+            <div class="card stat-card">
+              <div class="stat-label">已部署</div>
+              <div class="stat-value">96</div>
+              <div class="stat-meta">占全部技能 <b>75%</b></div>
+            </div>
+            <div class="card stat-card">
+              <div class="stat-label">待部署</div>
+              <div class="stat-value">5</div>
+              <div class="stat-meta">分布在 <b>3</b> 个目标</div>
+            </div>
+            <div class="card stat-card">
+              <div class="stat-label">Agent</div>
+              <div class="stat-value">9</div>
+              <div class="stat-meta">9 个可部署目标</div>
+            </div>
+          </div>
+
+          <div class="dash-grid section-card">
+            <div class="dash-col">
+              <div class="card">
+                <div class="card-head-row">
+                  <h2 class="card-title">待部署</h2>
+                  <span class="badge warn">5 项变更</span>
+                </div>
+                <div class="pending-row">
+                  <div class="pending-main"><b>Claude Code</b><span>全局 Agent</span></div>
+                  <div class="delta"><span class="plus">+3</span><span class="minus">−1</span></div>
+                  <button class="btn btn-sm" type="button" data-deploy-target="agent" data-agent="g-claude">去部署</button>
+                </div>
+                <div class="pending-row">
+                  <div class="pending-main"><b>shop-web / 主 Agent</b><span>项目 Agent</span></div>
+                  <div class="delta"><span class="plus">+2</span><span class="minus">−0</span></div>
+                  <button class="btn btn-sm" type="button" data-deploy-target="project" data-project="shop" data-agent="shop-main">去部署</button>
+                </div>
+                <div class="pending-row">
+                  <div class="pending-main"><b>Codex</b><span>全局 Agent</span></div>
+                  <div class="delta"><span class="plus">+1</span><span class="minus">−1</span></div>
+                  <button class="btn btn-sm" type="button" data-deploy-target="agent" data-agent="g-codex">去部署</button>
+                </div>
+              </div>
+
+              <div class="card">
+                <div class="card-head-row">
+                  <h2 class="card-title">最近部署</h2>
+                  <span class="card-hint">来自底层审计，页面入口已移除</span>
+                </div>
+                <table class="data-table">
+                  <colgroup><col style="width:92px"><col><col style="width:104px"><col style="width:52px"><col style="width:50px"></colgroup>
+                  <thead><tr><th>时间</th><th>目标</th><th>动作</th><th>结果</th><th></th></tr></thead>
+                  <tbody>
+                    <tr>
+                      <td class="c-time">12-09 18:24</td>
+                      <td title="Claude Code">Claude Code</td>
+                      <td>部署 12 项技能</td>
+                      <td><span class="badge ok">成功</span></td>
+                      <td><button class="link-btn" type="button" data-toast="已回滚 Claude Code 到上一次部署">回滚</button></td>
+                    </tr>
+                    <tr>
+                      <td class="c-time">12-09 16:02</td>
+                      <td title="shop-web / 主 Agent">shop-web / 主 Agent</td>
+                      <td>部署 5 项技能</td>
+                      <td><span class="badge ok">成功</span></td>
+                      <td><button class="link-btn" type="button" data-toast="已回滚 shop-web / 主 Agent">回滚</button></td>
+                    </tr>
+                    <tr>
+                      <td class="c-time">12-08 21:37</td>
+                      <td title="Codex">Codex</td>
+                      <td>回滚 #A-1036</td>
+                      <td><span class="badge ok">成功</span></td>
+                      <td><button class="link-btn" type="button" data-toast="已回滚 Codex">回滚</button></td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="dash-col">
+              <div class="card">
+                <div class="card-head-row">
+                  <h2 class="card-title">Agent 健康</h2>
+                  <button class="link-btn" type="button" data-goto="agents">全部 Agents →</button>
+                </div>
+                <div class="health-row" role="button" tabindex="0" data-open-agent="g-claude">
+                  <span class="dot ok"></span>
+                  <span class="name">Claude Code</span>
+                  <span class="count">32 项技能</span>
+                  <span class="state">正常</span>
+                </div>
+                <div class="health-row" role="button" tabindex="0" data-open-agent="g-codex">
+                  <span class="dot diff"></span>
+                  <span class="name">Codex</span>
+                  <span class="count">28 项技能</span>
+                  <span class="state">有差异</span>
+                </div>
+                <div class="health-row" role="button" tabindex="0" data-open-agent="g-cline">
+                  <span class="dot new"></span>
+                  <span class="name">Cline</span>
+                  <span class="count">21 项技能</span>
+                  <span class="state">未部署</span>
+                </div>
+                <div class="health-row" role="button" tabindex="0" data-open-agent="g-cursor">
+                  <span class="dot ok"></span>
+                  <span class="name">Cursor</span>
+                  <span class="count">15 项技能</span>
+                  <span class="state">正常</span>
+                </div>
+              </div>
+
+              <div class="card">
+                <div class="card-head-row">
+                  <h2 class="card-title">最近变更</h2>
+                  <span class="card-hint">技能库写入的配置变更</span>
+                </div>
+                <div class="change-line"><time>12-09 18:20</time><span>向 Claude Code 批量添加 tailwind-tokens 等 3 项技能</span></div>
+                <div class="change-line"><time>12-09 15:48</time><span>同步 shop-web / 主 Agent，移除 1 项未选中的技能</span></div>
+                <div class="change-line"><time>12-08 21:34</time><span>Codex 回滚到 #A-1036，恢复 2 项技能配置</span></div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 3. 技能库 -->
+        <section class="view" id="view-library">
+          <div class="page-head">
+            <div>
+              <h1 class="page-title">技能库 <span class="title-count" id="titleCount">128</span></h1>
+              <p class="page-sub">唯一技能来源，也是唯一批量分配入口</p>
+            </div>
+            <div class="page-actions"><span class="badge muted" id="libraryBadge">本地目录 · 128</span></div>
+          </div>
+
+          <div class="context-banner" id="contextBanner" hidden>
+            <span class="ctx-icon" aria-hidden="true">→</span>
+            <span class="ctx-text" id="contextText"></span>
+            <button class="icon-btn" type="button" id="contextClose" title="关闭提示" aria-label="关闭提示">×</button>
+          </div>
+
+          <div class="toolbar">
+            <label class="search">
+              <input id="skillSearch" type="search" placeholder="搜索技能、路径或标签" aria-label="搜索技能">
+            </label>
+            <select class="select" id="skillSort" aria-label="排序方式">
+              <option value="default">默认顺序</option>
+              <option value="refs">被引用最多</option>
+              <option value="updated">最近更新</option>
+              <option value="name">名称 A→Z</option>
+            </select>
+            <span class="card-hint" id="filterHint">全部目录 · 128 项</span>
+            <span class="toolbar-spacer"></span>
+            <button class="btn" type="button" id="installSkill">安装技能</button>
+            <button class="btn" type="button" data-goto="market">技能市场</button>
+          </div>
+
+          <div class="library-grid">
+            <aside class="card tree" id="skillTree">
+              <div class="tree-head"><span>目录</span><span>128</span></div>
+              <button class="tree-item active" type="button" data-cat="all">全部技能 <span class="n">128</span></button>
+              <div class="tree-group open" data-group="frontend">
+                <div class="tree-row">
+                  <button class="tree-caret" type="button" data-toggle="frontend" aria-label="展开或收起 frontend"><span class="arrow">›</span></button>
+                  <button class="tree-item" type="button" data-cat="frontend">frontend <span class="n">32</span></button>
+                </div>
+                <div class="tree-sub">
+                  <button class="tree-item" type="button" data-cat="frontend" data-sub="react">react <span class="n">14</span></button>
+                  <button class="tree-item" type="button" data-cat="frontend" data-sub="vue">vue <span class="n">10</span></button>
+                </div>
+              </div>
+              <div class="tree-sep"></div>
+              <button class="tree-item" type="button" data-cat="backend">backend <span class="n">41</span></button>
+              <button class="tree-item" type="button" data-cat="design">design <span class="n">18</span></button>
+              <button class="tree-item" type="button" data-cat="data">data <span class="n">22</span></button>
+              <button class="tree-item" type="button" data-cat="ops">ops <span class="n">15</span></button>
+            </aside>
+
+            <section class="card list-card">
+              <div class="library-table-wrap">
+                <table class="skill-table">
+                  <colgroup>
+                    <col style="width:34px">
+                    <col style="width:34%">
+                    <col style="width:116px">
+                    <col class="col-tags" style="width:112px">
+                    <col style="width:64px">
+                    <col class="col-time" style="width:84px">
+                  </colgroup>
+                  <thead>
+                    <tr>
+                      <th class="c-check"><input type="checkbox" class="head-check" id="headCheck" aria-label="全选当前筛选"></th>
+                      <th>技能</th>
+                      <th>目录</th>
+                      <th class="col-tags">标签</th>
+                      <th class="col-ref" style="text-align:right">被引用</th>
+                      <th class="col-time">更新时间</th>
+                    </tr>
+                  </thead>
+                  <tbody id="skillRows"></tbody>
+                </table>
+              </div>
+              <div class="list-foot">
+                <span>当前筛选 <b id="visibleCount">128</b> 项 · 共 128 项</span>
+                <span class="muted">分配只改配置，不写磁盘</span>
+              </div>
+            </section>
+
+            <aside class="card drawer" id="skillDrawer"></aside>
+          </div>
+        </section>
+
+        <!-- 4. Agents -->
+        <section class="view" id="view-agents">
+          <div class="page-head">
+            <div>
+              <h1 class="page-title">Agents</h1>
+              <p class="page-sub">全局 Agent 的运行、检查、部署与回滚视图</p>
+            </div>
+            <div class="page-actions">
+              <button class="btn" type="button" data-toast="Agent 扫描已完成，未发现新的配置目录">重新扫描</button>
+              <button class="btn" type="button" data-goto="library">去技能库分配</button>
+            </div>
+          </div>
+
+          <div class="split">
+            <aside class="card agent-list" id="agentList"></aside>
+            <section class="card agent-detail" id="agentDetail"></section>
+          </div>
+        </section>
+
+        <!-- 5. 项目工作区 -->
+        <section class="view" id="view-projects">
+          <div class="page-head">
+            <div>
+              <h1 class="page-title">项目工作区</h1>
+              <p class="page-sub">项目目录、项目内 Agent、项目级 MCP 与部署回滚</p>
+            </div>
+            <div class="page-actions">
+              <button class="btn" type="button" data-toast="已打开添加项目向导（原型演示）">添加项目</button>
+            </div>
+          </div>
+
+          <div class="project-grid">
+            <aside class="card project-list" id="projectList"></aside>
+            <section class="card project-agents" id="projectAgents"></section>
+            <section class="card project-detail" id="projectDetail"></section>
+          </div>
+        </section>
+
+        <!-- 6. 技能市场 -->
+        <section class="view" id="view-market">
+          <div class="page-head">
+            <div>
+              <h1 class="page-title">技能市场</h1>
+              <p class="page-sub">发现可安装技能，安装后进入技能库统一分配</p>
+            </div>
+            <div class="page-actions">
+              <span class="badge info" id="marketCount">6 个技能</span>
+            </div>
+          </div>
+
+          <div class="toolbar">
+            <div class="chips" id="marketChips">
+              <button class="chip active" type="button" data-source="all">全部</button>
+              <button class="chip" type="button" data-source="official">官方</button>
+              <button class="chip" type="button" data-source="community">社区</button>
+            </div>
+            <span class="toolbar-spacer"></span>
+            <label class="search">
+              <input id="marketSearch" type="search" placeholder="搜索技能名称或标签" aria-label="搜索市场技能">
+            </label>
+          </div>
+
+          <div class="market-grid" id="marketGrid"></div>
+        </section>
+        <!-- 7. MCP 服务 -->
+        <section class="view" id="view-mcp">
+          <div class="page-head">
+            <div>
+              <h1 class="page-title">MCP 服务</h1>
+              <p class="page-sub">维护 stdio / http 服务，供 Agent 与项目引用</p>
+            </div>
+            <div class="page-actions">
+              <button class="btn btn-primary" type="button" id="addMcp">＋ 新增服务</button>
+            </div>
+          </div>
+
+          <div class="card list-card">
+            <table class="data-table">
+              <colgroup>
+                <col style="width:22%">
+                <col style="width:86px">
+                <col style="width:66px">
+                <col style="width:30%">
+                <col style="width:82px">
+                <col style="width:92px">
+              </colgroup>
+              <thead>
+                <tr><th>服务</th><th>Transport</th><th class="num">工具数</th><th>被哪些 Agent 使用</th><th>状态</th><th style="text-align:right">操作</th></tr>
+              </thead>
+              <tbody id="mcpRows"></tbody>
+            </table>
+            <div class="list-foot">
+              <span>共 <b>4</b> 个服务</span>
+              <span class="muted">探针只初始化并列出工具，不调用业务工具</span>
+            </div>
+          </div>
+        </section>
+
+        <!-- 8. 备份与同步 -->
+        <section class="view" id="view-backup">
+          <div class="page-head">
+            <div>
+              <h1 class="page-title">备份与同步</h1>
+              <p class="page-sub">中央技能仓库、Git 同步与本地备份</p>
+            </div>
+            <div class="page-actions">
+              <span class="badge ok">Git 已连接</span>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="repo-box">
+              <div class="repo-main">
+                <h2 class="card-title">中央技能仓库</h2>
+                <div class="repo-path">D:/AgentSkillHub/library</div>
+                <div class="repo-meta">
+                  <span id="gitStatus">与远端一致 · main · 3 分钟前</span>
+                  <span>最近提交 <b>a3f19c2</b></span>
+                  <span>受管技能 <b>128</b></span>
+                </div>
+              </div>
+              <div class="repo-actions">
+                <button class="btn" type="button" id="gitLog">查看提交</button>
+                <button class="btn btn-primary" type="button" id="backupSync">立即同步</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="card section-card">
+            <div class="card-head-row">
+              <h2 class="card-title">本地备份</h2>
+              <span class="card-hint">恢复前会保留当前快照</span>
+            </div>
+            <div id="backupRows"></div>
+          </div>
+
+          <div class="card section-card">
+            <div class="setting-row">
+              <div class="label"><b>自动备份</b><span>每次部署前创建快照，保留最近 10 份</span></div>
+              <label class="switch"><input type="checkbox" id="autoBackup" checked aria-label="自动备份"><span class="slider"></span></label>
+            </div>
+          </div>
+        </section>
+
+        <!-- 9. 设置 -->
+        <section class="view" id="view-settings">
+          <div class="page-head">
+            <div>
+              <h1 class="page-title">设置</h1>
+              <p class="page-sub">外观、界面行为与版本信息</p>
+            </div>
+            <div class="page-actions">
+              <span class="badge muted">本地配置 · 无需联网</span>
+            </div>
+          </div>
+
+          <div class="settings-grid">
+            <div class="settings-col">
+              <div class="card">
+                <h2 class="card-title">主题风格</h2>
+                <p class="card-sub">选中项会应用到标题栏、侧栏与卡片表面</p>
+                <div class="theme-grid" id="themeGrid">
+                  <button class="theme-card selected" type="button" data-theme="fluent">
+                    <span class="theme-preview tp-fluent"><i></i><i></i><i></i></span>
+                    <span class="theme-name">Fluent 云母 <span class="theme-check">✓</span></span>
+                  </button>
+                  <button class="theme-card" type="button" data-theme="material">
+                    <span class="theme-preview tp-material"><i></i><i></i><i></i></span>
+                    <span class="theme-name">Material You <span class="theme-check">✓</span></span>
+                  </button>
+                  <button class="theme-card" type="button" data-theme="glass">
+                    <span class="theme-preview tp-glass"><i></i><i></i><i></i></span>
+                    <span class="theme-name">玻璃拟态 <span class="theme-check">✓</span></span>
+                  </button>
+                  <button class="theme-card" type="button" data-theme="oled">
+                    <span class="theme-preview tp-oled"><i></i><i></i><i></i></span>
+                    <span class="theme-name">OLED 深夜 <span class="theme-check">✓</span></span>
+                  </button>
+                </div>
+              </div>
+
+              <div class="card">
+                <h2 class="card-title">界面</h2>
+                <div class="setting-block">
+                  <div class="setting-block-title">界面字号</div>
+                  <div class="seg" id="fontSeg">
+                    <button type="button" data-size="small">小</button>
+                    <button class="active" type="button" data-size="standard">标准</button>
+                    <button type="button" data-size="large">大</button>
+                  </div>
+                  <p class="setting-block-hint">影响列表、表格与详情文字，不改变窗口缩放。</p>
+                </div>
+                <div class="setting-row">
+                  <div class="label"><b>英文描述翻译</b><span>将技能英文简介自动翻译为中文展示</span></div>
+                  <label class="switch"><input type="checkbox" id="translationToggle" aria-label="英文描述翻译"><span class="slider"></span></label>
+                </div>
+              </div>
+            </div>
+
+            <div class="settings-col">
+              <div class="card">
+                <h2 class="card-title">系统</h2>
+                <div class="setting-row">
+                  <div class="label"><b>系统托盘</b><span>关闭窗口后继续在托盘运行</span></div>
+                  <label class="switch"><input type="checkbox" id="trayToggle" checked aria-label="系统托盘"><span class="slider"></span></label>
+                </div>
+                <div class="setting-row">
+                  <div class="label"><b>启动检查更新</b><span>启动时静默检查新版本，不自动下载</span></div>
+                  <label class="switch"><input type="checkbox" id="updateToggle" checked aria-label="启动检查更新"><span class="slider"></span></label>
+                </div>
+              </div>
+
+              <div class="card">
+                <h2 class="card-title">关于</h2>
+                <div class="setting-row">
+                  <div class="label"><b>AgentSkillHub</b><span>版本 2.5.0 · Tauri 2 + Vue 3</span></div>
+                  <button class="btn btn-sm" type="button" data-toast="已打开更新说明（原型演示）">更新说明</button>
+                </div>
+                <div class="setting-row">
+                  <div class="label"><b>第三方许可</b><span>保留 Vue、Tauri 与全部依赖的许可声明</span></div>
+                  <button class="btn btn-sm" type="button" data-toast="许可入口：LICENSE / THIRD_PARTY_NOTICES">查看许可</button>
+                </div>
+                <div class="setting-row">
+                  <div class="label"><b>配置文件</b><span class="mono">~/.agentskillhub/config.json</span></div>
+                  <button class="btn btn-sm" type="button" data-toast="已打开配置目录（原型演示）">打开目录</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+      </div>
+
+      <div class="bulkbar" id="bulkBar">
+        <div class="bulk-info">
+          <b id="selCount">已选 0 项</b>
+          <span class="muted">目标可跨全局与项目 Agent</span>
+        </div>
+        <div class="bulk-actions">
+          <button class="btn btn-ghost" type="button" id="selectAllInFilter">全选当前筛选</button>
+          <button class="btn btn-ghost" type="button" id="clearSel">清除</button>
+          <button class="btn btn-primary" type="button" id="openAssign">批量分配 →</button>
+        </div>
+      </div>
+    </main>
+  </div>
+</div>
+
+<div class="overlay" id="overlay" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+  <div class="modal">
+    <div class="modal-head">
+      <div>
+        <h2 id="modalTitle">批量分配技能</h2>
+        <p class="modal-sub">将选中的技能分配到全局 Agent 或项目 Agent</p>
+      </div>
+      <button class="icon-btn" type="button" id="closeModal" title="关闭" aria-label="关闭">×</button>
+    </div>
+
+    <div class="stepbar">
+      <div class="step active" data-step="1"><span class="dot-num">1</span><span class="step-label">选择目标</span></div>
+      <i class="step-line"></i>
+      <div class="step" data-step="2"><span class="dot-num">2</span><span class="step-label">预览变更</span></div>
+      <i class="step-line"></i>
+      <div class="step" data-step="3"><span class="dot-num">3</span><span class="step-label">完成</span></div>
+    </div>
+
+    <div class="modal-body" id="modalBody">
+      <div class="step-panel active" data-step="1">
+        <div class="scope-tabs" id="scopeTabs">
+          <button class="scope-tab active" type="button" data-scope="global">全局 Agent</button>
+          <button class="scope-tab" type="button" data-scope="project">项目 Agent</button>
+        </div>
+
+        <div class="scope-panel active" data-scope="global">
+          <p class="panel-hint">全局 Agent 对所有项目生效，可多选。</p>
+          <div id="assignGlobalList"></div>
+        </div>
+
+        <div class="scope-panel" data-scope="project">
+          <p class="panel-hint">项目 Agent 只影响单个项目，可多选。</p>
+          <div id="assignProjectList"></div>
+        </div>
+
+        <div class="field">
+          <div class="field-label">分配模式</div>
+          <div class="seg" id="modeSeg">
+            <button class="active" type="button" data-mode="add">仅添加（推荐）</button>
+            <button type="button" data-mode="sync">同步为所选（会移除未选中的）</button>
+          </div>
+          <p class="field-hint" id="modeHint">只新增缺失的技能，不改动目标上已启用的其他技能。</p>
+        </div>
+      </div>
+
+      <div class="step-panel" data-step="2">
+        <div class="pv-chips">
+          <div class="pv-chip">目标 <b id="pvTargets">0</b> 个</div>
+          <div class="pv-chip add">新增 <b id="pvAdded">0</b></div>
+          <div class="pv-chip remove">移除 <b id="pvRemoved">0</b></div>
+          <div class="pv-chip">不变 <b id="pvKeep">0</b></div>
+        </div>
+
+        <div class="warn" id="pvWarn" hidden>
+          <span class="warn-mark">!</span>
+          <span>同步模式会移除这些已启用技能，请确认目标选对了。</span>
+        </div>
+
+        <div class="pv-table-wrap">
+          <table class="data-table">
+            <colgroup><col style="width:32%"><col style="width:30%"><col style="width:82px"><col></colgroup>
+            <thead><tr><th>目标</th><th>技能</th><th>动作</th><th>备注</th></tr></thead>
+            <tbody id="pvRows"></tbody>
+          </table>
+        </div>
+        <p class="pv-note" id="pvNote">分配只修改配置，不写入磁盘。</p>
+      </div>
+
+      <div class="step-panel" data-step="3">
+        <div class="success">
+          <div class="success-icon" aria-hidden="true"><i></i></div>
+          <h3 id="successText">分配完成</h3>
+          <p class="success-sub" id="successSub">可继续调整，或前往目标工作区执行部署。</p>
+          <div class="notice">分配只修改配置，不写入磁盘。部署仍在 Agent 页或项目工作区执行；部署记录页面已移除，但审计数据继续服务于回滚。</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="modal-foot">
+      <div class="foot-info" id="footInfo">已选 0 个目标</div>
+      <div class="foot-actions">
+        <div class="foot-group active" data-step="1">
+          <button class="btn" type="button" id="cancel1">取消</button>
+          <button class="btn btn-primary" type="button" id="next1">下一步：预览变更</button>
+        </div>
+        <div class="foot-group" data-step="2">
+          <button class="btn" type="button" id="prev2">上一步</button>
+          <button class="btn btn-primary" type="button" id="confirm2">确认分配</button>
+        </div>
+        <div class="foot-group" data-step="3">
+          <button class="btn" type="button" id="assignMore">继续分配</button>
+          <button class="btn btn-primary" type="button" id="goDeploy">去项目工作区部署</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+(function () {
+  "use strict";
+
+  var CATALOG = {
+    frontend: [
+      "react-patterns", "vue-composition", "svelte-kit", "next-app-router",
+      "nuxt-layouts", "tailwind-tokens", "css-grid", "flex-layout",
+      "animation-motion", "forms-validation", "state-zustand", "state-pinia",
+      "state-redux", "data-fetching", "ssr-hydration", "pwa-offline",
+      "web-components", "a11y-audit", "seo-meta", "vite-config",
+      "vitest-unit", "playwright-e2e", "storybook-docs", "design-handoff",
+      "responsive-images", "web-perf", "i18n-locale", "error-boundaries",
+      "router-guards", "svg-sprite", "micro-frontend", "component-api"
+    ],
+    backend: [
+      "api-design", "rest-conventions", "graphql-schema", "grpc-proto",
+      "auth-jwt", "oauth-flow", "session-store", "rate-limit",
+      "caching-redis", "queue-rabbitmq", "event-bus", "db-migrations",
+      "sql-tuning", "orm-prisma", "orm-typeorm", "transaction-lock",
+      "idempotency", "error-taxonomy", "logging-struct", "tracing-open",
+      "metrics-prom", "health-check", "graceful-shutdown", "config-env",
+      "feature-flags", "background-jobs", "file-upload", "image-pipeline",
+      "webhook-retry", "payment-flow", "email-send", "search-index",
+      "websocket-push", "cron-schedule", "multi-tenant", "permission-rbac",
+      "audit-trail", "data-export", "api-versioning", "contract-test",
+      "load-test"
+    ],
+    design: [
+      "design-tokens", "color-system", "typography-scale", "spacing-grid",
+      "icon-set", "component-spec", "figma-handoff", "wireframe-kit",
+      "prototyping", "motion-spec", "accessibility-design", "dark-mode",
+      "brand-guideline", "illustration-style", "empty-states", "micro-copy",
+      "design-review", "usability-test"
+    ],
+    data: [
+      "sql-basics", "window-functions", "data-modeling", "etl-pipeline",
+      "airflow-dag", "dbt-models", "warehouse-schema", "stream-kafka",
+      "batch-spark", "pandas-eda", "numpy-ops", "jupyter-report",
+      "chart-plotly", "dashboard-superset", "data-quality", "lineage-track",
+      "catalog-meta", "pii-masking", "ab-testing", "cohort-analysis",
+      "forecast-prophet", "vector-embedding"
+    ],
+    ops: [
+      "docker-build", "compose-stack", "k8s-manifest", "helm-chart",
+      "ci-github", "cd-pipeline", "nginx-config", "tls-certs",
+      "dns-cutover", "monitoring-alert", "log-aggregate", "backup-restore",
+      "incident-runbook", "cost-review", "secret-rotate"
+    ]
+  };
+
+  var CAT_CONTEXT = {
+    frontend: "前端界面与交互",
+    backend: "服务端与数据接口",
+    design: "设计系统与视觉规范",
+    data: "数据处理与分析",
+    ops: "构建、部署与运维"
+  };
+  var TAG_POOL = ["团队共享", "稳定", "推荐", "实验", "内置", "高频", "新入库"];
+  var DESC_TPL = [
+    function (name, ctx) { return name + "：沉淀" + ctx + "的规范、检查清单与可直接复用的示例。"; },
+    function (name, ctx) { return "让 Agent 在处理 " + name + " 相关任务时遵循统一约定，覆盖常见边界。"; },
+    function (name, ctx) { return "团队维护的 " + name + " 实践，包含推荐做法、常见坑与验证步骤。"; },
+    function (name, ctx) { return "面向" + ctx + "的 " + name + " 技能包，附带最小示例与交付检查项。"; },
+    function (name, ctx) { return "把 " + name + " 的经验整理成 Agent 可直接执行的步骤与约束。"; }
+  ];
+
+  function pad(n) { return n < 10 ? "0" + n : String(n); }
+
+  var skills = [];
+  var skillSeq = 0;
+  Object.keys(CATALOG).forEach(function (cat) {
+    CATALOG[cat].forEach(function (name, i) {
+      var sub = "";
+      if (cat === "frontend") {
+        sub = i < 14 ? "react" : (i < 24 ? "vue" : "");
+      }
+      var month = skillSeq < 86 ? 12 : 11;
+      var day = 1 + (skillSeq * 5) % 28;
+      var hour = 9 + (skillSeq * 3) % 9;
+      var minute = (skillSeq * 7) % 60;
+      skills.push({
+        id: cat + "/" + name,
+        name: name,
+        cat: cat,
+        sub: sub,
+        folder: cat + "/" + name,
+        desc: DESC_TPL[skillSeq % DESC_TPL.length](name, CAT_CONTEXT[cat]),
+        tags: [
+          TAG_POOL[(skillSeq + i * 2) % TAG_POOL.length],
+          TAG_POOL[(skillSeq + i * 2 + 3) % TAG_POOL.length]
+        ],
+        updated: "2026-" + pad(month) + "-" + pad(day) + " " + pad(hour) + ":" + pad(minute),
+        stamp: month * 100000000 + day * 10000 + hour * 100 + minute
+      });
+      skillSeq += 1;
+    });
+  });
+
+  var GLOBAL_AGENTS = [
+    {
+      id: "g-claude", name: "Claude Code", path: "~/.claude/skills", status: "ok", skillTotal: 32,
+      skills: ["react-patterns", "vue-composition", "tailwind-tokens", "api-design", "auth-jwt", "design-tokens", "data-modeling", "docker-build"],
+      disabled: [],
+      mcp: [
+        { name: "filesystem", transport: "stdio", tools: 12, on: true },
+        { name: "github", transport: "http", tools: 28, on: true },
+        { name: "playwright", transport: "stdio", tools: 6, on: false }
+      ],
+      diffs: {
+        add: ["tailwind-tokens", "api-versioning", "tracing-open"],
+        update: ["logging-struct", "health-check"],
+        remove: ["legacy-workflow"]
+      },
+      audit: [
+        { time: "12-09 18:24", action: "部署 12 项技能", result: "成功", by: "手动", id: "A-1042" },
+        { time: "12-08 10:12", action: "同步 MCP 配置", result: "成功", by: "手动", id: "A-1039" },
+        { time: "12-06 21:05", action: "部署 8 项技能", result: "成功", by: "自动", id: "A-1031" }
+      ]
+    },
+    {
+      id: "g-codex", name: "Codex", path: "~/.codex/skills", status: "diff", skillTotal: 28,
+      skills: ["api-design", "graphql-schema", "sql-tuning", "logging-struct", "color-system", "ci-github", "k8s-manifest"],
+      disabled: ["k8s-manifest"],
+      mcp: [
+        { name: "github", transport: "http", tools: 28, on: true },
+        { name: "postgres", transport: "stdio", tools: 9, on: true },
+        { name: "filesystem", transport: "stdio", tools: 12, on: true }
+      ],
+      diffs: {
+        add: ["contract-test"],
+        update: ["sql-tuning"],
+        remove: []
+      },
+      audit: [
+        { time: "12-09 16:40", action: "回滚 #A-1036", result: "成功", by: "手动", id: "A-1041" },
+        { time: "12-09 14:18", action: "部署 4 项技能", result: "成功", by: "自动", id: "A-1040" },
+        { time: "12-07 09:30", action: "更新 MCP 服务", result: "成功", by: "手动", id: "A-1034" }
+      ]
+    },
+    {
+      id: "g-cline", name: "Cline", path: "~/.cline/skills", status: "new", skillTotal: 21,
+      skills: ["react-patterns", "css-grid", "forms-validation", "rest-conventions", "caching-redis"],
+      disabled: [],
+      mcp: [
+        { name: "filesystem", transport: "stdio", tools: 12, on: true },
+        { name: "playwright", transport: "stdio", tools: 6, on: true },
+        { name: "github", transport: "http", tools: 28, on: false }
+      ],
+      diffs: {
+        add: ["react-patterns", "css-grid", "forms-validation", "rest-conventions", "api-design", "caching-redis", "docker-build", "ci-github"],
+        update: [],
+        remove: []
+      },
+      audit: [
+        { time: "12-05 11:02", action: "首次接入扫描", result: "成功", by: "自动", id: "A-1028" },
+        { time: "12-05 11:01", action: "创建受管目录", result: "成功", by: "自动", id: "A-1027" },
+        { time: "12-04 17:46", action: "试运行部署", result: "已取消", by: "手动", id: "A-1025" }
+      ]
+    },
+    {
+      id: "g-cursor", name: "Cursor", path: "~/.cursor/skills", status: "ok", skillTotal: 15,
+      skills: ["vue-composition", "tailwind-tokens", "typography-scale", "pandas-eda"],
+      disabled: [],
+      mcp: [
+        { name: "github", transport: "http", tools: 28, on: true },
+        { name: "playwright", transport: "stdio", tools: 6, on: true },
+        { name: "filesystem", transport: "stdio", tools: 12, on: false }
+      ],
+      diffs: { add: [], update: [], remove: [] },
+      audit: [
+        { time: "12-08 15:22", action: "部署 3 项技能", result: "成功", by: "手动", id: "A-1038" },
+        { time: "12-06 09:10", action: "部署 2 项技能", result: "成功", by: "自动", id: "A-1030" },
+        { time: "12-03 19:44", action: "回滚 #A-1021", result: "成功", by: "手动", id: "A-1024" }
+      ]
+    }
+  ];
+
+  var PROJECTS = [
+    {
+      id: "ash", name: "agent-skill-hub", path: "d:/Tools/AgentSkillHub", mode: "link", auto: true,
+      mcp: [
+        { name: "filesystem", transport: "stdio", tools: 12, on: true },
+        { name: "github", transport: "http", tools: 28, on: true }
+      ],
+      agents: [
+        {
+          id: "ash-main", name: "主 Agent", status: "ok", skillTotal: 22,
+          skills: ["react-patterns", "vue-composition", "api-design", "design-tokens", "docker-build", "ci-github"],
+          dist: { frontend: 8, backend: 5, design: 3, data: 4, ops: 2 },
+          mcp: [
+            { name: "filesystem", transport: "stdio", tools: 12, on: true },
+            { name: "github", transport: "http", tools: 28, on: true }
+          ],
+          diffs: { add: ["tailwind-tokens", "contract-test", "web-perf", "monitoring-alert"], update: ["logging-struct", "health-check"], remove: ["legacy-workflow"] },
+          audit: [
+            { time: "12-09 16:02", action: "部署 5 项技能", result: "成功", by: "手动", id: "A-1043" },
+            { time: "12-07 10:30", action: "部署 3 项技能", result: "成功", by: "自动", id: "A-1035" }
+          ]
+        },
+        {
+          id: "ash-doc", name: "文档 Agent", status: "diff", skillTotal: 11,
+          skills: ["typography-scale", "micro-copy", "design-review", "figma-handoff"],
+          dist: { frontend: 2, backend: 1, design: 6, data: 1, ops: 1 },
+          mcp: [
+            { name: "filesystem", transport: "stdio", tools: 12, on: true },
+            { name: "github", transport: "http", tools: 28, on: false }
+          ],
+          diffs: { add: ["design-tokens"], update: [], remove: [] },
+          audit: [
+            { time: "12-06 17:20", action: "部署 2 项技能", result: "成功", by: "手动", id: "A-1032" },
+            { time: "12-04 09:15", action: "创建项目 Agent", result: "成功", by: "手动", id: "A-1026" }
+          ]
+        }
+      ]
+    },
+    {
+      id: "shop", name: "shop-web", path: "d:/work/shop-web", mode: "copy", auto: false,
+      mcp: [
+        { name: "filesystem", transport: "stdio", tools: 12, on: true },
+        { name: "postgres", transport: "stdio", tools: 9, on: true }
+      ],
+      agents: [
+        {
+          id: "shop-main", name: "主 Agent", status: "ok", skillTotal: 20,
+          skills: ["tailwind-tokens", "forms-validation", "rest-conventions", "payment-flow", "caching-redis"],
+          dist: { frontend: 9, backend: 6, design: 2, data: 2, ops: 1 },
+          mcp: [
+            { name: "filesystem", transport: "stdio", tools: 12, on: true },
+            { name: "postgres", transport: "stdio", tools: 9, on: true }
+          ],
+          diffs: { add: ["payment-flow", "i18n-locale", "monitoring-alert"], update: ["caching-redis"], remove: ["old-checkout", "legacy-auth"] },
+          audit: [
+            { time: "12-09 16:02", action: "部署 5 项技能", result: "成功", by: "手动", id: "A-1043" },
+            { time: "12-08 11:36", action: "回滚 #A-1037", result: "成功", by: "手动", id: "A-1039" }
+          ]
+        },
+        {
+          id: "shop-qa", name: "QA Agent", status: "diff", skillTotal: 11,
+          skills: ["playwright-e2e", "vitest-unit", "contract-test", "logging-struct"],
+          dist: { frontend: 3, backend: 4, design: 0, data: 2, ops: 2 },
+          mcp: [
+            { name: "filesystem", transport: "stdio", tools: 12, on: true },
+            { name: "postgres", transport: "stdio", tools: 9, on: false }
+          ],
+          diffs: { add: ["playwright-e2e", "load-test"], update: [], remove: [] },
+          audit: [
+            { time: "12-07 14:05", action: "部署 4 项技能", result: "成功", by: "手动", id: "A-1033" },
+            { time: "12-05 10:20", action: "创建项目 Agent", result: "成功", by: "手动", id: "A-1029" }
+          ]
+        }
+      ]
+    }
+  ];
+
+  var TARGETS = [];
+  var TARGET_MAP = {};
+  function buildTargets() {
+    TARGETS = [];
+    TARGET_MAP = {};
+    GLOBAL_AGENTS.forEach(function (a) {
+      var target = { id: a.id, name: a.name, scope: "global", agent: a, project: null };
+      TARGETS.push(target);
+      TARGET_MAP[a.id] = target;
+    });
+    PROJECTS.forEach(function (p) {
+      p.agents.forEach(function (a) {
+        var target = { id: a.id, name: p.name + " / " + a.name, scope: "project", agent: a, project: p };
+        TARGETS.push(target);
+        TARGET_MAP[a.id] = target;
+      });
+    });
+  }
+
+  var MARKET = [
+    { id: "m1", name: "api-contract-review", source: "official", installs: "12.4k", tags: ["API", "评审"], desc: "检查 OpenAPI 契约与实现是否一致，输出可执行的修改清单。", installed: false },
+    { id: "m2", name: "tailwind-advanced", source: "community", installs: "8.9k", tags: ["样式", "前端"], desc: "覆盖 Tailwind 主题扩展、响应式变量与暗色模式的进阶用法。", installed: false },
+    { id: "m3", name: "figma-token-sync", source: "official", installs: "6.2k", tags: ["设计", "Token"], desc: "把 Figma 变量同步为设计 Token，并生成前端可用的主题文件。", installed: false },
+    { id: "m4", name: "postgres-optimizer", source: "community", installs: "4.7k", tags: ["数据库", "性能"], desc: "分析慢查询与执行计划，给出索引和 SQL 改写建议。", installed: false },
+    { id: "m5", name: "k8s-debug", source: "community", installs: "3.1k", tags: ["运维", "K8s"], desc: "按 Pod、Service、Ingress 顺序排查集群故障并保留证据。", installed: false },
+    { id: "m6", name: "security-audit", source: "official", installs: "9.8k", tags: ["安全", "审计"], desc: "对依赖、配置与提交内容做基础安全扫描，输出风险等级。", installed: true }
+  ];
+
+  var MCP_SERVICES = [
+    { id: "s1", name: "filesystem", transport: "stdio", tools: 12, used: "Claude Code、Cline、项目 Agent", status: "ok" },
+    { id: "s2", name: "github", transport: "http", tools: 28, used: "Claude Code、Codex、Cursor", status: "ok" },
+    { id: "s3", name: "postgres", transport: "stdio", tools: 9, used: "Codex、shop-web", status: "warn" },
+    { id: "s4", name: "playwright", transport: "stdio", tools: 6, used: "Claude Code、Cursor", status: "off" }
+  ];
+
+  var BACKUPS = [
+    { time: "2026-12-09 18:30", size: "42.8 MB", type: "自动", note: "部署前快照" },
+    { time: "2026-12-08 20:10", size: "41.2 MB", type: "手动", note: "同步远端前" },
+    { time: "2026-12-07 03:00", size: "40.6 MB", type: "自动", note: "每日备份" }
+  ];
+
+  var $ = function (id) { return document.getElementById(id); };
+  var contentEl = document.querySelector(".content");
+  var toastTimer = null;
+  var currentView = "overview";
+  var selected = new Set();
+  var activeCat = "all";
+  var activeSub = "";
+  var skillQuery = "";
+  var sortMode = "default";
+  var drawerSkillId = null;
+  var contextTarget = null;
+  var currentAgentId = "g-claude";
+  var agentTab = "skills";
+  var currentProjectId = "ash";
+  var currentProjectAgentId = "ash-main";
+  var projectTab = "overview";
+  var marketQuery = "";
+  var marketSource = "all";
+  var targetSel = new Set();
+  var mode = "add";
+  var step = 1;
+  var previewStats = null;
+  var lastApplied = null;
+
+  buildTargets();
+
+  function toast(message) {
+    var el = $("toast");
+    el.textContent = message;
+    el.classList.add("show");
+    if (toastTimer) { clearTimeout(toastTimer); }
+    toastTimer = setTimeout(function () { el.classList.remove("show"); }, 2000);
+  }
+
+  function skillByName(name) {
+    for (var i = 0; i < skills.length; i += 1) {
+      if (skills[i].name === name) { return skills[i]; }
+    }
+    return null;
+  }
+
+  function skillById(id) {
+    for (var i = 0; i < skills.length; i += 1) {
+      if (skills[i].id === id) { return skills[i]; }
+    }
+    return null;
+  }
+
+  function refAgents(name) {
+    var out = [];
+    GLOBAL_AGENTS.forEach(function (a) {
+      if (a.skills.indexOf(name) !== -1) {
+        out.push({ scope: "全局", name: a.name, targetId: a.id });
+      }
+    });
+    PROJECTS.forEach(function (p) {
+      p.agents.forEach(function (a) {
+        if (a.skills.indexOf(name) !== -1) {
+          out.push({ scope: p.name, name: a.name, targetId: a.id });
+        }
+      });
+    });
+    return out;
+  }
+
+  function refCount(name) { return refAgents(name).length; }
+
+  function visibleSkills() {
+    var q = skillQuery.toLowerCase();
+    var list = skills.filter(function (s) {
+      var catOk = activeCat === "all" || s.cat === activeCat;
+      var subOk = !activeSub || s.sub === activeSub;
+      var hay = s.name + " " + s.folder + " " + s.desc + " " + s.tags.join(" ");
+      var qOk = !q || hay.toLowerCase().indexOf(q) !== -1;
+      return catOk && subOk && qOk;
+    });
+    if (sortMode === "refs") {
+      list.sort(function (a, b) { return refCount(b.name) - refCount(a.name) || a.name.localeCompare(b.name); });
+    } else if (sortMode === "updated") {
+      list.sort(function (a, b) { return b.stamp - a.stamp; });
+    } else if (sortMode === "name") {
+      list.sort(function (a, b) { return a.name.localeCompare(b.name); });
+    }
+    return list;
+  }
+
+  function updateBulk() {
+    $("selCount").textContent = "已选 " + selected.size + " 项";
+    $("bulkBar").classList.toggle("show", selected.size > 0 && currentView === "library");
+    var vis = visibleSkills();
+    var visSelected = vis.filter(function (s) { return selected.has(s.id); }).length;
+    var head = $("headCheck");
+    head.checked = vis.length > 0 && visSelected === vis.length;
+    head.indeterminate = visSelected > 0 && visSelected < vis.length;
+  }
+
+  function renderSkills() {
+    var list = visibleSkills();
+    var tbody = $("skillRows");
+    if (!list.length) {
+      tbody.innerHTML = "<tr><td colspan='6' class='empty'>没有匹配的技能，试试其他目录或关键词。</td></tr>";
+    } else {
+      tbody.innerHTML = list.map(function (s) {
+        var n = refCount(s.name);
+        var refHTML = n > 0 ? "<b>" + n + "</b> 个" : "<span class='zero'>0 个</span>";
+        return "<tr data-id='" + s.id + "'>" +
+          "<td class='c-check'><input type='checkbox' class='row-check' value='" + s.id + "'" +
+            (selected.has(s.id) ? " checked" : "") + " aria-label='选择 " + s.name + "'></td>" +
+          "<td><span class='skill-name' title='" + s.name + "'>" + s.name + "</span>" +
+            "<span class='skill-desc' title='" + s.desc + "'>" + s.desc + "</span></td>" +
+          "<td><span class='folder' title='" + s.folder + "'>" + s.folder + "</span></td>" +
+          "<td class='col-tags'><span class='tags'><span class='tag'>" + s.tags[0] + "</span><span class='tag'>" + s.tags[1] + "</span></span></td>" +
+          "<td class='c-ref col-ref'>" + refHTML + "</td>" +
+          "<td class='c-time col-time'>" + s.updated + "</td>" +
+        "</tr>";
+      }).join("");
+    }
+    $("visibleCount").textContent = list.length;
+    $("titleCount").textContent = skills.length;
+    $("libraryBadge").textContent = "本地目录 · " + skills.length;
+    var navCount = document.querySelector(".nav-item[data-view='library'] .nav-count");
+    if (navCount) { navCount.textContent = skills.length; }
+    var label = activeCat === "all" ? "全部目录" : activeCat;
+    if (activeCat === "frontend" && activeSub) { label = "frontend / " + activeSub; }
+    $("filterHint").textContent = label + " · " + list.length + " 项";
+    updateBulk();
+  }
+
+  function renderDrawer() {
+    var drawer = $("skillDrawer");
+    var s = drawerSkillId ? skillById(drawerSkillId) : null;
+    if (!s) {
+      drawer.innerHTML = "<div class='drawer-empty'><span class='glyph' aria-hidden='true'>▤</span>" +
+        "<span>从左侧选择一个技能<br>查看路径、引用与操作</span></div>";
+      return;
+    }
+    var refs = refAgents(s.name);
+    var refHTML = refs.length
+      ? refs.map(function (r) {
+          return "<li class='ref-item'><span class='scope'>" + r.scope + "</span><span class='name'>" + r.name + "</span></li>";
+        }).join("")
+      : "<li class='ref-empty'>尚未被任何 Agent 引用</li>";
+    drawer.innerHTML =
+      "<div class='drawer-head'><h2 class='drawer-name'>" + s.name + "</h2>" +
+        "<button class='icon-btn' type='button' data-drawer-action='close' title='关闭详情' aria-label='关闭详情'>×</button></div>" +
+      "<p class='drawer-path'>skills/" + s.folder + "</p>" +
+      "<div class='drawer-tags'>" + s.tags.map(function (t) { return "<span class='tag'>" + t + "</span>"; }).join("") + "</div>" +
+      "<p class='drawer-desc'>" + s.desc + "</p>" +
+      "<dl class='kv'><dt>来源</dt><dd>本地技能库</dd><dt>更新时间</dt><dd>" + s.updated + "</dd>" +
+        "<dt>引用数</dt><dd>" + refs.length + " 个 Agent</dd><dt>磁盘</dt><dd>未直接写入</dd></dl>" +
+      "<div class='drawer-section-title'>被引用于</div>" +
+      "<ul class='ref-list'>" + refHTML + "</ul>" +
+      "<div class='drawer-actions'>" +
+        "<button class='btn btn-sm' type='button' data-drawer-action='open'>打开目录</button>" +
+        "<button class='btn btn-sm btn-danger' type='button' data-drawer-action='remove'>从技能库移除</button>" +
+      "</div>";
+  }
+
+  function openDrawer(id) {
+    drawerSkillId = id;
+    renderDrawer();
+  }
+
+  function switchView(view) {
+    currentView = view;
+    document.querySelectorAll(".nav-item[data-view]").forEach(function (item) {
+      item.classList.toggle("active", item.getAttribute("data-view") === view);
+    });
+    document.querySelectorAll(".view").forEach(function (el) {
+      el.classList.toggle("active", el.id === "view-" + view);
+    });
+    if (view === "agents") {
+      renderAgentList();
+      renderAgentDetail();
+    }
+    if (view === "projects") {
+      renderProjectList();
+      renderProjectAgents();
+      renderProjectDetail();
+    }
+    contentEl.scrollTop = 0;
+    updateBulk();
+  }
+
+  function showContextBanner(project, agent, targetId) {
+    $("contextText").textContent = "正在为 " + project.name + " / " + agent.name + " 分配技能";
+    $("contextBanner").hidden = false;
+    contextTarget = targetId;
+    switchView("library");
+  }
+
+  function targetRowHTML(agent) {
+    var checked = targetSel.has(agent.id);
+    return "<label class='target-row" + (checked ? " selected" : "") + "'>" +
+      "<input type='checkbox' class='target-check' value='" + agent.id + "'" + (checked ? " checked" : "") + ">" +
+      "<span class='tname'>" + agent.name + "</span>" +
+      "<span class='tmeta'>当前已启用 " + agent.skills.length + "/" + agent.skillTotal + "</span>" +
+    "</label>";
+  }
+
+  function renderTargets() {
+    $("assignGlobalList").innerHTML = GLOBAL_AGENTS.map(function (a) {
+      return targetRowHTML(a);
+    }).join("");
+
+    $("assignProjectList").innerHTML = PROJECTS.map(function (p) {
+      return "<div class='proj'>" +
+        "<div class='proj-head'>" +
+          "<div><span class='proj-name'>" + p.name + "</span><span class='proj-path'>" + p.path + "</span></div>" +
+          "<span class='proj-meta'>" + p.agents.length + " 个项目 Agent</span>" +
+        "</div>" +
+        "<div class='proj-body'>" + p.agents.map(function (a) {
+          return targetRowHTML(a);
+        }).join("") + "</div>" +
+      "</div>";
+    }).join("");
+  }
+
+  function setScope(next) {
+    document.querySelectorAll(".scope-tab").forEach(function (tab) {
+      tab.classList.toggle("active", tab.getAttribute("data-scope") === next);
+    });
+    document.querySelectorAll(".scope-panel").forEach(function (panel) {
+      panel.classList.toggle("active", panel.getAttribute("data-scope") === next);
+    });
+  }
+
+  function setMode(next) {
+    mode = next;
+    document.querySelectorAll("#modeSeg button").forEach(function (btn) {
+      btn.classList.toggle("active", btn.getAttribute("data-mode") === next);
+    });
+    $("modeHint").textContent = next === "add"
+      ? "只新增缺失的技能，不改动目标上已启用的其他技能。"
+      : "同步为所选：目标上未勾选的已启用技能将被移除。";
+  }
+
+  function syncFooter() {
+    if (step === 2) {
+      $("footInfo").textContent = previewStats ? "共 " + previewStats.changes + " 条变更" : "预览变更";
+    } else if (step === 3) {
+      $("footInfo").textContent = "分配完成";
+    } else {
+      $("footInfo").textContent = "已选 " + targetSel.size + " 个目标";
+    }
+    $("next1").disabled = targetSel.size === 0 || selected.size === 0;
+  }
+
+  function buildPreview() {
+    var chosen = skills.filter(function (s) { return selected.has(s.id); });
+    var chosenNames = chosen.map(function (s) { return s.name; });
+    var chosenSet = {};
+    chosenNames.forEach(function (n) { chosenSet[n] = true; });
+    var targets = Array.from(targetSel).map(function (id) { return TARGET_MAP[id]; }).filter(Boolean);
+
+    var add = [];
+    var remove = [];
+    var keep = [];
+    targets.forEach(function (t) {
+      var have = t.agent.skills;
+      chosen.forEach(function (s) {
+        if (have.indexOf(s.name) !== -1) {
+          keep.push({ target: t.name, skill: s.name, kind: "keep", note: "已启用，保持不变" });
+        } else {
+          add.push({ target: t.name, skill: s.name, kind: "add", note: "目标上未启用" });
+        }
+      });
+      if (mode === "sync") {
+        have.forEach(function (name) {
+          if (!chosenSet[name]) {
+            remove.push({ target: t.name, skill: name, kind: "remove", note: "同步模式移除" });
+          }
+        });
+      }
+    });
+
+    previewStats = {
+      chosen: chosen.length,
+      targets: targets.length,
+      add: add.length,
+      remove: remove.length,
+      keep: keep.length,
+      changes: add.length + remove.length
+    };
+
+    $("pvTargets").textContent = targets.length;
+    $("pvAdded").textContent = add.length;
+    $("pvRemoved").textContent = remove.length;
+    $("pvKeep").textContent = keep.length;
+    $("pvWarn").hidden = remove.length === 0;
+
+    var rows = remove.concat(add).concat(keep).slice(0, 14);
+    if (!rows.length) {
+      $("pvRows").innerHTML = "<tr><td colspan='4' class='empty'>没有可展示的变更</td></tr>";
+    } else {
+      $("pvRows").innerHTML = rows.map(function (r) {
+        var badge = r.kind === "add" ? "＋新增" : (r.kind === "remove" ? "−移除" : "不变");
+        return "<tr>" +
+          "<td title='" + r.target + "'>" + r.target + "</td>" +
+          "<td title='" + r.skill + "'>" + r.skill + "</td>" +
+          "<td><span class='act " + r.kind + "'>" + badge + "</span></td>" +
+          "<td title='" + r.note + "'>" + r.note + "</td>" +
+        "</tr>";
+      }).join("");
+    }
+    $("pvNote").textContent = "共 " + (add.length + remove.length + keep.length) + " 条明细，此处展示前 14 条；分配只修改配置，不写入磁盘。";
+  }
+
+  function fillSuccess() {
+    if (!lastApplied) {
+      $("successText").textContent = "分配完成";
+      $("successSub").textContent = "可继续调整，或前往目标工作区执行部署。";
+      return;
+    }
+    $("successText").textContent = "已将 " + lastApplied.skills + " 项技能分配到 " + lastApplied.targets + " 个目标";
+    $("successSub").textContent = "新增 " + lastApplied.added + " 条，移除 " + lastApplied.removed + " 条；只改配置，不写磁盘。";
+  }
+
+  function setStep(next) {
+    step = next;
+    document.querySelectorAll(".step").forEach(function (el) {
+      var idx = Number(el.getAttribute("data-step"));
+      el.classList.toggle("active", idx === next);
+      el.classList.toggle("done", idx < next);
+    });
+    document.querySelectorAll(".step-panel").forEach(function (panel) {
+      panel.classList.toggle("active", Number(panel.getAttribute("data-step")) === next);
+    });
+    document.querySelectorAll(".foot-group").forEach(function (group) {
+      group.classList.toggle("active", Number(group.getAttribute("data-step")) === next);
+    });
+    if (next === 2) { buildPreview(); }
+    if (next === 3) { fillSuccess(); }
+    syncFooter();
+    $("modalBody").scrollTop = 0;
+  }
+
+  function closeModal() {
+    $("overlay").classList.remove("open");
+  }
+
+  function openAssign() {
+    if (selected.size === 0) {
+      toast("请先勾选至少 1 项技能");
+      return;
+    }
+    targetSel.clear();
+    renderTargets();
+    if (contextTarget && TARGET_MAP[contextTarget]) {
+      targetSel.add(contextTarget);
+      var cb = $("overlay").querySelector(".target-check[value='" + contextTarget + "']");
+      if (cb) {
+        cb.checked = true;
+        cb.closest(".target-row").classList.add("selected");
+      }
+    }
+    setMode("add");
+    setScope(contextTarget && TARGET_MAP[contextTarget] && TARGET_MAP[contextTarget].scope === "project" ? "project" : "global");
+    setStep(1);
+    $("overlay").classList.add("open");
+    syncFooter();
+  }
+
+  function applyAssignment() {
+    var chosen = skills.filter(function (s) { return selected.has(s.id); });
+    var chosenNames = chosen.map(function (s) { return s.name; });
+    var chosenSet = {};
+    chosenNames.forEach(function (n) { chosenSet[n] = true; });
+    var targets = Array.from(targetSel).map(function (id) { return TARGET_MAP[id]; }).filter(Boolean);
+    var stats = previewStats || { add: 0, remove: 0 };
+
+    var firstTarget = targets[0] || null;
+    targets.forEach(function (t) {
+      var next = t.agent.skills;
+      if (mode === "sync") {
+        next = next.filter(function (name) { return chosenSet[name]; });
+      }
+      chosenNames.forEach(function (name) {
+        if (next.indexOf(name) === -1) { next.push(name); }
+      });
+      t.agent.skills = next;
+    });
+
+    lastApplied = {
+      skills: chosen.length,
+      targets: targets.length,
+      added: stats.add,
+      removed: stats.remove,
+      targetId: firstTarget ? firstTarget.id : null
+    };
+
+    renderSkills();
+    renderDrawer();
+    renderAgentList();
+    renderAgentDetail();
+    renderProjectList();
+    renderProjectAgents();
+    renderProjectDetail();
+    setStep(3);
+  }
+
+  /* Library interactions */
+  $("skillRows").addEventListener("click", function (e) {
+    if (e.target.closest("input")) { return; }
+    var row = e.target.closest("tr[data-id]");
+    if (row) { openDrawer(row.getAttribute("data-id")); }
+  });
+
+  $("skillRows").addEventListener("change", function (e) {
+    var cb = e.target.closest(".row-check");
+    if (!cb) { return; }
+    if (cb.checked) { selected.add(cb.value); } else { selected.delete(cb.value); }
+    updateBulk();
+  });
+
+  $("headCheck").addEventListener("change", function () {
+    visibleSkills().forEach(function (s) {
+      if ($("headCheck").checked) { selected.add(s.id); } else { selected.delete(s.id); }
+    });
+    renderSkills();
+  });
+
+  $("skillTree").addEventListener("click", function (e) {
+    var caret = e.target.closest("[data-toggle]");
+    if (caret) {
+      var group = caret.closest(".tree-group");
+      if (group) { group.classList.toggle("open"); }
+      return;
+    }
+    var item = e.target.closest(".tree-item");
+    if (!item) { return; }
+    activeCat = item.getAttribute("data-cat") || "all";
+    activeSub = item.getAttribute("data-sub") || "";
+    document.querySelectorAll("#skillTree .tree-item").forEach(function (el) {
+      el.classList.toggle("active", el === item);
+    });
+    renderSkills();
+  });
+
+  $("skillSearch").addEventListener("input", function (e) {
+    skillQuery = e.target.value.trim();
+    renderSkills();
+  });
+
+  $("skillSort").addEventListener("change", function (e) {
+    sortMode = e.target.value;
+    renderSkills();
+  });
+
+  $("selectAllInFilter").addEventListener("click", function () {
+    visibleSkills().forEach(function (s) { selected.add(s.id); });
+    renderSkills();
+  });
+
+  $("clearSel").addEventListener("click", function () {
+    selected.clear();
+    renderSkills();
+  });
+
+  $("openAssign").addEventListener("click", openAssign);
+  $("installSkill").addEventListener("click", function () { toast("安装入口已打开，可选择本地技能文件夹"); });
+
+  $("contextClose").addEventListener("click", function () {
+    $("contextBanner").hidden = true;
+    contextTarget = null;
+  });
+
+  $("skillDrawer").addEventListener("click", function (e) {
+    var btn = e.target.closest("[data-drawer-action]");
+    if (!btn) { return; }
+    var action = btn.getAttribute("data-drawer-action");
+    if (action === "close") {
+      drawerSkillId = null;
+      renderDrawer();
+      return;
+    }
+    if (action === "open") {
+      toast("已打开技能目录（原型演示）");
+      return;
+    }
+    if (action === "remove") {
+      var s = skillById(drawerSkillId);
+      if (!s) { return; }
+      skills = skills.filter(function (item) { return item.id !== s.id; });
+      GLOBAL_AGENTS.forEach(function (a) {
+        a.skills = a.skills.filter(function (name) { return name !== s.name; });
+      });
+      PROJECTS.forEach(function (p) {
+        p.agents.forEach(function (a) {
+          a.skills = a.skills.filter(function (name) { return name !== s.name; });
+        });
+      });
+      selected.delete(s.id);
+      drawerSkillId = null;
+      renderSkills();
+      renderDrawer();
+      renderAgentList();
+      renderAgentDetail();
+      renderProjectAgents();
+      renderProjectDetail();
+      toast("已从技能库移除 " + s.name);
+    }
+  });
+
+  /* Modal interactions */
+  $("closeModal").addEventListener("click", closeModal);
+  $("cancel1").addEventListener("click", closeModal);
+  $("overlay").addEventListener("mousedown", function (e) {
+    if (e.target === $("overlay")) { closeModal(); }
+  });
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape" && $("overlay").classList.contains("open")) { closeModal(); }
+  });
+
+  $("scopeTabs").addEventListener("click", function (e) {
+    var tab = e.target.closest(".scope-tab");
+    if (tab) { setScope(tab.getAttribute("data-scope")); }
+  });
+
+  $("modeSeg").addEventListener("click", function (e) {
+    var btn = e.target.closest("button[data-mode]");
+    if (btn) { setMode(btn.getAttribute("data-mode")); }
+  });
+
+  $("modalBody").addEventListener("change", function (e) {
+    var cb = e.target.closest(".target-check");
+    if (!cb) { return; }
+    if (cb.checked) { targetSel.add(cb.value); } else { targetSel.delete(cb.value); }
+    var row = cb.closest(".target-row");
+    if (row) { row.classList.toggle("selected", cb.checked); }
+    syncFooter();
+  });
+
+  $("next1").addEventListener("click", function () {
+    if (targetSel.size === 0) {
+      toast("请先选择至少 1 个目标");
+      return;
+    }
+    setStep(2);
+  });
+  $("prev2").addEventListener("click", function () { setStep(1); });
+  $("confirm2").addEventListener("click", applyAssignment);
+  $("assignMore").addEventListener("click", function () {
+    targetSel.clear();
+    renderTargets();
+    setStep(1);
+  });
+  $("goDeploy").addEventListener("click", function () {
+    closeModal();
+    if (lastApplied && lastApplied.targetId && TARGET_MAP[lastApplied.targetId] && TARGET_MAP[lastApplied.targetId].scope === "project") {
+      var t = TARGET_MAP[lastApplied.targetId];
+      currentProjectId = t.project.id;
+      currentProjectAgentId = t.agent.id;
+      projectTab = "deploy";
+    }
+    switchView("projects");
+    toast("已切换到项目工作区，确认差异后执行部署");
+  });
+
+  /* Agents */
+  function agentById(id) {
+    for (var i = 0; i < GLOBAL_AGENTS.length; i += 1) {
+      if (GLOBAL_AGENTS[i].id === id) { return GLOBAL_AGENTS[i]; }
+    }
+    return null;
+  }
+
+  function statusText(status) {
+    return status === "ok" ? "正常" : (status === "diff" ? "有差异" : "未部署");
+  }
+
+  function deployStateText(status) {
+    return status === "ok" ? "已部署" : (status === "diff" ? "有差异" : "未部署");
+  }
+
+  function renderAgentList() {
+    $("agentList").innerHTML = "<div class='agent-list-head'>全局 Agent · " + GLOBAL_AGENTS.length + "</div>" +
+      GLOBAL_AGENTS.map(function (a) {
+        return "<button class='agent-item" + (a.id === currentAgentId ? " active" : "") + "' type='button' data-agent-id='" + a.id + "'>" +
+          "<span class='agent-item-top'><span class='dot " + a.status + "'></span>" +
+            "<span class='agent-item-name'>" + a.name + "</span></span>" +
+          "<span class='agent-item-meta'>" + a.skillTotal + " 项技能<span class='sep'></span>" + deployStateText(a.status) + "</span>" +
+        "</button>";
+      }).join("");
+  }
+
+  function diffGroupHTML(kind, label, items) {
+    var body = items.length
+      ? items.map(function (name) {
+          var note = kind === "add" ? "等待写入" : (kind === "update" ? "版本不一致" : "磁盘存在但配置未引用");
+          var badge = kind === "add" ? "＋新增" : (kind === "update" ? "↻更新" : "−删除");
+          return "<div class='diff-line'><span class='badge " + (kind === "add" ? "ok" : (kind === "update" ? "warn" : "new")) + "'>" + badge + "</span>" +
+            "<span class='path'>" + name + "</span><span class='card-hint'>" + note + "</span></div>";
+        }).join("")
+      : "<div class='diff-empty'>无</div>";
+    return "<div class='diff-group'>" +
+      "<div class='diff-head " + kind + "'><span class='d-name'>" + label + "</span><span class='d-count'>" + items.length + " 项</span></div>" +
+      "<div class='diff-body'>" + body + "</div>" +
+    "</div>";
+  }
+
+  function agentPanelHTML(a) {
+    if (agentTab === "skills") {
+      var rows = a.skills.map(function (name) {
+        var s = skillByName(name);
+        var cat = s ? s.folder : "—";
+        var on = a.disabled.indexOf(name) === -1;
+        return "<tr>" +
+          "<td><span class='skill-name'>" + name + "</span></td>" +
+          "<td><span class='folder'>" + cat + "</span></td>" +
+          "<td class='center'><label class='switch'><input type='checkbox' data-skill-toggle='" + name + "'" + (on ? " checked" : "") + " aria-label='启用 " + name + "'><span class='slider'></span></label></td>" +
+          "<td class='card-hint'>技能库</td>" +
+        "</tr>";
+      }).join("");
+      return "<div class='inline-hint'><span>单技能开关仅用于微调，批量分配请去技能库。</span>" +
+          "<button class='link-btn' type='button' data-goto='library'>去技能库 →</button></div>" +
+        "<div class='pv-table-wrap'><table class='data-table'>" +
+          "<colgroup><col style='width:40%'><col style='width:30%'><col style='width:64px'><col></colgroup>" +
+          "<thead><tr><th>技能</th><th>目录</th><th class='center'>启用</th><th>来源</th></tr></thead>" +
+          "<tbody>" + rows + "</tbody></table></div>" +
+        "<div class='list-foot'><span>展示 <b>" + a.skills.length + "</b> / " + a.skillTotal + " 项</span>" +
+          "<span class='muted'>开关只改该 Agent 的配置</span></div>";
+    }
+    if (agentTab === "mcp") {
+      return "<p class='panel-hint'>MCP 服务由全局配置提供，可在这里临时启停。</p>" +
+        a.mcp.map(function (s, i) {
+          return "<div class='mcp-mini'>" +
+            "<span class='m-name'>" + s.name + "</span>" +
+            "<span class='m-transport'>" + s.transport + "</span>" +
+            "<span class='m-tools'>" + s.tools + " 个工具</span>" +
+            "<label class='switch'><input type='checkbox' data-mcp-toggle='" + i + "'" + (s.on ? " checked" : "") + " aria-label='启用 " + s.name + "'><span class='slider'></span></label>" +
+          "</div>";
+        }).join("") +
+        "<p class='pv-note'>探针只初始化并列出工具，不调用业务工具。</p>";
+    }
+    if (agentTab === "diff") {
+      var d = a.diffs;
+      var total = d.add.length + d.update.length + d.remove.length;
+      var content = total === 0
+        ? "<div class='inline-hint'><span>配置与磁盘一致，暂无待部署变更。</span><span class='badge ok'>已同步</span></div>"
+        : diffGroupHTML("add", "新增", d.add) + diffGroupHTML("update", "更新", d.update) + diffGroupHTML("remove", "删除", d.remove);
+      return content +
+        "<div class='toolbar' style='margin-top:12px;margin-bottom:0'><span class='card-hint'>共 " + total + " 项差异</span>" +
+          "<span class='toolbar-spacer'></span>" +
+          "<button class='btn btn-primary' type='button' data-agent-action='deploy'>部署到磁盘</button></div>";
+    }
+    return "<div class='pv-table-wrap'><table class='data-table'>" +
+        "<colgroup><col style='width:110px'><col><col style='width:70px'><col style='width:56px'></colgroup>" +
+        "<thead><tr><th>时间</th><th>动作</th><th>结果</th><th></th></tr></thead>" +
+        "<tbody>" + a.audit.map(function (r) {
+          return "<tr><td class='c-time'>" + r.time + "</td><td>" + r.action + "</td>" +
+            "<td><span class='badge " + (r.result === "成功" ? "ok" : "new") + "'>" + r.result + "</span></td>" +
+            "<td><button class='link-btn' type='button' data-agent-action='rollback' data-audit='" + r.id + "'>回滚</button></td></tr>";
+        }).join("") + "</tbody></table></div>" +
+      "<p class='pv-note'>审计记录由部署动作写入。独立的部署记录页面已移除，数据继续服务于回滚。</p>";
+  }
+
+  function renderAgentDetail() {
+    var a = agentById(currentAgentId) || GLOBAL_AGENTS[0];
+    currentAgentId = a.id;
+    var tabs = [
+      { id: "skills", label: "技能" },
+      { id: "mcp", label: "MCP" },
+      { id: "diff", label: "部署差异" },
+      { id: "audit", label: "最近部署" }
+    ];
+    $("agentDetail").innerHTML =
+      "<div class='detail-head'>" +
+        "<div><div class='detail-title-row'><span class='dot " + a.status + "'></span><h2 class='detail-title'>" + a.name + "</h2>" +
+          "<span class='badge " + (a.status === "ok" ? "ok" : (a.status === "diff" ? "warn" : "new")) + "'>" + statusText(a.status) + "</span></div>" +
+          "<p class='detail-path'>" + a.path + "</p>" +
+          "<div class='detail-meta'>" + a.skillTotal + " 项技能 · " + a.mcp.length + " 个 MCP 服务 · 最近部署 " + a.audit[0].time + "</div>" +
+        "</div>" +
+        "<div class='detail-actions'>" +
+          "<button class='btn btn-primary' type='button' data-agent-action='deploy'>部署</button>" +
+          "<button class='btn' type='button' data-agent-action='rollback' data-audit='" + a.audit[0].id + "'>回滚</button>" +
+          "<button class='btn' type='button' data-agent-action='open'>打开目录</button>" +
+        "</div>" +
+      "</div>" +
+      "<div class='tabs'>" + tabs.map(function (t) {
+        return "<button class='tab" + (agentTab === t.id ? " active" : "") + "' type='button' data-atab='" + t.id + "'>" + t.label + "</button>";
+      }).join("") + "</div>" +
+      "<div class='panel'>" + agentPanelHTML(a) + "</div>";
+  }
+
+  function deployAgent(a) {
+    var total = a.diffs.add.length + a.diffs.update.length + a.diffs.remove.length;
+    if (total === 0) {
+      toast(a.name + " 已与磁盘一致，无需部署");
+      return;
+    }
+    a.diffs = { add: [], update: [], remove: [] };
+    a.status = "ok";
+    a.audit.unshift({ time: "刚刚", action: "部署 " + total + " 项变更", result: "成功", by: "手动", id: "A-1044" });
+    renderAgentList();
+    renderAgentDetail();
+    toast("已部署 " + total + " 项变更到 " + a.path);
+  }
+
+  $("agentList").addEventListener("click", function (e) {
+    var item = e.target.closest("[data-agent-id]");
+    if (!item) { return; }
+    currentAgentId = item.getAttribute("data-agent-id");
+    renderAgentList();
+    renderAgentDetail();
+  });
+
+  $("agentDetail").addEventListener("click", function (e) {
+    var tab = e.target.closest("[data-atab]");
+    if (tab) {
+      agentTab = tab.getAttribute("data-atab");
+      renderAgentDetail();
+      return;
+    }
+    var action = e.target.closest("[data-agent-action]");
+    if (!action) { return; }
+    var a = agentById(currentAgentId);
+    if (!a) { return; }
+    var kind = action.getAttribute("data-agent-action");
+    if (kind === "deploy") { deployAgent(a); }
+    if (kind === "rollback") {
+      var auditId = action.getAttribute("data-audit") || "上一版本";
+      toast("已回滚 " + a.name + " 到 " + auditId + " 对应的审计快照");
+    }
+    if (kind === "open") { toast("已打开 " + a.path + "（原型演示）"); }
+  });
+
+  $("agentDetail").addEventListener("change", function (e) {
+    var a = agentById(currentAgentId);
+    if (!a) { return; }
+    var skillToggle = e.target.closest("[data-skill-toggle]");
+    if (skillToggle) {
+      var name = skillToggle.getAttribute("data-skill-toggle");
+      if (skillToggle.checked) {
+        a.disabled = a.disabled.filter(function (n) { return n !== name; });
+        toast("已启用 " + name + "（仅微调）");
+      } else {
+        if (a.disabled.indexOf(name) === -1) { a.disabled.push(name); }
+        toast("已停用 " + name + "（仅微调）");
+      }
+      return;
+    }
+    var mcpToggle = e.target.closest("[data-mcp-toggle]");
+    if (mcpToggle) {
+      var idx = Number(mcpToggle.getAttribute("data-mcp-toggle"));
+      if (a.mcp[idx]) {
+        a.mcp[idx].on = mcpToggle.checked;
+        toast("已" + (mcpToggle.checked ? "启用" : "停用") + " MCP 服务 " + a.mcp[idx].name);
+      }
+    }
+  });
+
+  /* Projects */
+  function projectById(id) {
+    for (var i = 0; i < PROJECTS.length; i += 1) {
+      if (PROJECTS[i].id === id) { return PROJECTS[i]; }
+    }
+    return null;
+  }
+
+  function projectAgentById(project, id) {
+    if (!project) { return null; }
+    for (var i = 0; i < project.agents.length; i += 1) {
+      if (project.agents[i].id === id) { return project.agents[i]; }
+    }
+    return null;
+  }
+
+  function renderProjectList() {
+    var p = projectById(currentProjectId) || PROJECTS[0];
+    if (p) { currentProjectId = p.id; }
+    $("projectList").innerHTML = "<div class='project-list-head'><span>项目</span><span>" + PROJECTS.length + "</span></div>" +
+      PROJECTS.map(function (project) {
+        var diff = project.agents.some(function (a) { return a.status === "diff"; });
+        return "<button class='project-item" + (project.id === currentProjectId ? " active" : "") + "' type='button' data-project-id='" + project.id + "'>" +
+          "<span class='project-name'>" + project.name + "</span>" +
+          "<span class='project-meta'>" + project.agents.length + " 个 Agent · " + (diff ? "有差异" : "已同步") + "</span>" +
+        "</button>";
+      }).join("");
+  }
+
+  function renderProjectAgents() {
+    var p = projectById(currentProjectId) || PROJECTS[0];
+    if (!p) { $("projectAgents").innerHTML = ""; return; }
+    if (!projectAgentById(p, currentProjectAgentId)) {
+      currentProjectAgentId = p.agents[0].id;
+    }
+    $("projectAgents").innerHTML =
+      "<div class='project-agents-head'><b>" + p.name + "</b><span>" + p.path + "</span></div>" +
+      p.agents.map(function (a) {
+        return "<button class='pagent" + (a.id === currentProjectAgentId ? " active" : "") + "' type='button' data-pagent-id='" + a.id + "'>" +
+          "<span class='pagent-top'><span class='dot " + a.status + "'></span><span class='pagent-name'>" + a.name + "</span></span>" +
+          "<span class='pagent-meta'>" + a.skillTotal + " 项技能 · " + deployStateText(a.status) + "</span>" +
+        "</button>";
+      }).join("");
+  }
+
+  function projectOverviewHTML(p, a) {
+    var total = 0;
+    Object.keys(a.dist).forEach(function (k) { total += a.dist[k]; });
+    var distMax = 10;
+    var distRows = Object.keys(a.dist).map(function (k) {
+      var n = a.dist[k];
+      return "<div class='dist-row'><span class='dist-label'>" + k + "</span>" +
+        "<span class='dist-bar'><i style='width:" + Math.min(100, Math.round(n / distMax * 100)) + "%'></i></span>" +
+        "<span class='dist-num'>" + n + "</span></div>";
+    }).join("");
+    return "<div class='inline-hint'><span>技能分配统一在技能库完成，项目只读展示引用结果。</span>" +
+        "<button class='link-btn' type='button' data-paction='goto-library'>去技能库分配 →</button></div>" +
+      "<div class='meta-grid'>" +
+        "<div class='meta-cell'><div class='k'>项目路径</div><div class='v mono' title='" + p.path + "'>" + p.path + "</div></div>" +
+        "<div class='meta-cell'><div class='k'>项目内 Agent</div><div class='v'>" + p.agents.length + " 个</div></div>" +
+        "<div class='meta-cell'><div class='k'>技能引用总数</div><div class='v'>" + total + " 项</div></div>" +
+        "<div class='meta-cell'><div class='k'>最近部署</div><div class='v'>" + a.audit[0].time + "</div></div>" +
+      "</div>" +
+      "<div class='subcard'>" +
+        "<div class='subcard-head'><h3 class='subcard-title'>技能引用（只读）</h3>" +
+          "<button class='btn btn-sm' type='button' data-paction='goto-library'>去技能库分配</button></div>" +
+        "<p class='subcard-sub'>按目录统计当前 Agent 的引用，真实配置来自技能库。</p>" +
+        distRows +
+        "<div class='list-foot' style='padding:8px 0 0;background:transparent;border-top:1px solid var(--border-soft);margin-top:6px'>" +
+          "<span>合计 <b>" + total + "</b> 项引用</span><span class='muted'>项目页没有技能分配页签</span></div>" +
+      "</div>";
+  }
+
+  function projectDeployHTML(p, a) {
+    var d = a.diffs;
+    var total = d.add.length + d.update.length + d.remove.length;
+    var content = total === 0
+      ? "<div class='inline-hint'><span>项目目录与配置一致，无需部署。</span><span class='badge ok'>已同步</span></div>"
+      : diffGroupHTML("add", "新增", d.add) + diffGroupHTML("update", "更新", d.update) + diffGroupHTML("remove", "删除", d.remove);
+    return content +
+      "<div class='toolbar' style='margin-top:12px;margin-bottom:12px'><span class='card-hint'>部署作用于 " + p.path + "</span>" +
+        "<span class='toolbar-spacer'></span>" +
+        "<button class='btn btn-primary' type='button' data-paction='deploy-project'>部署项目</button></div>" +
+      "<div class='subcard'><div class='subcard-head'><h3 class='subcard-title'>最近部署</h3><span class='card-hint'>来自审计</span></div>" +
+        "<table class='data-table'><colgroup><col style='width:96px'><col><col style='width:64px'><col style='width:50px'></colgroup>" +
+        "<thead><tr><th>时间</th><th>动作</th><th>结果</th><th></th></tr></thead><tbody>" +
+        a.audit.map(function (r) {
+          return "<tr><td class='c-time'>" + r.time + "</td><td>" + r.action + "</td>" +
+            "<td><span class='badge " + (r.result === "成功" ? "ok" : "new") + "'>" + r.result + "</span></td>" +
+            "<td><button class='link-btn' type='button' data-paction='rollback' data-audit='" + r.id + "'>回滚</button></td></tr>";
+        }).join("") +
+        "</tbody></table></div>";
+  }
+
+  function projectMcpHTML(p) {
+    return "<p class='panel-hint'>项目级 MCP 服务只对 " + p.name + " 生效，不影响全局 Agent。</p>" +
+      p.mcp.map(function (s, i) {
+        return "<div class='mcp-mini'><span class='m-name'>" + s.name + "</span>" +
+          "<span class='m-transport'>" + s.transport + "</span>" +
+          "<span class='m-tools'>" + s.tools + " 个工具</span>" +
+          "<label class='switch'><input type='checkbox' data-project-mcp='" + i + "'" + (s.on ? " checked" : "") + " aria-label='启用 " + s.name + "'><span class='slider'></span></label></div>";
+      }).join("") +
+      "<p class='pv-note'>项目级服务随项目目录移动；探针只初始化并列出工具。</p>";
+  }
+
+  function projectSettingsHTML(p) {
+    return "<div class='settings-stack'>" +
+      "<div class='setting-row'><div class='label'><b>部署模式</b><span>链接保留单一来源；复制适合无法访问技能库的目录</span></div>" +
+        "<div class='seg'><button type='button' data-pmode='link'" + (p.mode === "link" ? " class='active'" : "") + ">链接</button>" +
+        "<button type='button' data-pmode='copy'" + (p.mode === "copy" ? " class='active'" : "") + ">复制</button></div></div>" +
+      "<div class='setting-row'><div class='label'><b>自动同步</b><span>检测到技能库变更时提示部署，不自动写入磁盘</span></div>" +
+        "<label class='switch'><input type='checkbox' id='projectAutoSync'" + (p.auto ? " checked" : "") + " aria-label='自动同步'><span class='slider'></span></label></div>" +
+      "<div class='setting-row'><div class='label'><b>项目目录</b><span class='mono'>" + p.path + "</span></div>" +
+        "<button class='btn btn-sm' type='button' data-paction='open-dir'>打开目录</button></div>" +
+      "<div class='setting-row'><div class='label'><b>移除项目</b><span>只移除项目作用域，不删除技能库与全局 Agent</span></div>" +
+        "<button class='btn btn-sm btn-danger' type='button' data-paction='remove-project'>移除项目</button></div>" +
+    "</div>";
+  }
+
+  function renderProjectDetail() {
+    var p = projectById(currentProjectId) || PROJECTS[0];
+    if (!p) { $("projectDetail").innerHTML = "<div class='drawer-empty'>当前没有项目</div>"; return; }
+    if (!projectAgentById(p, currentProjectAgentId)) { currentProjectAgentId = p.agents[0].id; }
+    var a = projectAgentById(p, currentProjectAgentId);
+    var tabs = [
+      { id: "overview", label: "概览" },
+      { id: "deploy", label: "部署" },
+      { id: "mcp", label: "MCP" },
+      { id: "settings", label: "设置" }
+    ];
+    var panel = projectTab === "deploy" ? projectDeployHTML(p, a)
+      : projectTab === "mcp" ? projectMcpHTML(p)
+      : projectTab === "settings" ? projectSettingsHTML(p)
+      : projectOverviewHTML(p, a);
+    $("projectDetail").innerHTML =
+      "<div class='detail-head'>" +
+        "<div><div class='detail-title-row'><span class='dot " + a.status + "'></span>" +
+          "<h2 class='detail-title'>" + p.name + " / " + a.name + "</h2>" +
+          "<span class='badge " + (a.status === "ok" ? "ok" : (a.status === "diff" ? "warn" : "new")) + "'>" + statusText(a.status) + "</span></div>" +
+          "<p class='detail-path'>" + p.path + "</p>" +
+          "<div class='detail-meta'>" + a.skillTotal + " 项技能引用 · " + p.mcp.length + " 个项目级 MCP · 最近部署 " + a.audit[0].time + "</div>" +
+        "</div>" +
+        "<div class='detail-actions'>" +
+          "<button class='btn btn-primary' type='button' data-paction='deploy-project'>部署项目</button>" +
+        "</div>" +
+      "</div>" +
+      "<div class='tabs'>" + tabs.map(function (t) {
+        return "<button class='tab" + (projectTab === t.id ? " active" : "") + "' type='button' data-ptab='" + t.id + "'>" + t.label + "</button>";
+      }).join("") + "</div>" +
+      "<div class='panel'>" + panel + "</div>";
+  }
+
+  function deployProject(p, a) {
+    var total = a.diffs.add.length + a.diffs.update.length + a.diffs.remove.length;
+    if (total === 0) {
+      toast(p.name + " 已与磁盘一致，无需部署");
+      return;
+    }
+    a.diffs = { add: [], update: [], remove: [] };
+    a.status = "ok";
+    var time = "刚刚";
+    a.audit.unshift({ time: time, action: "部署 " + total + " 项变更", result: "成功", by: "手动", id: "A-1045" });
+    renderProjectList();
+    renderProjectAgents();
+    renderProjectDetail();
+    toast("已部署 " + total + " 项变更到 " + p.path);
+  }
+
+  $("projectList").addEventListener("click", function (e) {
+    var item = e.target.closest("[data-project-id]");
+    if (!item) { return; }
+    currentProjectId = item.getAttribute("data-project-id");
+    var p = projectById(currentProjectId);
+    if (p && p.agents.length) { currentProjectAgentId = p.agents[0].id; }
+    projectTab = "overview";
+    renderProjectList();
+    renderProjectAgents();
+    renderProjectDetail();
+  });
+
+  $("projectAgents").addEventListener("click", function (e) {
+    var item = e.target.closest("[data-pagent-id]");
+    if (!item) { return; }
+    currentProjectAgentId = item.getAttribute("data-pagent-id");
+    renderProjectAgents();
+    renderProjectDetail();
+  });
+
+  $("projectDetail").addEventListener("click", function (e) {
+    var tab = e.target.closest("[data-ptab]");
+    if (tab) {
+      projectTab = tab.getAttribute("data-ptab");
+      renderProjectDetail();
+      return;
+    }
+    var p = projectById(currentProjectId);
+    var a = projectAgentById(p, currentProjectAgentId);
+    if (!p || !a) { return; }
+    var modeBtn = e.target.closest("[data-pmode]");
+    if (modeBtn) {
+      p.mode = modeBtn.getAttribute("data-pmode");
+      renderProjectDetail();
+      toast("部署模式已切换为" + (p.mode === "link" ? "链接" : "复制"));
+      return;
+    }
+    var action = e.target.closest("[data-paction]");
+    if (!action) { return; }
+    var kind = action.getAttribute("data-paction");
+    if (kind === "goto-library") {
+      showContextBanner(p, a, a.id);
+      return;
+    }
+    if (kind === "deploy-project") {
+      deployProject(p, a);
+      return;
+    }
+    if (kind === "rollback") {
+      toast("已回滚 " + p.name + " / " + a.name + " 到 " + (action.getAttribute("data-audit") || "上一版本") + " 的审计快照");
+      return;
+    }
+    if (kind === "open-dir") {
+      toast("已打开 " + p.path + "（原型演示）");
+      return;
+    }
+    if (kind === "remove-project") {
+      if (PROJECTS.length <= 1) {
+        toast("至少保留一个项目");
+        return;
+      }
+      PROJECTS = PROJECTS.filter(function (item) { return item.id !== p.id; });
+      buildTargets();
+      currentProjectId = PROJECTS[0].id;
+      currentProjectAgentId = PROJECTS[0].agents[0].id;
+      projectTab = "overview";
+      targetSel.clear();
+      renderProjectList();
+      renderProjectAgents();
+      renderProjectDetail();
+      toast("已移除项目 " + p.name + "，技能库与全局 Agent 不受影响");
+    }
+  });
+
+  $("projectDetail").addEventListener("change", function (e) {
+    var p = projectById(currentProjectId);
+    if (!p) { return; }
+    if (e.target.id === "projectAutoSync") {
+      p.auto = e.target.checked;
+      toast("自动同步已" + (p.auto ? "开启" : "关闭") + "（不会自动写磁盘）");
+      return;
+    }
+    var mcpToggle = e.target.closest("[data-project-mcp]");
+    if (mcpToggle) {
+      var idx = Number(mcpToggle.getAttribute("data-project-mcp"));
+      if (p.mcp[idx]) {
+        p.mcp[idx].on = mcpToggle.checked;
+        toast("已" + (mcpToggle.checked ? "启用" : "停用") + "项目 MCP " + p.mcp[idx].name);
+      }
+    }
+  });
+
+  /* Market */
+  function renderMarket() {
+    var q = marketQuery.toLowerCase();
+    var list = MARKET.filter(function (m) {
+      var sourceOk = marketSource === "all" || m.source === marketSource;
+      var hay = (m.name + " " + m.desc + " " + m.tags.join(" ")).toLowerCase();
+      return sourceOk && (!q || hay.indexOf(q) !== -1);
+    });
+    $("marketCount").textContent = list.length + " 个技能";
+    if (!list.length) {
+      $("marketGrid").innerHTML = "<div class='card empty' style='grid-column:1/-1'>没有匹配的市场技能，换个来源或关键词。</div>";
+      return;
+    }
+    $("marketGrid").innerHTML = list.map(function (m) {
+      return "<article class='card market-card'>" +
+        "<div class='market-head'><h2 class='market-name'>" + m.name + "</h2>" +
+          "<span class='badge " + (m.source === "official" ? "info" : "muted") + "'>" + (m.source === "official" ? "官方" : "社区") + "</span></div>" +
+        "<p class='market-desc'>" + m.desc + "</p>" +
+        "<div class='market-tags'>" + m.tags.map(function (t) { return "<span class='tag'>" + t + "</span>"; }).join("") + "</div>" +
+        "<div class='market-foot'><span class='market-installs'>" + m.installs + " 次安装</span>" +
+          "<button class='btn btn-sm" + (m.installed ? "" : " btn-primary") + "' type='button' data-install='" + m.id + "'" + (m.installed ? " disabled" : "") + ">" +
+            (m.installed ? "已安装" : "安装") + "</button></div>" +
+      "</article>";
+    }).join("");
+  }
+
+  $("marketChips").addEventListener("click", function (e) {
+    var chip = e.target.closest("[data-source]");
+    if (!chip) { return; }
+    marketSource = chip.getAttribute("data-source");
+    document.querySelectorAll("#marketChips .chip").forEach(function (c) {
+      c.classList.toggle("active", c === chip);
+    });
+    renderMarket();
+  });
+
+  $("marketSearch").addEventListener("input", function (e) {
+    marketQuery = e.target.value.trim();
+    renderMarket();
+  });
+
+  $("marketGrid").addEventListener("click", function (e) {
+    var btn = e.target.closest("[data-install]");
+    if (!btn) { return; }
+    var id = btn.getAttribute("data-install");
+    MARKET.forEach(function (m) {
+      if (m.id === id) {
+        m.installed = true;
+        toast("已安装 " + m.name + "，可在技能库中分配");
+      }
+    });
+    renderMarket();
+  });
+
+  /* MCP page */
+  function renderMcp() {
+    var statusMap = { ok: "已连接", warn: "需认证", off: "已停用" };
+    $("mcpRows").innerHTML = MCP_SERVICES.map(function (s) {
+      return "<tr>" +
+        "<td><span class='mcp-name'>" + s.name + "</span></td>" +
+        "<td><span class='transport'>" + s.transport + "</span></td>" +
+        "<td class='num'>" + s.tools + "</td>" +
+        "<td title='" + s.used + "'>" + s.used + "</td>" +
+        "<td><span class='status-text " + s.status + "'>" + statusMap[s.status] + "</span></td>" +
+        "<td><div class='row-actions'>" +
+          "<button class='link-btn' type='button' data-mcp-action='edit' data-id='" + s.id + "'>编辑</button>" +
+          "<button class='link-btn link-danger' type='button' data-mcp-action='delete' data-id='" + s.id + "'>删除</button>" +
+        "</div></td>" +
+      "</tr>";
+    }).join("");
+    var foot = document.querySelector("#view-mcp .list-foot b");
+    if (foot) { foot.textContent = MCP_SERVICES.length; }
+  }
+
+  $("addMcp").addEventListener("click", function () {
+    MCP_SERVICES.unshift({ id: "s" + (Date.now() % 100000), name: "新 MCP 服务", transport: "stdio", tools: 0, used: "未使用", status: "off" });
+    renderMcp();
+    toast("已新增服务，请补充命令与参数");
+  });
+
+  $("mcpRows").addEventListener("click", function (e) {
+    var btn = e.target.closest("[data-mcp-action]");
+    if (!btn) { return; }
+    var id = btn.getAttribute("data-id");
+    var action = btn.getAttribute("data-mcp-action");
+    if (action === "edit") {
+      toast("已打开服务编辑面板（原型演示）");
+      return;
+    }
+    MCP_SERVICES = MCP_SERVICES.filter(function (s) { return s.id !== id; });
+    renderMcp();
+    toast("已删除该 MCP 服务，相关 Agent 配置保持不变");
+  });
+
+  /* Backup */
+  function renderBackups() {
+    $("backupRows").innerHTML = BACKUPS.map(function (b, i) {
+      return "<div class='backup-row'>" +
+        "<span class='time'>" + b.time + "</span>" +
+        "<span>" + b.note + "</span>" +
+        "<span class='type'>" + b.type + "</span>" +
+        "<span class='size'>" + b.size + "</span>" +
+        "<button class='btn btn-sm' type='button' data-restore='" + i + "'>恢复</button>" +
+      "</div>";
+    }).join("");
+  }
+
+  $("backupSync").addEventListener("click", function () {
+    $("gitStatus").textContent = "与远端一致 · main · 刚刚";
+    toast("已同步中央技能仓库，远端与本地一致");
+  });
+  $("gitLog").addEventListener("click", function () { toast("最近提交：a3f19c2 同步技能目录与索引"); });
+
+  $("backupRows").addEventListener("click", function (e) {
+    var btn = e.target.closest("[data-restore]");
+    if (!btn) { return; }
+    var b = BACKUPS[Number(btn.getAttribute("data-restore"))];
+    if (b) { toast("已从 " + b.time + " 的备份恢复，当前快照已保留"); }
+  });
+
+  $("autoBackup").addEventListener("change", function (e) {
+    toast("自动备份已" + (e.target.checked ? "开启" : "关闭"));
+  });
+
+  /* Settings */
+  $("themeGrid").addEventListener("click", function (e) {
+    var card = e.target.closest("[data-theme]");
+    if (!card) { return; }
+    document.querySelectorAll(".theme-card").forEach(function (el) { el.classList.toggle("selected", el === card); });
+    toast("主题已切换为 " + card.querySelector(".theme-name").textContent.replace("✓", "").trim() + "（原型演示）");
+  });
+
+  $("fontSeg").addEventListener("click", function (e) {
+    var btn = e.target.closest("[data-size]");
+    if (!btn) { return; }
+    document.querySelectorAll("#fontSeg button").forEach(function (el) { el.classList.toggle("active", el === btn); });
+    toast("界面字号已调整为" + btn.textContent);
+  });
+
+  ["translationToggle", "trayToggle", "updateToggle"].forEach(function (id) {
+    $(id).addEventListener("change", function (e) {
+      toast((id === "translationToggle" ? "英文描述翻译" : (id === "trayToggle" ? "系统托盘" : "启动检查更新")) +
+        "已" + (e.target.checked ? "开启" : "关闭"));
+    });
+  });
+
+  /* Global navigation */
+  document.querySelectorAll(".nav-item[data-view]").forEach(function (item) {
+    item.addEventListener("click", function () {
+      switchView(item.getAttribute("data-view"));
+    });
+  });
+
+  function openAgentPage(id) {
+    if (!agentById(id)) { return; }
+    currentAgentId = id;
+    agentTab = "skills";
+    switchView("agents");
+  }
+
+  document.addEventListener("click", function (e) {
+    var toastBtn = e.target.closest("[data-toast]");
+    if (toastBtn) {
+      toast(toastBtn.getAttribute("data-toast"));
+      return;
+    }
+    var gotoBtn = e.target.closest("[data-goto]");
+    if (gotoBtn) {
+      switchView(gotoBtn.getAttribute("data-goto"));
+      return;
+    }
+    var deployBtn = e.target.closest("[data-deploy-target]");
+    if (deployBtn) {
+      if (deployBtn.getAttribute("data-deploy-target") === "agent") {
+        openAgentPage(deployBtn.getAttribute("data-agent"));
+      } else {
+        var p = projectById(deployBtn.getAttribute("data-project"));
+        if (p) {
+          currentProjectId = p.id;
+          currentProjectAgentId = deployBtn.getAttribute("data-agent") || p.agents[0].id;
+          projectTab = "deploy";
+          switchView("projects");
+          toast("已定位到 " + p.name + " 的部署差异");
+        }
+      }
+      return;
+    }
+    var health = e.target.closest("[data-open-agent]");
+    if (health) {
+      openAgentPage(health.getAttribute("data-open-agent"));
+    }
+  });
+
+  document.addEventListener("keydown", function (e) {
+    if (e.key !== "Enter" && e.key !== " ") { return; }
+    var health = e.target.closest("[data-open-agent]");
+    if (health) {
+      e.preventDefault();
+      openAgentPage(health.getAttribute("data-open-agent"));
+    }
+  });
+
+  /* Init */
+  renderSkills();
+  renderDrawer();
+  renderAgentList();
+  renderAgentDetail();
+  renderProjectList();
+  renderProjectAgents();
+  renderProjectDetail();
+  renderMarket();
+  renderMcp();
+  renderBackups();
+  renderTargets();
+  setMode("add");
+  setScope("global");
+  setStep(1);
+  updateBulk();
+})();
+</script>
+</body>
+</html>
