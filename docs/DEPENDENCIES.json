@@ -2,7 +2,7 @@
   "schema_version": 1,
   "scope": "Cargo lockfile packages across targets, npm non-development packages and the Windows WebView2 loader SDK; a conservative superset, not a claim that every package is linked into every binary.",
   "lock_sha256": {
-    "package-lock.json": "67d845e3c4e80cc207d5269bdf992ad927d42c111d74a76321f34df2fa9a7870",
+    "package-lock.json": "3ac35fdb1e2f6153520b423014285aba9045491b9d3cad6184d0e5a3116c9bab",
     "src-tauri/Cargo.lock": "cfa162cdf0529b138735b099dcbc056a84b17bd66fc884601b11ef827fade79a"
   },
   "generator": "scripts/generate-license-notices.py",
@@ -8382,20 +8382,20 @@
       ]
     },
     {
-      "id": "npm:@tauri-apps/api@2.13.0",
+      "id": "npm:@tauri-apps/api@2.11.1",
       "ecosystem": "npm",
       "name": "@tauri-apps/api",
-      "version": "2.13.0",
+      "version": "2.11.1",
       "license_expression": "Apache-2.0 OR MIT",
       "repository": "git+https://github.com/tauri-apps/tauri.git",
-      "source_archive": "https://registry.npmjs.org/@tauri-apps/api/-/api-2.13.0.tgz",
+      "source_archive": "https://registry.npmjs.org/@tauri-apps/api/-/api-2.11.1.tgz",
       "license_files": [
         {
-          "path": "LICENSE-APACHE-2.0",
+          "path": "LICENSE_APACHE-2.0",
           "sha256": "0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594"
         },
         {
-          "path": "LICENSE-MIT",
+          "path": "LICENSE_MIT",
           "sha256": "9dd42ea92cff2ede5cd477cbfcce051b2d0115c0ac7f368ee88cb545055dff1d"
         }
       ]
@@ -8705,5 +8705,5 @@
       ]
     }
   ],
-  "license_texts_sha256": "a458cd68cd2e8b1cc379060982fc557649291bca93fa02b70d93e0d39109df92"
+  "license_texts_sha256": "91b18727a55f39e41f8ad7d11c25cc306845d067b4dcb35a8b3f313b9b270bfa"
 }
