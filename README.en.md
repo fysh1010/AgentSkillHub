@@ -10,7 +10,7 @@ The project is open source under MIT for learning, research and practical skills
 
 ## Interface previews
 
-Fresh screenshots captured from isolated demo data (no personal paths, configurations or secrets). Window layout is shared across platforms; system dialogs and link types follow the OS.
+Screenshots captured from isolated full-regression runs of the current interface (v3.0.1, same UI as v3.0.0; no personal paths, configurations or secrets). Window layout is shared across platforms; system dialogs and link types follow the OS.
 
 | Skills: click an agent icon to assign | Agents: deploy sync |
 | --- | --- |
@@ -34,9 +34,9 @@ Fresh screenshots captured from isolated demo data (no personal paths, configura
 | --- | --- |
 | ![Settings](docs/images/settings.png) | ![Backups manifest](docs/images/backups.png) |
 
-| Skill marketplace |
+| Skill marketplace: sources and Git repo install |
 | --- |
-| ![Skill marketplace](docs/images/market.png) |
+| ![Skill marketplace with Git repository install dialog](docs/images/market.png) |
 
 See the [full regression test report](docs/TEST_REPORT.md) for UI screenshots, real Agent folder captures and item-by-item verification.
 

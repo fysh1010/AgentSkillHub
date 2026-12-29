@@ -2,6 +2,12 @@
 
 完整发布包与历次说明见 [GitHub Releases](https://github.com/fysh1010/AgentSkillHub/releases)。
 
+## 3.0.1
+
+- 依赖维护与安全补丁版本：`cookie` 升级至 `0.18.3`，前端 `@tauri-apps/api`、`@tauri-apps/cli`、`vue`、`@vitejs/plugin-vue`、`vue-tsc` 与 GitHub Actions 依赖兼容升级。
+- 回退不兼容的 TypeScript 7 / Vite 8 及互相冲突的 Rust 打包升级，保持 Windows / macOS / Linux 三平台构建稳定；同步重新生成第三方依赖许可清单。
+- 功能与界面与 3.0.0 一致，按新依赖树重新发布全平台安装包。
+
 ## 3.0.0
 
 - **技能二级文件夹分类**：支持 `中央技能库/一级目录/二级目录/技能名/SKILL.md`，顶部按一级目录筛选，分组显示一级/二级目录、真实目录路径并可打开目录；可直接用资源管理器文件夹分类，或在界面新建 `一级/二级` 分类。

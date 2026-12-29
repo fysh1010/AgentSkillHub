@@ -1,6 +1,6 @@
 # AgentSkillHub 项目架构
 
-> 版本：3.0.0 ｜ 桌面应用（Windows x64 / macOS ARM64·x64 / Linux x64）
+> 版本：3.0.1 ｜ 桌面应用（Windows x64 / macOS ARM64·x64 / Linux x64）
 > 定位：本地优先的 AI Agent 技能与 MCP 管理台。技能收拢到中央技能库，按全局或项目分配给 Agent，并在同一界面管理 MCP、技能市场、加密备份与 Git 同步。
 
 ## 1. 技术栈
