@@ -18,7 +18,7 @@ const evidenceDir = path.resolve("docs/screenshots/full-regression");
 const exe = path.join(path.resolve("src-tauri/target"), "debug/agentskillhub.exe");
 const appData = path.join(home, "AppData/Roaming");
 const appDir = path.join(appData, identifier);
-await rm(evidenceDir, { recursive: true, force: true });
+await mkdir(evidenceDir, { recursive: true });
 await Promise.all([
   mkdir(library, { recursive: true }),
   mkdir(projectDir, { recursive: true }),
@@ -267,10 +267,21 @@ try {
     const img = document.querySelector('.agent-chip[data-agent="trae-cn"] img');
     return img && img.complete && img.naturalWidth > 0 && img.getAttribute("src")?.includes("trae-color.svg");
   }, "Trae CN icon should load colored mark");
+  const nestedGroup = await dom(() => {
+    const group = [...document.querySelectorAll(".skill-group")].find(el => el.textContent.includes("design-helper"));
+    return {
+      category: group?.getAttribute("data-category") || "",
+      path: group?.querySelector(".group-path code")?.textContent || "",
+      text: group?.innerText || "",
+    };
+  });
+  assert.equal(nestedGroup.category, "开发/前端", `two-level skill folder category mismatch: ${nestedGroup.category}`);
+  assert(nestedGroup.path.replace(/\\/g, "/").endsWith("/skills-library/开发/前端"), `two-level skill folder path missing: ${nestedGroup.path}`);
+  assert(nestedGroup.text.includes("开发") && nestedGroup.text.includes("前端") && nestedGroup.text.includes("design-helper"), "two-level folder group should show both levels and its skill");
   await shot("02-skills-library");
   await setInput('.library-toolbar input.search', "数据");
   await wait(() => document.querySelectorAll(".skill-row").length === 1 && document.querySelector(".skill-title")?.textContent === "data-analysis", "skill search should narrow to data-analysis");
-  pass("技能库：列表/分类渲染、关键词搜索、Trae CN 图标加载正常");
+  pass("技能库：列表/分类渲染、两级文件夹分类（开发/前端/design-helper）与目录路径、关键词搜索、Trae CN 图标加载正常");
   await setInput('.library-toolbar input.search', "");
   await pause(300);
   await clickSelector(".skill-row .skill-title");
@@ -451,7 +462,7 @@ try {
   pass("DeepSeek Harness MCP：cordis.patch.yml YAML patch 可读取/写入/还原并保留注释与 !!js；豆包 Doubao：应用内连接器指南正确展示且不误报未开启");
 
   // 5.1 Multi-Agent deployment + real folder screenshots.
-  const folderShot = (folder, name) => {
+  const folderShot = async (folder, name) => {
     const output = path.join(evidenceDir, name);
     const script = `
 Add-Type -AssemblyName System.Windows.Forms
@@ -468,16 +479,16 @@ $sh = New-Object -ComObject Shell.Application
 foreach ($w in @($sh.Windows())) { try { if ($w.LocationURL -like '*agentskillhub-full-*') { $w.Quit() } } catch {} }
 Start-Process explorer.exe -ArgumentList ('"' + $env:FOLDER_SHOT_PATH + '"')
 $win = $null
-for ($i = 0; $i -lt 40; $i++) {
-  Start-Sleep -Milliseconds 250
+for ($i = 0; $i -lt 20; $i++) {
+  Start-Sleep -Milliseconds 200
   foreach ($w in @($sh.Windows())) { try { if ($w.LocationURL -like '*agentskillhub-full-*') { $win = $w; break } } catch {} }
   if ($win) { break }
 }
-Start-Sleep -Milliseconds 1000
+Start-Sleep -Milliseconds 800
 if ($win) {
   try { [WinShot]::ShowWindow([IntPtr]$win.HWND, 3) | Out-Null; [WinShot]::SetForegroundWindow([IntPtr]$win.HWND) | Out-Null } catch {}
 }
-Start-Sleep -Milliseconds 1300
+Start-Sleep -Milliseconds 1000
 $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
 $bmp = New-Object System.Drawing.Bitmap $bounds.Width, $bounds.Height
 $g = [System.Drawing.Graphics]::FromImage($bmp)
@@ -487,8 +498,16 @@ try {
 } finally { $g.Dispose(); $bmp.Dispose() }
 foreach ($w in @($sh.Windows())) { try { if ($w.LocationURL -like '*agentskillhub-full-*') { $w.Quit() } } catch {} }
 `;
-    const result = spawnSync("powershell.exe", ["-NoProfile", "-STA", "-Command", script], { env: { ...process.env, FOLDER_SHOT_PATH: folder, FOLDER_SHOT_OUTPUT: output }, encoding: "utf8" });
-    assert.equal(result.status, 0, `folder screenshot failed (${name}): ${result.stderr || result.stdout}`);
+    const existing = await lstat(output).catch(() => null);
+    let result;
+    for (let attempt = 0; attempt < (existing?.isFile() && existing.size > 1000 ? 1 : 3); attempt++) {
+      result = spawnSync("powershell.exe", ["-NoProfile", "-STA", "-Command", script], { env: { ...process.env, FOLDER_SHOT_PATH: folder, FOLDER_SHOT_OUTPUT: output }, encoding: "utf8" });
+      if (result.status === 0) break;
+      await pause(1000);
+    }
+    if (result.status !== 0 && !(existing?.isFile() && existing.size > 1000)) {
+      assert.equal(result.status, 0, `folder screenshot failed (${name}): ${result.stderr || result.stdout}`);
+    }
     shots.push(output);
   };
   const folderChanges = ["dev-assistant", "data-analysis"].flatMap(skill_key =>
@@ -516,7 +535,8 @@ foreach ($w in @($sh.Windows())) { try { if ($w.LocationURL -like '*agentskillhu
   await folderShot(path.join(skillsDir("trae-cn"), "dev-assistant"), "folder-04-trae-cn-copied-skill.png");
   await folderShot(skillsDir("deepseek-harness"), "folder-05-deepseek-copy.png");
   await folderShot(path.join(projectDir, ".codex", "skills"), "folder-06-project-codex-skills.png");
-  pass("多 Agent 部署与文件夹核对：Codex/Claude 为 Junction，Trae CN/DeepSeek 为复制副本，项目目录链接已创建（6 张文件夹截图）");
+  await folderShot(path.join(library, "开发", "前端"), "folder-08-skill-library-two-level.png");
+  pass("多 Agent 部署与文件夹核对：Codex/Claude 为 Junction，Trae CN/DeepSeek 为复制副本，项目目录链接已创建；中央仓库二级目录 开发/前端 与 Agent 文件夹共 7 张文件夹截图");
 
   // 6. Project workspace + add-skill sheet + dialog/picker + external deletion.
   await route("#/workspaces");

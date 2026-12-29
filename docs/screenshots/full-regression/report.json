@@ -1,7 +1,7 @@
 {
   "identifier": "com.agentskillhub.validation.full-regression",
-  "isolatedHome": "D:\\Tools\\tmp\\agentskillhub-full-BbjzOr\\home",
-  "executedAt": "2026-12-28T14:48:40.272Z",
+  "isolatedHome": "D:\\Tools\\tmp\\agentskillhub-full-lfXWda\\home",
+  "executedAt": "2026-12-29T01:34:40.685Z",
   "checks": [
     {
       "name": "启动加载与配置归一：仪表盘渲染、deepseek 别名合并、未开启的 Agent 不进入部署同步",
@@ -12,7 +12,7 @@
       "status": "passed"
     },
     {
-      "name": "技能库：列表/分类渲染、关键词搜索、Trae CN 图标加载正常",
+      "name": "技能库：列表/分类渲染、两级文件夹分类（开发/前端/design-helper）与目录路径、关键词搜索、Trae CN 图标加载正常",
       "status": "passed"
     },
     {
@@ -52,7 +52,7 @@
       "status": "passed"
     },
     {
-      "name": "多 Agent 部署与文件夹核对：Codex/Claude 为 Junction，Trae CN/DeepSeek 为复制副本，项目目录链接已创建（6 张文件夹截图）",
+      "name": "多 Agent 部署与文件夹核对：Codex/Claude 为 Junction，Trae CN/DeepSeek 为复制副本，项目目录链接已创建；中央仓库二级目录 开发/前端 与 Agent 文件夹共 7 张文件夹截图",
       "status": "passed"
     },
     {
@@ -103,6 +103,7 @@
     "docs\\screenshots\\full-regression\\folder-04-trae-cn-copied-skill.png",
     "docs\\screenshots\\full-regression\\folder-05-deepseek-copy.png",
     "docs\\screenshots\\full-regression\\folder-06-project-codex-skills.png",
+    "docs\\screenshots\\full-regression\\folder-08-skill-library-two-level.png",
     "docs\\screenshots\\full-regression\\14-project-workspace.png",
     "docs\\screenshots\\full-regression\\15-project-add-skill-sheet.png",
     "docs\\screenshots\\full-regression\\16-project-dialog-picked-path.png",

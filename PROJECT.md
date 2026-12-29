@@ -1,6 +1,6 @@
 # AgentSkillHub 项目架构
 
-> 版本：2.5.1 ｜ 桌面应用（Windows x64 / macOS ARM64·x64 / Linux x64）
+> 版本：3.0.0 ｜ 桌面应用（Windows x64 / macOS ARM64·x64 / Linux x64）
 > 定位：本地优先的 AI Agent 技能与 MCP 管理台。技能收拢到中央技能库，按全局或项目分配给 Agent，并在同一界面管理 MCP、技能市场、加密备份与 Git 同步。
 
 ## 1. 技术栈
@@ -38,7 +38,7 @@ IPC 层   src/api/tauri.ts  src/api/mcp.ts  src/api/maintenance.ts（薄 invoke 
 ### 页面（`src/views`）
 
 - `Dashboard.vue`：总览统计与首次使用引导清单。
-- `Skills.vue`：核心页；多层目录、两层分类、列表/三列/四列、48 项分页、搜索、收藏标签、Markdown 详情、编辑/移动/新建、点击 Agent 图标直接分配、单行批量操作、批量删除/回收站。
+- `Skills.vue`：核心页；支持二级文件夹分类（`一级目录/二级目录/技能名/SKILL.md`，顶部按一级目录筛选，分组显示 `一级 / 二级` 与真实路径）、列表/三列/四列、48 项分页、搜索、收藏标签、Markdown 详情、编辑/移动/新建、点击 Agent 图标直接分配、单行批量操作、批量删除/回收站。
 - `McpManager.vue`：MCP 服务库、逐 Agent 分配、多格式适配、预览/应用/还原、后台安装任务、连接探测；对豆包等应用内工具显示明确指南，不误报。
 - `AgentsPage.vue`：Agents 页签入口（部署同步 / 本机工具）。
 - `AgentConfig.vue`：Agent 总览、部署差异与干跑、分配抽屉（技能库 / MCP）、路径与启用状态。
@@ -88,7 +88,7 @@ IPC 层   src/api/tauri.ts  src/api/mcp.ts  src/api/maintenance.ts（薄 invoke 
 - 后端单测：`cargo test --manifest-path src-tauri/Cargo.toml --lib --locked`（217 passed / 0 failed / 8 ignored）。
 - 前端/仓库检查：`npm run check`（`vue-tsc`、仓库一致性、13 个 Node 单测）。
 - 界面交互验收：`node scripts/verify-ui-architecture.mjs`（32 项断言 / 23 张截图）。
-- 全功能隔离回归：`node scripts/verify-full-regression.mjs --build`（真实 IPC，19 项断言 / 31 张截图，含 6 张文件夹实拍）。
+- 全功能隔离回归：`node scripts/verify-full-regression.mjs --build`（真实 IPC，19 项断言 / 32 张截图，含 7 张文件夹实拍，包含中央仓库 `开发/前端/design-helper` 二级目录分类验证）。
 - 报告与截图：`docs/TEST_REPORT.md`、`docs/screenshots/`；README 展示图：`docs/images/`。
 
 更多操作与维护说明见 `docs/USAGE.md`、`docs/DEVELOPMENT.md`、`docs/COMPATIBILITY.md`、`docs/ARCHITECTURE.md`。

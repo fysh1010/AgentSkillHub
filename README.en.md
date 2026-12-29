@@ -16,6 +16,12 @@ Fresh screenshots captured from isolated demo data (no personal paths, configura
 | --- | --- |
 | ![Skills library and direct agent assignment](docs/images/skills.png) | ![Agents deploy sync](docs/images/agents.png) |
 
+| Two-level folder categories (UI) | Two-level folder categories (Explorer) |
+| --- | --- |
+| ![Skills grouped by first/second folder](docs/images/skill-folders.png) | ![Central library 开发/前端 folder hierarchy](docs/images/skill-folders-explorer.png) |
+
+**Classify skills with folders**: place a skill at `central-library/level1/level2/skill-name/SKILL.md` (for example `开发/前端/design-helper/SKILL.md`). The library filters by the first-level folder, groups skills by `level1 / level2` with the real folder path, and accepts `level1/level2` when creating or moving a skill. Deeper folders are still recognized and keep their full relative path.
+
 | Dashboard | Project workspace |
 | --- | --- |
 | ![Dashboard](docs/images/dashboard.png) | ![Project workspace](docs/images/workspaces.png) |
@@ -36,7 +42,7 @@ See the [full regression test report](docs/TEST_REPORT.md) for UI screenshots, r
 
 ## Features
 
-- Central skill library with `SKILL.md` parsing, nested categories, list / three-column / four-column layouts, 48-item pagination, search, favorites and tags.
+- Central skill library with `SKILL.md` parsing and two-level folder categories (`level1/level2/skill/SKILL.md`); UI groups by both levels and shows real folder paths; list / three-column / four-column layouts, 48-item pagination, search, favorites and tags.
 - Click-to-assign agent icons with immediate apply/undo, rollback on failure, batch assignment, Windows junctions, macOS/Linux symlinks and managed-copy deployment.
 - Protected same-name external skills; batch deletion to application trash with restore and retry for partial failures; stale project assignments and links are cleaned after external deletion.
 - Agent discovery with installed-only filtering (All / Enabled / Disabled), per-agent enablement, custom paths, deploy diffs and dry runs; owned skills grouped by agent.

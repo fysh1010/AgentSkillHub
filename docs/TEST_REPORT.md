@@ -1,10 +1,10 @@
 # 全功能回归测试报告（独立隔离环境 + 界面/文件夹截图）
 
-- 日期：2026-12-28
-- 版本：v2.5.1
+- 日期：2026-12-29
+- 版本：v3.0.0
 - 环境：Windows x64；隔离用户目录 `D:\Tools\tmp\agentskillhub-full-OTtpgb\home`，独立应用标识 `com.agentskillhub.validation.full-regression`；真实 Tauri debug 可执行文件 + WebView2 CDP；未读写个人 Agent 配置或技能目录
 - 测试数据：隔离技能库（`dev-assistant`、`data-analysis`、`doc-writer`、嵌套分类 `设计/前端/design-helper`、界面新建 `regression-created`）；隔离项目 `AI问答`；Agent 自有技能 `owned-codex`、`owned-claude`；MCP 测试服务 `demo-mcp`
-- 结论：**全部通过**。原生真实 IPC 回归 19 项断言 / 31 张截图（含 6 张 Windows 文件夹截图、2 张 MCP 专项截图）；前端架构截图验收 32 项断言 / 23 张截图；Rust 后端 217 passed / 0 failed / 8 ignored；项目检查与 Node 单测通过。上一轮与最近修复见第 5 节。
+- 结论：**全部通过**。原生真实 IPC 回归 19 项断言 / 32 张截图（含 7 张 Windows 文件夹截图、2 张 MCP 专项截图、2 张二级目录分类截图）；前端架构截图验收 32 项断言 / 23 张截图；Rust 后端 217 passed / 0 failed / 8 ignored；项目检查与 Node 单测通过。上一轮与最近修复见第 5 节。
 
 > 关于分配频率：点击即分配适合“一次分配一个或一次分配多个”的节奏；按钮在写入期间自动锁定，不会因为连续频繁点击反复写入。批量分配仍可在批量对话框里一次选择 Agent 与部署方式后统一应用。
 
@@ -15,11 +15,11 @@
 | 类型 / 仓库一致性 / Node 单测 | `npm run check` | 通过：34 个 Markdown、71 个归属图标、483 条依赖声明、16 份随包权利文件；13 个 Node 单测通过 |
 | Rust 后端单测 | `cargo test --manifest-path src-tauri/Cargo.toml --lib --locked` | 通过：217 passed / 0 failed / 8 ignored |
 | 前端架构截图验收（模拟 IPC） | `node scripts/verify-ui-architecture.mjs` | 通过：32 项断言 / 23 张截图 |
-| 全功能原生回归（真实 IPC） | `node scripts/verify-full-regression.mjs --build` | 通过：19 项断言 / 31 张截图 |
+| 全功能原生回归（真实 IPC） | `node scripts/verify-full-regression.mjs --build` | 通过：19 项断言 / 32 张截图 |
 | 生产前端构建 | `npm run build` | 通过 |
 
 - 隔离回归脚本：`scripts/verify-full-regression.mjs`（自动创建隔离用户目录、应用数据目录、技能库、项目目录与 Agent 目录，结束后清理临时目录）
-- 原生回归截图目录：`docs/screenshots/full-regression/`（31 张，附 `report.json`）
+- 原生回归截图目录：`docs/screenshots/full-regression/`（32 张，附 `report.json`）
 - 前端补充截图目录：`docs/screenshots/ui-architecture/`（23 张）
 
 ## 2. 功能逐项截图测试（原生真实 IPC）
@@ -28,7 +28,7 @@
 | --- | --- | --- | --- | --- |
 | 1 | 启动与配置归一 | 仪表盘渲染；`deepseek` 与 `deepseek-harness` 合并为一条并保留手动确认路径/部署方式；未显式开启的 Agent 不进入部署同步 | 通过 | ![仪表盘](screenshots/full-regression/01-dashboard.png) |
 | 2 | 本机发现 | 已安装 Agent 完整识别；未安装工具不混入；无重复 DeepSeek | 通过 | ![本机工具全部](screenshots/full-regression/07-agents-local-tools-all.png) |
-| 3 | 技能库渲染与搜索 | 示例技能（含嵌套分类）渲染；关键词搜索命中正确；Trae CN 彩色图标加载 | 通过 | ![技能库](screenshots/full-regression/02-skills-library.png) |
+| 3 | 技能库渲染、二级文件夹分类与搜索 | 示例技能渲染；`开发/前端/design-helper` 渲染为 `开发 / 前端` 二级分组并显示真实目录路径；关键词搜索命中正确；Trae CN 彩色图标加载 | 通过 | ![技能库](screenshots/full-regression/02-skills-library.png) ![中央仓库二级目录](screenshots/full-regression/folder-08-skill-library-two-level.png) |
 | 4 | 技能详情 | 点击技能打开详情抽屉，渲染 SKILL.md 正文并可关闭 | 通过 | ![技能详情](screenshots/full-regression/03-skill-detail.png) |
 | 5 | 新建技能 | 界面填写名称/描述/正文创建目录与 SKILL.md，列表即时出现 | 通过 | ![新建技能弹窗](screenshots/full-regression/04-skill-create-modal.png) ![创建后](screenshots/full-regression/05-skill-created.png) |
 | 6 | 点击即分配 | 点击技能行 Codex 图标后直接创建 Junction 并显示已分配，无待应用条与预览弹窗；再次点击直接撤销并删除链接 | 通过 | ![点击即分配](screenshots/full-regression/05b-skill-direct-assign.png) |
@@ -38,7 +38,7 @@
 | 10 | 自有技能折叠 | 按 Agent 分组默认折叠；点击分组展开查看技能，再次点击折叠 | 通过 | ![折叠](screenshots/full-regression/10-owned-collapsed.png) ![展开](screenshots/full-regression/11-owned-expanded.png) |
 | 11 | MCP 服务页 | 服务库与原 Agent 配置读取；MCP 编辑器开关；DeepSeek Harness / GitLab Duo 等位置指引；预览写入 Codex 配置并可还原 | 通过 | ![MCP 服务](screenshots/full-regression/12-mcp-services.png) ![MCP 编辑器](screenshots/full-regression/13-mcp-editor.png) |
 | 11b | DeepSeek Harness / 豆包 Doubao MCP | DSH 读取并写入 `~/.dsh/profiles/desktop/cordis.patch.yml` 的 `@deepseek-ai/dsh-mcp-client` YAML patch 条目，写入后可还原，保留其它 patch、注释与 `!!js` 表达式；豆包展示应用内自定义连接器指南，不再误报“尚未开启 MCP 配置管理” | 通过 | ![DSH MCP](screenshots/full-regression/12b-mcp-dsh-config.png) ![豆包 MCP 指南](screenshots/full-regression/12c-mcp-doubao-guide.png) |
-| 12 | 多 Agent 部署与文件夹核对 | 直接分配 `dev-assistant`/`data-analysis` 到 Codex、Claude Code、Trae CN、DeepSeek Harness；Codex/Claude 为 Junction，Trae CN/DeepSeek 为复制副本（含 SKILL.md）；项目部署到 Codex 后项目目录出现 3 个链接 | 通过 | 见第 3 节 6 张文件夹截图 |
+| 12 | 多 Agent 部署与文件夹核对 | 直接分配 `dev-assistant`/`data-analysis` 到 Codex、Claude Code、Trae CN、DeepSeek Harness；Codex/Claude 为 Junction，Trae CN/DeepSeek 为复制副本（含 SKILL.md）；项目部署到 Codex 后项目目录出现 3 个链接；中央仓库保留 `开发/前端/design-helper` 二级目录 | 通过 | 见第 3 节 7 张文件夹截图 |
 | 13 | 项目工作区 | 项目自动选中并显示 3 个已分配技能；添加 Skill 抽屉可打开/关闭 | 通过 | ![项目工作区](screenshots/full-regression/14-project-workspace.png) ![添加 Skill](screenshots/full-regression/15-project-add-skill-sheet.png) |
 | 14 | 新建项目与文件夹选择 | 系统文件夹对话框路径输入框可接受完整路径；项目路径可直接粘贴并成功创建项目 | 通过 | ![新建项目路径](screenshots/full-regression/16-project-dialog-picked-path.png) |
 | 15 | 外部删除识别 | 在文件夹中删除 `doc-writer` 后重新扫描，自动清理项目失效分配与项目目录链接，数量同步为 2 | 通过 | ![删除技能后](screenshots/full-regression/17-project-after-external-delete.png) |
@@ -83,6 +83,20 @@ Trae CN 单独覆盖为直接复制，分配后 `data-analysis`、`dev-assistant
 项目 `AI问答` 部署到 Codex 后，`project-aiqa\.codex\skills` 下出现 `data-analysis`、`dev-assistant`、`doc-writer` 三个链接目录；外部删除技能后重新扫描会清理失效链接。
 
 ![项目 Codex 技能文件夹](screenshots/full-regression/folder-06-project-codex-skills.png)
+
+### 3.6 中央技能库二级文件夹分类（技能用文件夹分类）
+
+技能可以直接按 `中央技能库/一级目录/二级目录/技能名/SKILL.md` 放入文件夹分类；回归夹具为 `skills-library/开发/前端/design-helper/SKILL.md`。界面按 `开发 / 前端` 分组并展示真实磁盘路径，资源管理器可核对两级目录；更深层目录仍会被识别并保留完整相对路径。
+
+![技能库二级文件夹分类](screenshots/full-regression/02-skills-library.png)
+
+中央仓库 `开发/前端` 二级目录实拍（资源管理器地址栏显示 `skills-library > 开发 > 前端`，内含 `design-helper` 文件夹）：
+
+![中央仓库二级目录](screenshots/full-regression/folder-08-skill-library-two-level.png)
+
+技能库界面中 `开发 / 前端` 二级分组与真实目录路径：
+
+![技能库二级文件夹分组](screenshots/full-regression/02-skills-library.png)
 
 ## 4. 补充交互与部署方式截图（前端架构验收，模拟 IPC）
 

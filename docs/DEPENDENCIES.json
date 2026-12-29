@@ -2,8 +2,8 @@
   "schema_version": 1,
   "scope": "Cargo lockfile packages across targets, npm non-development packages and the Windows WebView2 loader SDK; a conservative superset, not a claim that every package is linked into every binary.",
   "lock_sha256": {
-    "package-lock.json": "a2e09226c0830975e67e09eb5f78a31ae473e80634aa71247fdc30756c211935",
-    "src-tauri/Cargo.lock": "0dca1cbbb14c37461abc533b85666753ca7fe05a2982d2098e6ffd5442a0639b"
+    "package-lock.json": "74248e929cca002ec2dc4739f819bad4ac0ced4920b7997022ab75c32fe518eb",
+    "src-tauri/Cargo.lock": "4b9948810ac75ad234a59a0e3d2ebd2c9c25173abe42ff736b829a295822e23c"
   },
   "generator": "scripts/generate-license-notices.py",
   "packages": [

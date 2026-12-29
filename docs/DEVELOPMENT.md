@@ -49,7 +49,7 @@ node scripts/verify-full-regression.mjs --build
 ```
 
 - `verify-ui-architecture.mjs`：模拟 IPC 的前端交互验收，覆盖 32 项断言 / 23 张截图，输出到 `docs/screenshots/ui-architecture/`；覆盖首次引导、点击即分配、筛选/路由、WorkBuddy 风格顶部菜单与侧栏品牌/搜索、悬停规则、表格/设置部署覆盖确认、备份清单导入导出与命令面板。
-- `verify-full-regression.mjs --build`：真实 Tauri debug 可执行文件 + 真实 IPC + WebView2 CDP，19 项断言 / 31 张截图，输出到 `docs/screenshots/full-regression/`（附 `report.json`）；覆盖启动与别名归一、本机发现、技能库、详情、新建、点击即分配、部署、本机工具、自有技能折叠、MCP（含 DSH YAML 与豆包指南）、多 Agent 部署文件夹实拍、项目工作区/文件夹选择/外部删除识别、设置与清单、市场、命令面板。截图包括 6 张真实 Windows 资源管理器文件夹截图（Codex、Claude Code、Trae CN、DeepSeek Harness 与项目部署目录）。
+- `verify-full-regression.mjs --build`：真实 Tauri debug 可执行文件 + 真实 IPC + WebView2 CDP，19 项断言 / 32 张截图，输出到 `docs/screenshots/full-regression/`（附 `report.json`）；覆盖启动与别名归一、本机发现、技能库（含二级文件夹分类 `开发/前端/design-helper`）、详情、新建、点击即分配、部署、本机工具、自有技能折叠、MCP（含 DSH YAML 与豆包指南）、多 Agent 部署文件夹实拍、项目工作区/文件夹选择/外部删除识别、设置与清单、市场、命令面板。截图包括 7 张真实 Windows 资源管理器文件夹截图（Codex、Claude Code、Trae CN、DeepSeek Harness、项目部署目录以及中央仓库 `开发/前端` 二级目录）。桌面会话不可用时脚本保留已有文件夹截图并继续生成其余界面截图。
 - 旧版 `verify-skills.mjs`、`verify-mcp.mjs`、`verify-requested-features.mjs` 等仍保留作历史参考，其中部分按旧界面断言，不作为当前验收依据。
 - 逐项结果与截图见 `docs/TEST_REPORT.md`；README 展示图位于 `docs/images/`，从最新隔离截图挑选并保持无个人数据。
 
