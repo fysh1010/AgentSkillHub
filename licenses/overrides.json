@@ -10,17 +10,6 @@
       }
     ]
   },
-  "cargo:alloc-stdlib@0.3.0": {
-    "reason": "Crate archive omits license text; recovered from the exact .cargo_vcs_info.json upstream commit.",
-    "files": [
-      {
-        "file": "licenses/upstream/dropbox--rust-alloc-no-stdlib/0a81fd6928ea3b33c8cd484aa4575d50ffb98012/LICENSE",
-        "source": "https://github.com/dropbox/rust-alloc-no-stdlib/blob/0a81fd6928ea3b33c8cd484aa4575d50ffb98012/LICENSE",
-        "git_blob_sha1": "cd496ba72eb37e83a44958358d1f89a8a28cbc15",
-        "sha256": "c0c56f26d9c051cac4d200c34c84e7ae9aaa853e01a982a1df08b09931e518ae"
-      }
-    ]
-  },
   "cargo:block2@0.6.2": {
     "reason": "Crate archive omits license text; recovered from the exact .cargo_vcs_info.json upstream commit.",
     "files": [
@@ -66,17 +55,6 @@
       {
         "file": "licenses/upstream/madsmtm--objc2/8852b424193ca41602281b3d7540d7c8ed51e49a/LICENSE.md",
         "source": "https://github.com/madsmtm/objc2/blob/8852b424193ca41602281b3d7540d7c8ed51e49a/LICENSE.md",
-        "git_blob_sha1": "540ae4c81adb5f64a9f61e222b688880da24300e",
-        "sha256": "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54"
-      }
-    ]
-  },
-  "cargo:objc2-uniform-type-identifiers@0.3.2": {
-    "reason": "Crate archive omits license text; recovered from the exact .cargo_vcs_info.json upstream commit.",
-    "files": [
-      {
-        "file": "licenses/upstream/madsmtm--objc2/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b/LICENSE.md",
-        "source": "https://github.com/madsmtm/objc2/blob/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b/LICENSE.md",
         "git_blob_sha1": "540ae4c81adb5f64a9f61e222b688880da24300e",
         "sha256": "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54"
       }
@@ -371,16 +349,6 @@
     ]
   },
   "cargo:selectors@0.36.1": {
-    "reason": "Crate declares MPL-2.0 and links its source headers to Mozilla; full standard license obtained from the license steward. Unmodified crate source is linked in DEPENDENCIES.json.",
-    "files": [
-      {
-        "file": "licenses/standard/MPL-2.0.txt",
-        "source": "https://www.mozilla.org/media/MPL/2.0/index.txt",
-        "sha256": "3f3d9e0024b1921b067d6f7f88deb4a60cbe7a78e76c64e3f1d7fc3b779b9d04"
-      }
-    ]
-  },
-  "cargo:selectors@0.41.0": {
     "reason": "Crate declares MPL-2.0 and links its source headers to Mozilla; full standard license obtained from the license steward. Unmodified crate source is linked in DEPENDENCIES.json.",
     "files": [
       {
