@@ -1448,12 +1448,6 @@ Repository: https://github.com/madsmtm/objc2
 Unmodified upstream source: https://static.crates.io/crates/objc2-ui-kit/objc2-ui-kit-0.3.2.crate
   licenses/upstream/madsmtm--objc2/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b/LICENSE.md -> text 7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54
 
-cargo:objc2-uniform-type-identifiers@0.3.2
-License: Zlib OR Apache-2.0 OR MIT
-Repository: https://github.com/madsmtm/objc2
-Unmodified upstream source: https://static.crates.io/crates/objc2-uniform-type-identifiers/objc2-uniform-type-identifiers-0.3.2.crate
-  licenses/upstream/madsmtm--objc2/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b/LICENSE.md -> text 7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54
-
 cargo:objc2-user-notifications@0.3.2
 License: Zlib OR Apache-2.0 OR MIT
 Repository: https://github.com/madsmtm/objc2
@@ -1787,12 +1781,6 @@ cargo:rfd@0.15.4
 License: MIT
 Repository: https://github.com/PolyMeilex/rfd
 Unmodified upstream source: https://static.crates.io/crates/rfd/rfd-0.15.4.crate
-  LICENSE -> text 65fc947f4bac882a2cd104ef73c246b1b037059df9f2b3a58b7f77f0b9e56071
-
-cargo:rfd@0.18.0
-License: MIT
-Repository: https://github.com/PolyMeilex/rfd
-Unmodified upstream source: https://static.crates.io/crates/rfd/rfd-0.18.0.crate
   LICENSE -> text 65fc947f4bac882a2cd104ef73c246b1b037059df9f2b3a58b7f77f0b9e56071
 
 cargo:rustc-hash@2.1.3

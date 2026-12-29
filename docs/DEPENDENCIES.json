@@ -3,7 +3,7 @@
   "scope": "Cargo lockfile packages across targets, npm non-development packages and the Windows WebView2 loader SDK; a conservative superset, not a claim that every package is linked into every binary.",
   "lock_sha256": {
     "package-lock.json": "3c6b69f677d486cc8ee9b2a3e8bdbfcf996afbce7317f6e5a0551a1912517df8",
-    "src-tauri/Cargo.lock": "ab79f05d4fb58cf4ec1596fe4cd5980565f600ea165a74acd0706d32753c8c45"
+    "src-tauri/Cargo.lock": "56642777178163b28d2c4d0fdec4fef1511f3b0512f5188d2b88041f37597029"
   },
   "generator": "scripts/generate-license-notices.py",
   "packages": [
@@ -3868,22 +3868,6 @@
       ]
     },
     {
-      "id": "cargo:objc2-uniform-type-identifiers@0.3.2",
-      "ecosystem": "cargo",
-      "name": "objc2-uniform-type-identifiers",
-      "version": "0.3.2",
-      "license_expression": "Zlib OR Apache-2.0 OR MIT",
-      "repository": "https://github.com/madsmtm/objc2",
-      "source_archive": "https://static.crates.io/crates/objc2-uniform-type-identifiers/objc2-uniform-type-identifiers-0.3.2.crate",
-      "license_files": [
-        {
-          "path": "licenses/upstream/madsmtm--objc2/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b/LICENSE.md",
-          "sha256": "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54",
-          "source": "https://github.com/madsmtm/objc2/blob/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b/LICENSE.md"
-        }
-      ]
-    },
-    {
       "id": "cargo:objc2-user-notifications@0.3.2",
       "ecosystem": "cargo",
       "name": "objc2-user-notifications",
@@ -4762,21 +4746,6 @@
       "license_expression": "MIT",
       "repository": "https://github.com/PolyMeilex/rfd",
       "source_archive": "https://static.crates.io/crates/rfd/rfd-0.15.4.crate",
-      "license_files": [
-        {
-          "path": "LICENSE",
-          "sha256": "65fc947f4bac882a2cd104ef73c246b1b037059df9f2b3a58b7f77f0b9e56071"
-        }
-      ]
-    },
-    {
-      "id": "cargo:rfd@0.18.0",
-      "ecosystem": "cargo",
-      "name": "rfd",
-      "version": "0.18.0",
-      "license_expression": "MIT",
-      "repository": "https://github.com/PolyMeilex/rfd",
-      "source_archive": "https://static.crates.io/crates/rfd/rfd-0.18.0.crate",
       "license_files": [
         {
           "path": "LICENSE",
@@ -8665,5 +8634,5 @@
       ]
     }
   ],
-  "license_texts_sha256": "8c084486564a8fe4c12ed5c37d419204ced75f2a5fd3b39cdb28332d2eedc969"
+  "license_texts_sha256": "fd85d3a6793580af6fcd11613869d126763b78bd6a742f9215003dafb339d8a4"
 }
