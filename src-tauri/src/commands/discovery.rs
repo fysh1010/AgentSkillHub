@@ -1225,7 +1225,7 @@ mod tests {
             skills_dir: known_agents::template_path(&b, "doubao").unwrap(),
             builtin: true,
         };
-        assert!(agent.skills_dir.ends_with(r"Doubao\User Data\Default\.doubao\agent_mode\workspace\.user_skills"));
+        assert!(agent.skills_dir.replace('\\', "/").ends_with("Doubao/User Data/Default/.doubao/agent_mode/workspace/.user_skills"), "unexpected doubao path: {}", agent.skills_dir);
         assert_eq!(
             portable_agent_path(&agent, &b),
             None

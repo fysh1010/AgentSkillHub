@@ -331,9 +331,39 @@ pub(crate) fn scan_agent_links(skills_dir: &Path) -> AgentLinks {
 /// 判断路径是否位于技能库根内
 pub(crate) fn within_root(root: &str, p: &Path) -> bool {
     let root_p = Path::new(root);
-    let p_norm = normalize(p);
-    let root_norm = normalize(root_p);
-    p_norm.starts_with(&root_norm)
+    // 只展开路径中的短名与祖先目录，不跟随最后一个组件，保持库内链接的“库外语义”留给调用者判定。
+    let shallow = match p.file_name() {
+        Some(name) => {
+            let mut base = p.parent().map(canonical_best).unwrap_or_default();
+            base.push(name);
+            base
+        }
+        None => canonical_best(p),
+    };
+    normalize(&shallow).starts_with(&normalize(&canonical_best(root_p)))
+}
+
+/// 尽量把路径展开为规范长路径；目标已删除时展开仍存在的祖先目录，避免
+/// Windows 8.3 短路径（如 RUNNER~1）与 junction 记录的长路径比较失败。
+fn canonical_best(path: &Path) -> PathBuf {
+    if let Ok(found) = fs::canonicalize(path) {
+        return found;
+    }
+    let mut tail: Vec<std::ffi::OsString> = Vec::new();
+    let mut cur = path.to_path_buf();
+    while let Some(name) = cur.file_name().map(|n| n.to_os_string()) {
+        tail.push(name);
+        let Some(parent) = cur.parent() else { break; };
+        if parent.as_os_str().is_empty() { break; }
+        cur = parent.to_path_buf();
+        if let Ok(mut base) = fs::canonicalize(&cur) {
+            for part in tail.iter().rev() {
+                base.push(part);
+            }
+            return base;
+        }
+    }
+    path.to_path_buf()
 }
 
 pub(crate) fn normalize(p: &Path) -> PathBuf {
@@ -348,8 +378,7 @@ pub(crate) fn normalize(p: &Path) -> PathBuf {
 }
 
 pub(crate) fn same_target(a: &Path, b: &Path) -> bool {
-    normalize(&fs::canonicalize(a).unwrap_or_else(|_| a.to_path_buf()))
-        == normalize(&fs::canonicalize(b).unwrap_or_else(|_| b.to_path_buf()))
+    normalize(&canonical_best(a)) == normalize(&canonical_best(b))
 }
 
 pub(crate) fn assigned_skills_with_modes(
@@ -447,9 +476,7 @@ fn compute_diff_with_links(agent: &AgentDef, cfg: &AppConfig, links: &AgentLinks
         let link_path = skills_dir.join(&name);
         match links.entries.iter().find(|(n, _, _)| n == &name) {
             Some((_, k, Some(cur))) if k == "link" => {
-                let cur_norm = normalize(cur);
-                let tgt_norm = normalize(target);
-                if cur_norm == tgt_norm {
+                if same_target(cur, target) {
                     diff.push(DiffItem {
                         kind: "keep".into(),
                         skill_key: key.clone(),
@@ -476,9 +503,8 @@ fn compute_diff_with_links(agent: &AgentDef, cfg: &AppConfig, links: &AgentLinks
                 }
             }
             Some((_, k, Some(cur))) if k == "copy" => {
-                let cur_norm = normalize(cur);
-                let tgt_norm = normalize(target);
-                let synced = cur_norm == tgt_norm
+                let same = same_target(cur, target);
+                let synced = same
                     && read_copy_marker(&link_path).is_some_and(|m| {
                         m.source_fingerprint == super::scan::copy_fingerprint(target)
                     });
@@ -495,7 +521,7 @@ fn compute_diff_with_links(agent: &AgentDef, cfg: &AppConfig, links: &AgentLinks
                         kind: "to_replace".into(),
                         skill_key: key.clone(),
                         link_path: link_path.to_string_lossy().to_string(),
-                        current_target: Some(if cur_norm == tgt_norm {
+                        current_target: Some(if same {
                             format!("源文件已变更，将更新副本（{}）", cur.display())
                         } else {
                             cur.to_string_lossy().to_string()
@@ -1088,10 +1114,9 @@ pub fn import_existing(agent: &AgentDef, cfg: &AppConfig) -> Vec<String> {
 
 /// 在技能库扫描结果中按路径精确匹配技能 key
 pub(crate) fn find_key_by_path(skills: &[SkillInfo], p: &Path) -> Option<String> {
-    let norm = normalize(p);
     skills
         .iter()
-        .find(|s| normalize(Path::new(&s.path)) == norm)
+        .find(|s| same_target(Path::new(&s.path), p))
         .map(|s| s.key.clone())
 }
 
@@ -1148,7 +1173,7 @@ mod tests {
         let link = tmp.join("link");
         create_junction(&link, &tmp.join("target")).unwrap();
         assert!(is_junction(&link), "应为 junction");
-        assert_eq!(junction_target(&link), Some(tmp.join("target")));
+        assert!(same_target(&junction_target(&link).unwrap(), &tmp.join("target")));
         remove_junction(&link).unwrap();
         assert!(!link.exists(), "链接应已删除");
         assert!(tmp.join("target").is_dir(), "目标目录应保留");

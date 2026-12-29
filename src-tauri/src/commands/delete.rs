@@ -6,7 +6,7 @@
 //! 3. 只移入系统回收站（可还原），绝不硬删除；回收站失败则原样保留并报错
 
 use crate::commands::deploy::{
-    is_junction, is_managed_copy_of, junction_target, normalize, remove_junction,
+    is_junction, is_managed_copy_of, junction_target, remove_junction,
     remove_managed_copy, within_root,
 };
 use crate::commands::scan::resolve_skill_target;
@@ -28,7 +28,7 @@ const RECYCLE_PS: &str = "$ErrorActionPreference='Stop'; $p=$env:ASH_DELETE_PATH
 
 /// 技能库路径比较：Windows 大小写不敏感 + 统一分隔符
 fn same_path(a: &Path, b: &Path) -> bool {
-    normalize(a) == normalize(b)
+    crate::commands::deploy::same_target(a, b)
 }
 
 /// 带超时地等待子进程结束（防止系统弹窗把应用卡死）

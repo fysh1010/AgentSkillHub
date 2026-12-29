@@ -22,7 +22,7 @@ use tauri::State;
 use super::{now_ts, save_config, AppState, SKILL_IO};
 
 fn same_path(a: &Path, b: &Path) -> bool {
-    crate::commands::deploy::normalize(a) == crate::commands::deploy::normalize(b)
+    crate::commands::deploy::same_target(a, b)
 }
 
 fn clean_category(category: &str) -> String {
