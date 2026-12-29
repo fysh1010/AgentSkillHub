@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref, computed } from "vue";
+import { onMounted, onUnmounted, ref, computed, watch, nextTick } from "vue";
 import { store, loadAll, toast, toggleSkill, ensureTranslate } from "../store";
 import {
   marketSources,
@@ -21,9 +21,11 @@ import SkillIcon from "../components/SkillIcon.vue";
 import MarketDescription from "../components/MarketDescription.vue";
 import MarketLoading from "../components/MarketLoading.vue";
 import ConfirmDialog from "../components/ConfirmDialog.vue";
-import { categoryLabel, skillCategories } from "../utils/skillCategories";
+import CategoryPicker from "../components/CategoryPicker.vue";
+import { skillCategories } from "../utils/skillCategories";
 import { marketCategory } from "../utils/marketCategories";
 import { useMarketScroll } from "../composables/useMarketScroll";
+import { renderMarkdown } from "../utils/markdown";
 import { invoke } from '@tauri-apps/api/core';
 
 /** 抽屉内嵌模式：去掉页面级标题，仅保留市场浏览与安装。 */
@@ -32,11 +34,58 @@ defineEmits<{ close: [] }>();
 
 // Esc 关闭「安装后启用」弹窗（部署进行中不响应，避免误关）
 useEsc(() => {
-  if (showEnable.value && !enabling.value) showEnable.value = false;
-  else if (selected.value) closeDetail();
+  if (installDialog.value) { closeInstallDialog(); return true; }
+  if (showEnable.value && !enabling.value) { showEnable.value = false; return true; }
+  if (showGitInstall.value && !gitBusy.value) { showGitInstall.value = false; return true; }
+  if (selected.value) { closeDetail(); return true; }
+  return false;
 });
 
 const sources = ref<MarketSource[]>([]);
+interface GitCandidate { name: string; path: string; description: string }
+const showGitInstall = ref(false);
+const gitUrl = ref("");
+const gitReference = ref("");
+const gitBusy = ref(false);
+const gitError = ref("");
+const gitCandidates = ref<GitCandidate[]>([]);
+const gitChecked = ref<string[]>([]);
+async function previewGit() {
+  if (gitBusy.value) return;
+  if (!gitUrl.value.trim()) { gitError.value = "请输入 Git 仓库地址"; return; }
+  gitBusy.value = true;
+  gitError.value = "";
+  gitCandidates.value = [];
+  gitChecked.value = [];
+  try {
+    gitCandidates.value = await invoke<GitCandidate[]>("git_repo_preview", { url: gitUrl.value.trim(), reference: gitReference.value.trim() });
+    if (!gitCandidates.value.length) gitError.value = "仓库中未找到包含 SKILL.md 的技能目录";
+  } catch (e) {
+    gitError.value = String(e);
+  } finally {
+    gitBusy.value = false;
+  }
+}
+async function installGit(category: string) {
+  gitBusy.value = true;
+  gitError.value = "";
+  try {
+    const installed = await invoke<string[]>("git_install_skills", {
+      url: gitUrl.value.trim(),
+      reference: gitReference.value.trim(),
+      paths: gitChecked.value,
+      category,
+      force: false,
+      skillsRoot: store.config?.skills_root || "",
+    });
+    toast(`已从 Git 仓库安装 ${installed.length} 个技能`, "success");
+    lastInstallDir.value = category;
+    showGitInstall.value = false;
+    await loadAll();
+  } finally {
+    gitBusy.value = false;
+  }
+}
 type MarketResult = MarketSkill & { sourceId: string };
 let browseRequest = 0;
 function identify(skill: MarketResult) {
@@ -52,8 +101,90 @@ const skills = ref<MarketResult[]>([]);
 const loading = ref(false);
 const error = ref("");
 const installing = ref("");
-const installCategory = ref("");
 const installCategories = computed(() => skillCategories(store.skills));
+
+// ---------- 安装目录选择 ----------
+type InstallDialogTarget = { kind: "market"; skill: MarketResult } | { kind: "git" };
+const installDialog = ref<InstallDialogTarget | null>(null);
+const installDir = ref("");
+const installDirError = ref("");
+const installDirBusy = ref(false);
+const installDirPicker = ref<HTMLElement | null>(null);
+/** 记住上次成功安装的目录，下次默认选中 */
+const lastInstallDir = ref("");
+
+/** 与后端 validate_category_path 一致：/ 分段，每段是普通文件夹名（空表示技能库根目录） */
+function normalizeInstallDir(raw: string): { value: string; error: string } {
+  const value = raw.trim().replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+  if (!value) return { value: "", error: "" };
+  for (const part of value.split("/")) {
+    if (!part) return { value, error: "目录路径不能包含空的目录名" };
+    if (/[\u0000-\u001f<>:"|?*]/.test(part)) return { value, error: `目录名「${part}」不能包含 <>:"|?* 或控制字符` };
+    if (/^[._]/.test(part)) return { value, error: `目录名「${part}」不能以 . 或 _ 开头` };
+    if (/[. ]$/.test(part)) return { value, error: `目录名「${part}」不能以 . 或空格结尾` };
+    const stem = part.split(".")[0].toUpperCase();
+    if (/^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/.test(stem)) return { value, error: `目录名「${part}」是系统保留名称` };
+  }
+  return { value, error: "" };
+}
+
+function openInstallDialog(target: InstallDialogTarget) {
+  if (installing.value || updating.value || gitBusy.value) return;
+  if (target.kind === "git" && !gitChecked.value.length) return;
+  installDir.value = lastInstallDir.value;
+  installDirError.value = "";
+  installDialog.value = target;
+  void nextTick(() => installDirPicker.value?.querySelector("select")?.focus());
+}
+
+function closeInstallDialog() {
+  if (installDirBusy.value) return;
+  installDialog.value = null;
+  installDirError.value = "";
+}
+
+watch(installDir, () => {
+  if (installDirError.value) installDirError.value = "";
+});
+
+const installDialogTitle = computed(() => {
+  const target = installDialog.value;
+  if (!target) return "";
+  if (target.kind === "market") return `将「${target.skill.display_name}」安装到中央技能库：`;
+  return `将从 Git 仓库选中的 ${gitChecked.value.length} 个技能安装到中央技能库：`;
+});
+
+const installDirClean = computed(() => normalizeInstallDir(installDir.value).value);
+const installPreview = computed(() => {
+  const target = installDialog.value;
+  const dir = installDirClean.value;
+  if (target?.kind === "market") return dir ? `${dir}/${target.skill.name}` : target.skill.name;
+  if (target?.kind === "git") return dir ? `${dir}（每个技能一个同名子目录）` : "技能库根目录（每个技能一个同名子目录）";
+  return "";
+});
+
+async function confirmInstallDir() {
+  const target = installDialog.value;
+  if (!target || installDirBusy.value) return;
+  const { value: dir, error } = normalizeInstallDir(installDir.value);
+  if (error) {
+    installDirError.value = error;
+    return;
+  }
+  installDirError.value = "";
+  installDirBusy.value = true;
+  try {
+    if (target.kind === "market") await installMarket(target.skill, dir);
+    else await installGit(dir);
+    lastInstallDir.value = dir;
+    installDialog.value = null;
+  } catch (e) {
+    installDirError.value = String(e);
+  } finally {
+    installDirBusy.value = false;
+  }
+}
+
 const showAddSource = ref(false);
 const newSource = ref<MarketSource>({ id: "", kind: "github", name: "", repo: "", subpath: "" });
 const sourceBusy = ref(false);
@@ -145,7 +276,7 @@ function installFromDetail() {
   if (!selected.value) return;
   const skill = selected.value;
   closeDetail();
-  void install(skill);
+  openInstallDialog({ kind: "market", skill });
 }
 
 function updateFromDetail() {
@@ -388,15 +519,15 @@ onUnmounted(() => {
   skills.value = [];
 });
 
-async function install(s: MarketResult) {
-  if (installing.value || updating.value) return;
+/** 按已在“选择安装目录”弹窗确认的分类安装（成功时抛错给弹窗内联展示） */
+async function installMarket(s: MarketResult, category: string) {
   installing.value = identify(s);
   try {
-    const key = await marketInstall(s.sourceId, s.reference, s.owner, officialImg(s), false, installCategory.value);
+    const key = await marketInstall(s.sourceId, s.reference, s.owner, officialImg(s), false, category);
     toast(
-        s.name === s.display_name
+        s.name === s.display_name && !category
           ? `「${s.display_name}」已安装到技能库`
-          : `「${s.display_name}」已安装到技能库（目录：${s.name}）`,
+          : `「${s.display_name}」已安装到技能库（目录：${key}）`,
         "success"
     );
     await loadAll();
@@ -410,11 +541,13 @@ async function install(s: MarketResult) {
     scanSkillSecurity(key).then((r) => {
       secReport.value = r;
     }).catch(() => {});
-  } catch (e) {
-    toast(String(e), "error");
   } finally {
     installing.value = "";
   }
+}
+
+function requestInstall(s: MarketResult) {
+  openInstallDialog({ kind: "market", skill: s });
 }
 
 // ---------- 安装后一键启用到 Agent ----------
@@ -629,14 +762,20 @@ onMounted(loadSources);
           }}）
         </p>
       </div>
-      <button class="btn" @click="showAddSource ? showAddSource=false : startSourceEdit()">
-        {{ showAddSource ? "取消" : "+ 添加技能源" }}
-      </button>
+      <div class="head-actions">
+        <button class="btn" @click="showGitInstall = true">从 Git 仓库安装</button>
+        <button class="btn" @click="showAddSource ? showAddSource=false : startSourceEdit()">
+          {{ showAddSource ? "取消" : "+ 添加技能源" }}
+        </button>
+      </div>
     </header>
     <div v-else class="embedded-bar">
-      <button class="btn" @click="showAddSource ? showAddSource=false : startSourceEdit()">
-        {{ showAddSource ? "取消" : "+ 添加技能源" }}
-      </button>
+      <div class="head-actions">
+        <button class="btn" @click="showGitInstall = true">从 Git 仓库安装</button>
+        <button class="btn" @click="showAddSource ? showAddSource=false : startSourceEdit()">
+          {{ showAddSource ? "取消" : "+ 添加技能源" }}
+        </button>
+      </div>
     </div>
 
     <div class="catalog-content">
@@ -704,14 +843,6 @@ onMounted(loadSources);
     </div>
 
     <div class="market-options">
-    <div class="install-target" title="更新已有技能时保留原分类">
-      <label for="install-category">新技能保存到</label>
-      <select id="install-category" v-model="installCategory" class="input" :disabled="!!installing">
-        <option value="">未分类（根目录）</option>
-        <option v-for="category in installCategories" :key="category" :value="category">{{ categoryLabel(category) }}</option>
-      </select>
-    </div>
-
     <label class="sort-control" title="优先来源下载量，其次收藏或 Star。分类与排序作用于已加载结果。">排序 <select v-model="sortBy" aria-label="技能市场排序"><option value="popular">热门优先</option><option value="category">按功能分组</option><option value="name">按名称</option></select></label>
     <p v-if="skills.length" class="catalog-count">已加载 {{skills.length}}<span v-if="totalCount!==undefined"> / {{totalCount.toLocaleString()}}</span> 项 · 每页 60 项</p>
     </div>
@@ -818,7 +949,7 @@ onMounted(loadSources);
               v-else
               class="btn primary mk-install"
               :disabled="!!installing || !!updating"
-              @click.stop="install(s)"
+              @click.stop="requestInstall(s)"
             >
               {{ installing === identify(s) ? "安装中…" : "安装" }}
             </button>
@@ -899,7 +1030,7 @@ onMounted(loadSources);
             </div>
             <div v-if="detailTab === 'content'" class="market-detail-content">
               <p v-if="detail.preview_error" class="market-detail-notice">{{ detail.preview_error }}</p>
-              <pre v-else-if="detail.skill_md" class="market-skill-source">{{ detail.skill_md }}</pre>
+              <div v-else-if="detail.skill_md" class="md-view market-skill-md" v-html="renderMarkdown(detail.skill_md)"></div>
               <p v-else class="market-detail-notice">该技能暂未公开正文预览。</p>
             </div>
             <div v-else class="market-detail-files">
@@ -922,7 +1053,7 @@ onMounted(loadSources);
     <div v-if="showEnable" class="modal-mask" @click.self="showEnable = false">
       <div class="modal" style="max-width: 460px">
         <div class="modal-head">
-          <b style="font-size: 15px">启用「{{ pendingSkill?.display_name }}」到 Agent</b>
+          <b>启用「{{ pendingSkill?.display_name }}」到 Agent</b>
           <button class="btn ghost" :disabled="enabling" @click="showEnable = false">✕</button>
         </div>
         <div class="modal-body">
@@ -954,6 +1085,69 @@ onMounted(loadSources);
           <button class="btn" :disabled="enabling" @click="showEnable = false">跳过</button>
         </div>
       </div>
+    </div>
+    <div v-if="showGitInstall" class="modal-mask" @click.self="!gitBusy && (showGitInstall = false)">
+      <section class="modal git-modal" role="dialog" aria-modal="true" aria-label="从 Git 仓库安装技能">
+        <div class="modal-head">
+          <b>从 Git 仓库安装</b>
+          <button class="btn ghost" :disabled="gitBusy" aria-label="关闭" @click="showGitInstall = false">✕</button>
+        </div>
+        <div class="modal-body git-body">
+          <p class="git-tip">支持任意 Git 仓库（公共或私有 HTTPS / SSH）。工具只浅克隆到临时目录并读取 <code>SKILL.md</code>，不执行仓库脚本；私有仓库凭据由本机 Git 配置决定。</p>
+          <form class="git-form" @submit.prevent="previewGit()">
+            <input v-model="gitUrl" class="input" placeholder="仓库地址，如 https://github.com/owner/repo.git" aria-label="Git 仓库地址" :disabled="gitBusy" autocomplete="off" />
+            <input v-model="gitReference" class="input git-ref" placeholder="分支/标签（可选，默认仓库默认分支）" aria-label="分支或标签" :disabled="gitBusy" autocomplete="off" />
+            <button class="btn primary" :disabled="gitBusy || !gitUrl.trim()">{{ gitBusy ? '处理中…' : '克隆并预览' }}</button>
+          </form>
+          <p v-if="gitError" class="git-error">{{ gitError }}</p>
+          <div v-if="gitCandidates.length" class="git-results">
+            <div class="git-result-head">
+              <span>在仓库中找到 {{ gitCandidates.length }} 个技能，已选 {{ gitChecked.length }} 个</span>
+              <div>
+                <button class="btn" type="button" :disabled="gitBusy" @click="gitChecked = gitCandidates.map(c => c.path)">全选</button>
+                <button class="btn" type="button" :disabled="gitBusy || !gitChecked.length" @click="gitChecked = []">全不选</button>
+              </div>
+            </div>
+            <label v-for="c in gitCandidates" :key="c.path" class="git-row">
+              <input v-model="gitChecked" type="checkbox" :value="c.path" :disabled="gitBusy" />
+              <span class="git-row-main">
+                <b>{{ c.name }}</b>
+                <code>{{ c.path }}</code>
+                <small>{{ c.description }}</small>
+              </span>
+            </label>
+            <p class="git-target">点击「安装所选」后选择要安装到的目录；同名技能不会覆盖。</p>
+          </div>
+        </div>
+        <div class="modal-foot">
+          <button class="btn primary" :disabled="gitBusy || !gitChecked.length" @click="openInstallDialog({ kind: 'git' })">{{ gitBusy ? '正在安装…' : `安装所选 (${gitChecked.length})` }}</button>
+          <button class="btn" :disabled="gitBusy" @click="showGitInstall = false">取消</button>
+        </div>
+      </section>
+    </div>
+
+    <!-- 安装目录选择：点击安装时再决定安装到中央技能库的哪个目录 -->
+    <div v-if="installDialog" class="modal-mask install-dir-mask" @click.self="closeInstallDialog">
+      <section class="modal install-dir-modal" role="dialog" aria-modal="true" aria-label="选择安装目录">
+        <div class="modal-head">
+          <b>选择安装目录</b>
+          <button class="btn ghost" :disabled="installDirBusy" aria-label="关闭" @click="closeInstallDialog">✕</button>
+        </div>
+        <div class="modal-body install-dir-body">
+          <p class="install-dir-summary">{{ installDialogTitle }}</p>
+          <div ref="installDirPicker" class="install-dir-field">
+            <span>安装目录</span>
+            <CategoryPicker v-model="installDir" :categories="installCategories" :disabled="installDirBusy" label="安装目录" />
+          </div>
+          <p class="install-dir-preview">保存位置：<code>{{ installPreview }}</code></p>
+          <p class="install-dir-hint">可选已有分类，或选「＋ 新建分类路径…」输入如 <code>01-软件开发/01-编码</code> 的多级目录（自动创建）；选「未分类」直接放在技能库根目录。更新已有技能时始终保留原位置。</p>
+          <p v-if="installDirError" class="install-dir-error" role="alert">{{ installDirError }}</p>
+        </div>
+        <div class="modal-foot">
+          <button class="btn" :disabled="installDirBusy" @click="closeInstallDialog">取消</button>
+          <button class="btn primary" :disabled="installDirBusy" @click="confirmInstallDir()">{{ installDirBusy ? '安装中…' : '确认安装' }}</button>
+        </div>
+      </section>
     </div>
     <ConfirmDialog
       :open="!!confirmAction"
@@ -1000,9 +1194,16 @@ onMounted(loadSources);
 }
 .skillsmp-access input { flex: 1; min-width: 220px; }
 .skillsmp-access p { width: 100%; margin: 0; font-size: 11px; }
-.install-target { display:flex; align-items:center; flex-wrap:wrap; gap:7px; font-size:12px; color:var(--muted); }
-.install-target .input { width:170px; padding:5px 8px; font-size:12px; }
-.install-target > span { color:var(--faint); font-size:11px; }
+.install-dir-mask { z-index: 110; }
+.install-dir-modal { max-width: 480px; }
+.install-dir-body { display: grid; gap: 12px; }
+.install-dir-summary { margin: 0; font-size: 13px; line-height: 1.65; color: var(--text); overflow-wrap: anywhere; }
+.install-dir-field { display: grid; gap: 7px; font-size: 12px; color: var(--muted); }
+.install-dir-preview { margin: 0; font-size: 12px; color: var(--muted); line-height: 1.6; overflow-wrap: anywhere; }
+.install-dir-preview code { color: var(--accent); font-family: var(--mono, monospace); font-size: 11.5px; }
+.install-dir-hint { margin: 0; font-size: 11.5px; color: var(--faint); line-height: 1.7; }
+.install-dir-hint code { font-size: 11px; }
+.install-dir-error { margin: 0; padding: 8px 11px; border-radius: 8px; background: var(--red-soft); border: 1px solid rgba(239, 68, 68, .25); color: var(--red); font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
 .embedded-bar { display:flex; justify-content:flex-end; margin-bottom:14px; }
 .add-source {
   display: grid;
@@ -1165,12 +1366,6 @@ onMounted(loadSources);
   cursor: pointer;
   content-visibility: auto;
   contain-intrinsic-size: auto 196px;
-}
-.mk:hover {
-  box-shadow: var(--shadow), var(--glass-highlight);
-  border-color: color-mix(in srgb, var(--accent) 46%, var(--border));
-  background: var(--panel-hover);
-  transform: translateY(-2px);
 }
 .mk:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .mk-detail-link { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; font-size: 11px; cursor: pointer; white-space:nowrap; }
@@ -1364,4 +1559,24 @@ onMounted(loadSources);
 .market-detail .modal-foot { align-items: center; }
 .market-detail .modal-foot .badge { margin-right: auto; }
 @media (max-width: 760px) { .market-detail-body { padding: 16px; } .market-detail-facts { gap: 8px 14px; } }
+.head-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.git-modal { max-width: 720px; }
+.git-body { display: flex; flex-direction: column; gap: 12px; }
+.git-tip { color: var(--muted); font-size: 12px; line-height: 1.7; }
+.git-form { display: flex; gap: 8px; align-items: center; }
+.git-form .input { flex: 1; min-width: 0; }
+.git-form .git-ref { flex: 0 1 210px; }
+.git-error { color: var(--red); background: var(--red-soft); border: 1px solid rgba(239, 68, 68, .25); border-radius: 8px; padding: 9px 11px; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.git-results { border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+.git-result-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 10px 12px; background: var(--bg-soft); font-size: 12px; }
+.git-result-head > div { display: flex; gap: 6px; }
+.git-row { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border-top: 1px solid var(--border-soft); cursor: pointer; }
+.git-row:hover { background: var(--bg-soft); }
+.git-row input { margin-top: 3px; }
+.git-row-main { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.git-row-main b { font-size: 13px; color: var(--text); }
+.git-row-main code { font-size: 11px; color: var(--accent); overflow-wrap: anywhere; }
+.git-row-main small { font-size: 12px; color: var(--muted); line-height: 1.55; overflow-wrap: anywhere; }
+.git-target { padding: 9px 12px; border-top: 1px solid var(--border-soft); color: var(--faint); font-size: 11px; }
+@media (max-width: 680px) { .git-form { flex-wrap: wrap; } .git-form .input, .git-form .git-ref { flex: 1 1 100%; } }
 </style>

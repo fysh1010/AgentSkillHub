@@ -13,6 +13,7 @@ import {
   updateSkillMeta,
   loadSecuritySummary,
   skillIcon,
+  writeRouteHash,
 } from "../store";
 import {
   formatBytes,
@@ -25,7 +26,6 @@ import {
   writeSkillContent,
   relocateSkill,
   revealPath,
-  savePreset,
   restoreTrash,
 } from "../api/tauri";
 import type { SkillInfo, SkillDetail, SecurityReport } from "../types";
@@ -34,29 +34,28 @@ import { openBulkAssign } from "../composables/useSkillAssignments";
 import SkillIcon from "../components/SkillIcon.vue";
 import SkillRow from "../components/SkillRow.vue";
 import CategoryPicker from "../components/CategoryPicker.vue";
+import CategoryFilter from "../components/CategoryFilter.vue";
 import SkillAssignments from "../components/SkillAssignments.vue";
-import { categoryLabel, inSkillCategory, ROOT_CATEGORY } from "../utils/skillCategories";
-
-function stored(key: string, fallback: string): string {
-  try { return localStorage.getItem(key) ?? fallback; } catch { return fallback; }
-}
+import { categoryLabel, inSkillCategory, ROOT_CATEGORY, skillCategories } from "../utils/skillCategories";
+import { configuredSkillKeys } from "../utils/selectors";
+import { filterSkills } from "../utils/skillFilter";
+import { readStored, readStoredJson, writeStored, writeStoredJson } from "../utils/storage";
 
 // Esc 按弹窗层级关闭：编辑 > 新建/移动 > 全文预览 > 删除确认 > 详情抽屉
 useEsc(() => {
-  if (presetOpen.value) {
-    if (!presetSaving.value) presetOpen.value = false;
-  }
-  else if (editing.value) editing.value = null;
-  else if (relocating.value) relocating.value = null;
-  else if (newOpen.value) { if (!creating.value) newOpen.value = false; }
-  else if (categoryOpen.value) categoryOpen.value = false;
-  else if (detail.value) detail.value = null;
-  else if (confirming.value.length) { if (!deleting.value) confirming.value = []; }
-  else if (selected.value) selected.value = null;
+  if (editing.value) { editing.value = null; return true; }
+  if (relocating.value) { relocating.value = null; return true; }
+  if (newOpen.value) { if (creating.value) return false; newOpen.value = false; return true; }
+  if (categoryOpen.value) { categoryOpen.value = false; return true; }
+  if (detail.value) { detail.value = null; return true; }
+  if (confirming.value.length) { if (deleting.value) return false; confirming.value = []; return true; }
+  if (selected.value) { selected.value = null; return true; }
+  return false;
 });
 
-const keyword = ref(stored("ash.skillKeyword", ""));
-const activeCat = ref(stored("ash.skillCategory", ""));
+// 搜索词不跨会话保留：重新打开时总是看到完整技能库，避免上次筛选把技能藏起来。
+const keyword = ref("");
+const activeCat = ref(readStored("ash.skillCategory", ""));
 const filterAgent = ref("");
 const onlyAssigned = ref(false);
 const categoriesExpanded = ref(false);
@@ -66,11 +65,9 @@ const layoutOptions = [
   { id: "grid4", label: "四列", icon: "M2 4h3v16H2zM8 4h3v16H8zM14 4h3v16h-3zM20 4h2v16h-2z" },
 ] as const;
 type SkillLayout = typeof layoutOptions[number]["id"];
-const savedLayout = stored("ash.skillLayout", "grid3");
+const savedLayout = readStored("ash.skillLayout", "grid3");
 const layout = ref<SkillLayout>(layoutOptions.some(option => option.id === savedLayout) ? savedLayout as SkillLayout : "grid3");
-watch(layout, value => {
-  try { localStorage.setItem("ash.skillLayout", value); } catch { /* 不影响本次布局切换。 */ }
-});
+watch(layout, value => writeStored("ash.skillLayout", value));
 const selecting = ref(false);
 const checkedKeys = ref(new Set<string>());
 const currentPage = ref(1);
@@ -81,14 +78,7 @@ watch(() => store.agents.map(agent => agent.agent.id), ids => {
   if (filterAgent.value && !ids.includes(filterAgent.value)) filterAgent.value = "";
 });
 
-watch(activeCat, category => {
-  try { localStorage.setItem("ash.skillCategory", category); } catch { /* 不影响本次筛选。 */ }
-});
-watch(keyword, () => {
-  try {
-    localStorage.setItem("ash.skillKeyword", keyword.value);
-  } catch { /* 本地存储不可用时忽略。 */ }
-});
+watch(activeCat, category => writeStored("ash.skillCategory", category));
 
 /** 顶部只展示一级目录；更深层目录在下方最多投影成二级分组。 */
 function topCategory(category: string): string {
@@ -96,11 +86,7 @@ function topCategory(category: string): string {
   return category.split("/")[0];
 }
 
-const extraCats = ref<string[]>([]);
-try {
-  const raw = localStorage.getItem("ash.extraCategories");
-  if (raw) extraCats.value = JSON.parse(raw) as string[];
-} catch { /* 忽略损坏的本地分类缓存。 */ }
+const extraCats = ref<string[]>(readStoredJson<string[]>("ash.extraCategories", []));
 
 const topCategories = computed(() => {
   const map = new Map<string, number>();
@@ -128,49 +114,44 @@ const categories = computed(() => {
 const visibleCategories = computed(() => {
   if (categoriesExpanded.value) return categories.value;
   const items = categories.value.slice(0, 6);
-  const selectedCategory = categories.value.find(item => item.id === activeCat.value);
+  const selectedTop = activeCat.value && activeCat.value !== ROOT_CATEGORY ? topCategory(activeCat.value) : "";
+  const selectedCategory = categories.value.find(item => item.id === selectedTop);
   if (selectedCategory && !items.includes(selectedCategory)) items.push(selectedCategory);
   return items;
 });
 const hiddenCategoryCount = computed(() => categories.value.length - visibleCategories.value.length);
+function isTopActive(id: string): boolean {
+  return !!activeCat.value && activeCat.value !== ROOT_CATEGORY && (activeCat.value === id || activeCat.value.startsWith(id + "/"));
+}
+function seedCategory(): string {
+  if (!activeCat.value || activeCat.value === ROOT_CATEGORY) return "";
+  return activeCat.value.split("/").slice(0, 2).join("/");
+}
 
 watch(() => [store.config?.skills_root, store.skills] as const, () => {
   if (store.loading) return;
-  if (activeCat.value && activeCat.value !== ROOT_CATEGORY && !topCategories.value.items.some(c => c.id === activeCat.value) && !extraCats.value.includes(activeCat.value)) activeCat.value = "";
+  if (!activeCat.value || activeCat.value === ROOT_CATEGORY) return;
+  const exists = skillCategories(store.skills).includes(activeCat.value) || extraCats.value.includes(activeCat.value);
+  if (!exists) activeCat.value = "";
 });
 
 function rememberCategory(category: string) {
   const top = topCategory(category);
   if (!top || top === ROOT_CATEGORY || extraCats.value.includes(top) || topCategories.value.items.some(c => c.id === top)) return;
   extraCats.value = [...extraCats.value, top];
-  try { localStorage.setItem("ash.extraCategories", JSON.stringify(extraCats.value)); } catch { /* 忽略。 */ }
+  writeStoredJson("ash.extraCategories", extraCats.value);
 }
 
 
 const filterAgentKeys = computed(() => new Set(store.agents.find(a => a.agent.id === filterAgent.value)?.assigned_skills || []));
-const configuredKeys = computed(() => {
-  const keys = new Set(Object.values(store.config?.agent_configs || {}).flatMap(config => config.enabled_skills));
-  for (const project of store.config?.projects || []) {
-    for (const agent of project.agents) for (const key of agent.enabled_skills) keys.add(key);
-  }
-  return keys;
-});
+const configuredKeys = computed(() => configuredSkillKeys(store.config));
 
-const filtered = computed(() => {
-  const kw = keyword.value.trim().toLowerCase();
-  return store.skills.filter((s) => {
-    if (ui.skillsUnassigned && configuredKeys.value.has(s.key)) return false;
-    if (activeCat.value && topCategory(s.category) !== activeCat.value) return false;
-    if (filterAgent.value && onlyAssigned.value && !filterAgentKeys.value.has(s.key)) return false;
-    if (!kw) return true;
-    return (
-      s.name.toLowerCase().includes(kw) ||
-      s.description.toLowerCase().includes(kw) ||
-      s.key.toLowerCase().includes(kw) ||
-      s.category.toLowerCase().includes(kw)
-    );
-  });
-});
+const filtered = computed(() => filterSkills(store.skills, {
+  keyword: keyword.value,
+  category: activeCat.value,
+  onlyKeys: filterAgent.value && onlyAssigned.value ? filterAgentKeys.value : undefined,
+  excludeKeys: ui.skillsUnassigned ? configuredKeys.value : undefined,
+}));
 
 const pageCount = computed(() => Math.max(1, Math.ceil(filtered.value.length / PAGE_SIZE)));
 const pageSkills = computed(() => filtered.value.slice((currentPage.value - 1) * PAGE_SIZE, currentPage.value * PAGE_SIZE));
@@ -282,35 +263,42 @@ function assignFiltered() {
   openBulkAssign(`批量分配 ${checkedSkills.value.length} 个技能`, checkedSkills.value.map(skill => skill.key));
 }
 
-// 按当前列表保存具体技能，避免分类之外的标签、收藏等筛选条件被忽略。
-const presetOpen = ref(false);
-const presetName = ref("");
-const presetKeys = ref<string[]>([]);
-const presetSaving = ref(false);
-function openSavePreset() {
-  if (!checkedSkills.value.length) return;
-  presetKeys.value = checkedSkills.value.map(skill => skill.key);
-  presetName.value = activeCat.value && activeCat.value !== ROOT_CATEGORY ? `${categoryLabel(activeCat.value)}场景包` : "";
-  presetOpen.value = true;
-}
-async function saveCurrentPreset() {
-  if (presetSaving.value || !presetKeys.value.length) return;
-  const name = presetName.value.trim();
-  if (!name) { toast("请填写场景包名称", "error"); return; }
-  presetSaving.value = true;
-  try {
-    store.config = await savePreset("", name, presetKeys.value, []);
-    presetOpen.value = false;
-    toast(`已保存场景包「${name}」，包含 ${presetKeys.value.length} 个技能`, "success");
-  } catch (e) { toast(String(e), "error"); }
-  finally { presetSaving.value = false; }
-}
-
 // ---------- 详情抽屉 ----------
 const selected = ref<SkillInfo | null>(null);
+const selectedMd = ref<SkillDetail | null>(null);
+const selectedMdLoading = ref(false);
+const selectedMdError = ref("");
+let selectedMdRequest = 0;
+const selectedMdHtml = computed(() => (selectedMd.value ? renderMarkdown(selectedMd.value.content) : ""));
 watch(() => store.skills, skills => {
   if (selected.value) selected.value = skills.find(s => s.key === selected.value!.key) || null;
 });
+watch(selected, value => {
+  if (value) return;
+  selectedMdRequest++;
+  selectedMdLoading.value = false;
+  selectedMd.value = null;
+  selectedMdError.value = "";
+});
+
+async function loadSelectedMd(skill: SkillInfo) {
+  const request = ++selectedMdRequest;
+  selectedMdLoading.value = true;
+  selectedMdError.value = "";
+  try {
+    const loaded = await readSkillDetail(skill.key);
+    if (request === selectedMdRequest && selected.value?.key === skill.key) {
+      selectedMd.value = loaded;
+      selectedMdLoading.value = false;
+    }
+  } catch (e) {
+    if (request === selectedMdRequest && selected.value?.key === skill.key) {
+      selectedMd.value = null;
+      selectedMdError.value = String(e);
+      selectedMdLoading.value = false;
+    }
+  }
+}
 
 function showDesc(d: string): string {
   return ensureTranslate(d) || "（无描述）";
@@ -319,15 +307,18 @@ function openDetail(s: SkillInfo) {
   selected.value = s;
   ensureTranslate(s.description);
   tagInput.value = "";
+  selectedMd.value = null;
+  selectedMdError.value = "";
+  void loadSelectedMd(s);
 }
 
-// 命令面板跳转：定位分类或直接打开技能详情。
+// 命令面板跳转：定位分类或直接打开技能详情（一次性参数消费后从地址栏移除）。
 watch(() => ui.skillCategory, category => {
   if (!category) return;
-  ui.skillsResource = "library";
-  activeCat.value = topCategory(category) === ROOT_CATEGORY ? "" : topCategory(category);
+  activeCat.value = category === ROOT_CATEGORY ? "" : category;
   keyword.value = "";
   ui.skillCategory = "";
+  writeRouteHash();
 }, { immediate: true });
 
 // ---------- 收藏 / 标签 ----------
@@ -339,11 +330,9 @@ const tagInput = ref("");
 watch(() => ui.skillKey, key => {
   if (!key) return;
   const skill = store.skills.find(s => s.key === key);
-  if (skill) {
-    ui.skillsResource = "library";
-    openDetail(skill);
-  }
+  if (skill) openDetail(skill);
   ui.skillKey = "";
+  writeRouteHash();
 }, { immediate: true });
 
 function addTag() {
@@ -445,6 +434,14 @@ watch(() => store.revision, async () => {
     if (detail.value?.key === key) { detail.value = updated; secReport.value = security; }
   } catch { /* 下次目录刷新时重试，保留当前只读预览。 */ }
 });
+watch(() => store.revision, async () => {
+  const skill = selected.value;
+  if (!skill || !store.skills.some(s => s.key === skill.key)) return;
+  try {
+    const updated = await readSkillDetail(skill.key);
+    if (selected.value?.key === skill.key) selectedMd.value = updated;
+  } catch { /* 保留当前只读预览，下次打开或刷新时重试。 */ }
+});
 
 async function openFull() {
   if (!selected.value || detailLoading.value) return;
@@ -477,13 +474,21 @@ const creating = ref(false);
 
 function openNew() {
   newName.value = "";
-  newCategory.value = activeCat.value && activeCat.value !== ROOT_CATEGORY ? activeCat.value : "";
+  newCategory.value = seedCategory();
   newDesc.value = "";
   newContent.value = "";
   newPreview.value = false;
   newOpen.value = true;
   void nextTick(() => newNameInput.value?.focus());
 }
+
+// 命令面板「新建技能」一次性信号：打开弹窗后立即清掉，避免再次进入页面时重复弹出。
+// 必须放在新建表单状态声明之后，immediate 首次执行时才能安全访问这些 ref。
+watch(() => ui.skillCreate, create => {
+  if (!create) return;
+  ui.skillCreate = false;
+  openNew();
+}, { immediate: true });
 
 async function doCreate() {
   if (creating.value) return;
@@ -511,7 +516,7 @@ const categoryOpen = ref(false);
 const categoryName = ref("");
 
 function openCategory() {
-  categoryName.value = activeCat.value && activeCat.value !== ROOT_CATEGORY ? activeCat.value : "";
+  categoryName.value = seedCategory();
   categoryOpen.value = true;
 }
 
@@ -566,6 +571,9 @@ async function saveEditor() {
     if (detail.value?.key === key) {
       try { detail.value = await readSkillDetail(key); } catch { /* 保留旧预览 */ }
     }
+    if (selected.value?.key === key) {
+      try { selectedMd.value = await readSkillDetail(key); } catch { /* 保留旧预览 */ }
+    }
   } catch (e) {
     toast(String(e), "error");
   } finally {
@@ -606,7 +614,6 @@ async function doRelocate() {
     await loadAll();
     const notes = [`已移动为「${r.key}」`];
     if (r.updated_agents) notes.push(`同步 ${r.updated_agents} 个 Agent 配置`);
-    if (r.updated_presets) notes.push(`${r.updated_presets} 个场景包`);
     if (r.updated_projects) notes.push(`同步 ${r.updated_projects} 个项目配置`);
     if (r.removed_links) notes.push(`清理 ${r.removed_links} 个旧链接，请重新部署`);
     toast(notes.join("，"), r.warnings?.length ? "info" : "success");
@@ -681,6 +688,7 @@ function runLibraryAction(action: () => void) {
 
 <template>
   <div class="skills-page">
+    <div class="skills-head">
     <header class="page-head">
       <div class="page-heading">
         <div class="title-line"><h1>技能库</h1><span class="total-count">{{ store.skills.length }}</span></div>
@@ -690,7 +698,6 @@ function runLibraryAction(action: () => void) {
         </div>
       </div>
       <div class="head-actions">
-        <button class="btn" type="button" @click="navigate('presets')">场景包</button>
         <details ref="libraryMenu" class="library-menu" @toggle="libraryMenuOpen = !!libraryMenu?.open" @keydown="handleLibraryMenuKey" @focusout="handleLibraryMenuFocus">
           <summary class="btn" aria-label="更多技能操作" aria-controls="library-actions" :aria-expanded="libraryMenuOpen">更多<svg class="library-menu-chevron" :class="{ expanded: libraryMenuOpen }" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg></summary>
           <div id="library-actions" class="library-menu-items" aria-label="技能库操作">
@@ -703,17 +710,7 @@ function runLibraryAction(action: () => void) {
       </div>
     </header>
 
-    <div v-if="!store.skills.length" class="empty-guide">
-      <div class="guide-card">
-        <b>中央仓库还没有技能</b>
-        <p>先设置中央仓库目录，安装或创建技能后会显示在这里。</p>
-      </div>
-      <button class="guide-card" @click="ui.librarySettingsOpen = true"><b>设置中央仓库</b><span>默认 C:\Users\&lt;用户&gt;\.agents\skills</span></button>
-      <button class="guide-card" @click="openInstall"><b>安装技能</b><span>腾讯 SkillHub / ClawHub / GitHub 多来源</span></button>
-      <button class="guide-card" @click="openNew"><b>新建技能</b><span>在中央仓库创建目录与 SKILL.md</span></button>
-    </div>
-
-    <template v-else>
+    <template v-if="store.skills.length">
       <div class="library-toolbar" role="search" aria-label="搜索和筛选技能">
         <label class="search-field">
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" /><path d="m16 16 4 4" /></svg>
@@ -729,13 +726,27 @@ function runLibraryAction(action: () => void) {
       </div>
 
       <div class="category-chips" role="group" aria-label="按分类筛选">
-        <span class="category-label">一级分类</span>
+        <span class="category-label">分类</span>
+        <CategoryFilter v-model="activeCat" class="library-category-filter" label="按分类筛选" keep-unknown />
         <button type="button" :aria-pressed="!activeCat" :class="{ on: !activeCat }" @click="activeCat = ''">全部<span>{{ store.skills.length }}</span></button>
-        <button v-for="cat in visibleCategories" :key="cat.id" type="button" :aria-pressed="activeCat === cat.id" :class="{ on: activeCat === cat.id }" @click="activeCat = cat.id">{{ cat.name }}<span>{{ cat.count }}</span></button>
+        <button v-for="cat in visibleCategories" :key="cat.id" type="button" :aria-pressed="activeCat === cat.id" :class="{ on: activeCat === cat.id, ancestor: isTopActive(cat.id) && activeCat !== cat.id }" @click="activeCat = cat.id">{{ cat.name }}<span>{{ cat.count }}</span></button>
         <button v-if="topCategories.uncategorized" type="button" :aria-pressed="activeCat === ROOT_CATEGORY" :class="{ on: activeCat === ROOT_CATEGORY }" @click="activeCat = ROOT_CATEGORY">未分类<span>{{ topCategories.uncategorized }}</span></button>
         <button v-if="hiddenCategoryCount || categoriesExpanded" class="category-more" type="button" :aria-expanded="categoriesExpanded" @click="categoriesExpanded = !categoriesExpanded">{{ categoriesExpanded ? '收起' : `更多 ${hiddenCategoryCount}` }} <span aria-hidden="true">{{ categoriesExpanded ? '−' : '+' }}</span></button>
       </div>
+    </template>
+    </div>
 
+    <div v-if="!store.skills.length" class="empty-guide">
+      <div class="guide-card">
+        <b>中央仓库还没有技能</b>
+        <p>先设置中央仓库目录，安装或创建技能后会显示在这里。</p>
+      </div>
+      <button class="guide-card" @click="ui.librarySettingsOpen = true"><b>设置中央仓库</b><span>默认 C:\Users\&lt;用户&gt;\.agents\skills</span></button>
+      <button class="guide-card" @click="openInstall"><b>安装技能</b><span>腾讯 SkillHub / ClawHub / GitHub 多来源</span></button>
+      <button class="guide-card" @click="openNew"><b>新建技能</b><span>在中央仓库创建目录与 SKILL.md</span></button>
+    </div>
+
+    <template v-else>
       <div v-if="activeFilters.length" class="active-filters" aria-label="当前筛选条件">
         <span class="active-filter-label">当前筛选</span>
         <button v-for="filter in activeFilters" :key="filter.id" type="button" class="active-filter" :title="`移除${filter.label}`" @click="filter.clear()"><span>{{ filter.label }}</span><span aria-hidden="true">×</span></button>
@@ -762,7 +773,7 @@ function runLibraryAction(action: () => void) {
         <label class="select-all"><input type="checkbox" :checked="allChecked" :indeterminate="checkedKeys.size > 0 && !allChecked" :disabled="deleting" @change="toggleAllChecked" /><span>全选当前筛选结果</span></label>
         <span class="selection-count" role="status">已选 {{ checkedKeys.size }} / {{ filtered.length }} 个</span>
         <button class="btn" type="button" :disabled="deleting || store.assigning" @click="selectCategory('', 'invert')">反选当前筛选结果</button>
-        <div v-if="checkedKeys.size" class="selected-actions"><button class="btn" type="button" :disabled="presetSaving || deleting" @click="openSavePreset">存为场景包</button><button class="btn" type="button" :disabled="store.assigning || deleting" @click="assignFiltered">批量分配<span class="action-count">{{ checkedKeys.size }}</span></button></div>
+        <div v-if="checkedKeys.size" class="selected-actions"><button class="btn" type="button" :disabled="store.assigning || deleting" @click="assignFiltered">批量分配<span class="action-count">{{ checkedKeys.size }}</span></button></div>
         <button class="btn danger" type="button" :disabled="!checkedKeys.size || deleting || store.assigning" @click="requestBulkDelete">删除所选 {{ checkedKeys.size || '' }}</button>
       </div>
       <div v-if="selecting" class="category-selection-controls" aria-label="一级目录批量选择"><span v-for="top in selectionTops" :key="top"><b>{{ categoryLabel(top) }}</b><button type="button" :aria-label="`全选一级目录 ${categoryLabel(top)}`" @click="selectCategory(top, 'all')">全选</button><button type="button" :aria-label="`反选一级目录 ${categoryLabel(top)}`" @click="selectCategory(top, 'invert')">反选</button></span></div>
@@ -800,7 +811,7 @@ function runLibraryAction(action: () => void) {
     <!-- 详情抽屉 -->
     <Transition name="drawer">
       <div v-if="selected" class="drawer-mask" @click.self="selected = null">
-        <aside class="drawer" role="dialog" aria-label="技能详情">
+        <aside class="drawer" role="dialog" aria-modal="true" aria-label="技能详情">
           <header class="drawer-head">
             <SkillIcon :name="selected.name" :identity="selected.key" :description="selected.description" :src="skillIcon(selected.path)" />
             <div class="drawer-title">
@@ -825,6 +836,14 @@ function runLibraryAction(action: () => void) {
               </span>
             </div>
 
+            <section class="skill-doc">
+              <h3 class="section-title">技能说明</h3>
+              <p v-if="selectedMdLoading" class="skill-doc-state">正在读取 SKILL.md…</p>
+              <p v-else-if="selectedMdError" class="skill-doc-state error">读取失败：{{ selectedMdError }} <button class="link-btn" type="button" @click="loadSelectedMd(selected)">重试</button></p>
+              <div v-else-if="selectedMdHtml" class="md-view skill-doc-content" v-html="selectedMdHtml"></div>
+              <p v-else class="skill-doc-state">SKILL.md 正文为空。</p>
+            </section>
+
             <h3 class="section-title">部署到 Agent · 点击图标启停</h3>
             <div v-if="!store.agents.length" class="empty-hint">请先在 Agents 页开启本机工具。</div>
             <SkillAssignments :skill-key="selected.key" />
@@ -843,7 +862,7 @@ function runLibraryAction(action: () => void) {
     <div v-if="newOpen" class="modal-mask" @click.self="!creating && (newOpen = false)">
       <div class="modal create-skill-modal" role="dialog" aria-modal="true" aria-label="新建技能">
         <div class="modal-head">
-          <b style="font-size: 15px">新建技能</b>
+          <b>新建技能</b>
           <button class="btn ghost" :disabled="creating" aria-label="关闭" @click="newOpen = false">✕</button>
         </div>
         <div class="modal-body">
@@ -866,7 +885,7 @@ function runLibraryAction(action: () => void) {
     <div v-if="categoryOpen" class="modal-mask" @click.self="categoryOpen = false">
       <div class="modal" style="max-width: 480px">
         <div class="modal-head">
-          <b style="font-size: 15px">新建分类</b>
+          <b>新建分类</b>
           <button class="btn ghost" aria-label="关闭" @click="categoryOpen = false">✕</button>
         </div>
         <div class="modal-body">
@@ -885,7 +904,7 @@ function runLibraryAction(action: () => void) {
       <div class="modal editor-modal">
         <div class="modal-head">
           <span class="detail-head-txt">
-            <b style="font-size: 15px">编辑 SKILL.md</b>
+            <b>编辑 SKILL.md</b>
             <code class="detail-key">{{ editing.key }}</code>
           </span>
           <div class="editor-head-actions">
@@ -911,13 +930,13 @@ function runLibraryAction(action: () => void) {
     <div v-if="relocating" class="modal-mask" @click.self="!relocBusy && (relocating = null)">
       <div class="modal" style="max-width: 520px">
         <div class="modal-head">
-          <b style="font-size: 15px">重命名 / 移动技能</b>
+          <b>重命名 / 移动技能</b>
           <button class="btn ghost" :disabled="relocBusy" aria-label="关闭" @click="relocating = null">✕</button>
         </div>
         <div class="modal-body">
           <label class="field"><span>目录名（展示名取自 SKILL.md，不会随此处修改）</span><input v-model="relocName" class="input" @keyup.enter="doRelocate()" /></label>
           <div class="field"><span>分类（最多两级）</span><CategoryPicker v-model="relocCategory" :categories="categoryOptions" :disabled="relocBusy" label="移动技能分类" /></div>
-          <p class="field-hint">会同步更新 Agent 分配与场景包引用，并清理本工具创建的旧链接；已部署的 Agent 需要重新部署。</p>
+          <p class="field-hint">会同步更新 Agent 与项目分配，并清理本工具创建的旧链接；已部署的 Agent 需要重新部署。</p>
         </div>
         <div class="modal-foot">
           <button class="btn" :disabled="relocBusy" @click="relocating = null">取消</button>
@@ -989,17 +1008,6 @@ function runLibraryAction(action: () => void) {
       </div>
     </div>
 
-    <div v-if="presetOpen" class="modal-mask" @click.self="!presetSaving && (presetOpen = false)">
-      <section class="modal preset-modal" role="dialog" aria-modal="true" aria-labelledby="save-preset-title">
-        <div class="modal-head"><b id="save-preset-title">保存为场景包</b><button class="btn ghost" :disabled="presetSaving" aria-label="关闭" @click="presetOpen = false">✕</button></div>
-        <div class="modal-body">
-          <label class="field"><span>场景包名称</span><input v-model="presetName" class="input" placeholder="例如：日常开发" :disabled="presetSaving" @keyup.enter="saveCurrentPreset" /></label>
-          <p class="field-hint">仅保存已勾选的 {{ presetKeys.length }} 个技能，之后可在「场景包」中重复分配。</p>
-        </div>
-        <div class="modal-foot"><button class="btn" :disabled="presetSaving" @click="presetOpen = false">取消</button><button class="btn primary" :disabled="presetSaving || !presetName.trim()" @click="saveCurrentPreset">{{ presetSaving ? '保存中…' : '保存场景包' }}</button></div>
-      </section>
-    </div>
-
   </div>
 </template>
 
@@ -1014,6 +1022,7 @@ function runLibraryAction(action: () => void) {
 .agent-banner b { color:var(--text); font-weight:600; }
 .agent-banner .btn { padding:3px 8px; font-size:11px; }
 .skills-page { width: 100%; min-width: 0; }
+.skills-head { position: sticky; top: calc(var(--main-pad-top, 18px) * -1); z-index: 6; margin: calc(var(--main-pad-top, 18px) * -1) calc(var(--main-pad-x, 22px) * -1) 0; padding: var(--main-pad-top, 18px) var(--main-pad-x, 22px) 0; background: var(--bg); }
 .page-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 16px; }
 .page-heading { min-width: 0; }
 .title-line { display: flex; align-items: center; gap: 9px; }
@@ -1058,11 +1067,14 @@ h1 { font-size: 21px; font-weight: 650; line-height: 1.3; letter-spacing: -0.4px
 .agent-filter { width: 150px; border-radius: 6px; }
 .btn.active { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
 
-.category-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 2px 0 12px; border-bottom: 1px solid var(--border-soft); }
+.category-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 8px 0 10px; border-bottom: 1px solid var(--border-soft); }
 .category-label { margin-right: 5px; color: var(--faint); font-size: 11px; }
+.library-category-filter { flex: 0 0 auto; width: 172px; margin-right: 4px; }
+.library-category-filter :deep(.category-trigger) { height: 28px; padding: 0 7px 0 9px; border-radius: 6px; font-size: 11.5px; }
 .category-chips button { display: inline-flex; align-items: center; gap: 5px; max-width: 230px; padding: 4px 8px; border: 1px solid transparent; border-radius: 5px; background: none; color: var(--muted); font: inherit; font-size: 11.5px; cursor: pointer; overflow-wrap: anywhere; }
 .category-chips button:hover { background: var(--bg-soft); color: var(--text); }
 .category-chips button.on { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.category-chips button.ancestor { background: color-mix(in srgb, var(--accent-soft) 55%, transparent); color: var(--accent); }
 .category-chips button span { color: var(--faint); font-size: 10px; font-weight: 400; font-variant-numeric: tabular-nums; }
 .category-chips button.on span { color: var(--accent); opacity: 0.75; }
 .category-chips .category-more { color: var(--faint); border-color: var(--border-soft); }
@@ -1129,11 +1141,11 @@ h1 { font-size: 21px; font-weight: 650; line-height: 1.3; letter-spacing: -0.4px
 .guide-card { display: flex; flex-direction: column; gap: 6px; padding: 18px; border: 1px solid var(--border); border-radius: 7px; background: var(--panel); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
 .guide-card b { font-size: 14px; }
 .guide-card p, .guide-card span { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.7; }
-.guide-card:not(:first-child):hover { border-color: var(--accent); }
+.guide-card:not(:first-child):hover { border-color: var(--border); }
 
 /* 抽屉 */
-.drawer-mask { position: fixed; inset: 0; z-index: 60; display: flex; justify-content: flex-end; background: rgba(15, 23, 42, 0.26); }
-.drawer { width: min(520px, 100%); height: 100%; display: flex; flex-direction: column; background: var(--panel-solid); border-left: 1px solid var(--border); box-shadow: var(--shadow-lg); }
+.drawer-mask { position: fixed; inset: var(--titlebar-height) 0 0 0; z-index: 60; display: flex; justify-content: flex-end; background: rgba(15, 23, 42, 0.26); }
+.drawer { width: min(660px, 100%); height: 100%; display: flex; flex-direction: column; background: var(--panel-solid); border-left: 1px solid var(--border); box-shadow: var(--shadow-lg); }
 .drawer-head { display: flex; align-items: center; gap: 10px; padding: 16px 18px; border-bottom: 1px solid var(--border-soft); }
 .drawer-title { display: grid; gap: 2px; min-width: 0; flex: 1; }
 .drawer-title b { font-size: 15px; }
@@ -1147,6 +1159,11 @@ h1 { font-size: 21px; font-weight: 650; line-height: 1.3; letter-spacing: -0.4px
 .detail-row .lbl { color: var(--faint); }
 .path { color: var(--muted); font: 10.5px "Consolas", monospace; overflow-wrap: anywhere; }
 .section-title { margin: 16px 0 10px; font-size: 12.5px; color: var(--muted); }
+.skill-doc { margin-top: 16px; }
+.skill-doc .section-title { margin: 0 0 8px; }
+.skill-doc-content { padding: 12px 15px; border: 1px solid var(--border-soft); border-radius: var(--radius-sm); background: var(--panel); }
+.skill-doc-state { margin: 0; padding: 12px 14px; border: 1px dashed var(--border); border-radius: var(--radius-sm); color: var(--muted); font-size: 12px; line-height: 1.7; }
+.skill-doc-state.error { border-color: color-mix(in srgb, var(--red) 35%, var(--border)); background: var(--red-soft); color: var(--red); overflow-wrap: anywhere; }
 .tag-editor { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
 .tag-chip { display: inline-flex; align-items: center; gap: 3px; padding: 1px 7px; border-radius: 4px; background: var(--bg-soft); font-size: 11px; }
 .tag-del { border: 0; background: none; color: var(--faint); cursor: pointer; font-size: 9px; padding: 0; }
@@ -1168,7 +1185,6 @@ h1 { font-size: 21px; font-weight: 650; line-height: 1.3; letter-spacing: -0.4px
 .editor-note { margin-right: auto; color: var(--faint); font-size: 11px; }
 .del-title { font-size: 13.5px; font-weight: 600; margin-bottom: 6px; }
 .del-list { margin: 10px 0 0; padding-left: 18px; color: var(--muted); font-size: 12px; line-height: 1.8; }
-.preset-modal { max-width: 460px; }
 .skills-page button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 @media (max-width: 900px) { .deep-hit { grid-template-columns: 1fr; gap: 2px; } .list-legend { display: none; } }
 @media (max-width: 680px) { .page-head { align-items: flex-start; flex-direction: column; gap: 12px; } .head-actions { flex-wrap: wrap; } .search-field { flex-basis: 100%; } .agent-filter { flex: 1; min-width: 130px; } .list-head > span:first-child { padding-left: 0; } }

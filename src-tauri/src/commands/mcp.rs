@@ -137,6 +137,8 @@ pub struct Target {
     /// 尚无已验证文件适配的工具，仅支持在原工具中配置。
     pub app_managed: bool,
     pub guide: Option<super::mcp_catalog::Guide>,
+    /// 指南中的 MCP 文件位置（已展开用户目录；仅用于展示，不授予写权限）。
+    pub guide_path: String,
     pub blocked_reason: String,
     pub reload_notice: String,
 }
@@ -582,7 +584,10 @@ fn parse(bytes: Option<&[u8]>, format: &str) -> Result<Value, String> {
     let text = std::str::from_utf8(bytes)
         .map_err(|_| "配置不是 UTF-8，未改动原文件")?
         .trim_start_matches('\u{feff}');
-    let value: Value = if is_toml(format) {
+    let value: Value = if format == "dsh" {
+        let map = super::mcp_dsh::parse_entry_map(text)?;
+        json!({ "mcpServers": map })
+    } else if is_toml(format) {
         toml_edit::de::from_str(text).map_err(|_| "TOML 配置格式错误，未改动原文件")?
     } else {
         serde_json::from_str(&clean_jsonc(text)?).map_err(|_| "JSON 配置格式错误，未改动原文件")?
@@ -612,6 +617,8 @@ fn supported_format(format: &str) -> bool {
         "desktop",
         "crush",
         "pochi",
+        "amp",
+        "dsh",
     ]
     .contains(&format)
 }
@@ -620,6 +627,8 @@ fn node_path(format: &str) -> &'static [&'static str] {
         "codex" | "grok" => &["mcp_servers"],
         "opencode" | "crush" | "pochi" => &["mcp"],
         "vscode" => &["servers"],
+        // Amp 的配置键本身带点，是整个顶层键名而不是嵌套路径。
+        "amp" => &["amp.mcpServers"],
         // Zcode 把服务放在嵌套的 mcp.servers，且对未知字段零容忍。
         "zcode" => &["mcp", "servers"],
         _ => &["mcpServers"],
@@ -777,6 +786,20 @@ fn native(server: &Server, format: &str) -> Result<Value, String> {
     }
     if !["stdio", "http", "sse", "streamable-http"].contains(&transport.as_str()) {
         return Err(format!("{} 的传输类型暂不支持转换", server.name));
+    }
+    if format == "dsh" {
+        if transport == "sse" {
+            return Err("DSH 仅支持 stdio 或 streamable-http，不支持 SSE".into());
+        }
+        let allowed = ["command", "args", "env", "cwd", "url", "headers", "type"];
+        if let Some(key) = obj.keys().find(|k| !allowed.contains(&k.as_str())) {
+            return Err(format!(
+                "{} 字段 {key} 不被 DeepSeek Harness 支持，请先编辑",
+                server.name
+            ));
+        }
+        obj.remove("type");
+        return Ok(Value::Object(obj));
     }
     if format != "codex"
         && ["bearer_token_env_var", "env_http_headers", "env_vars"]
@@ -952,6 +975,9 @@ fn native(server: &Server, format: &str) -> Result<Value, String> {
     Ok(Value::Object(obj))
 }
 fn encode(before: Option<&[u8]>, format: &str, map: Map<String, Value>) -> Result<Vec<u8>, String> {
+    if format == "dsh" {
+        return super::mcp_dsh::encode_patch(before, &map);
+    }
     if is_toml(format) {
         let text = std::str::from_utf8(before.unwrap_or_default())
             .map_err(|_| "配置不是 UTF-8")?
@@ -1284,10 +1310,11 @@ fn inventory_snapshot(state: &AppState, data: Store) -> Result<Inventory, String
                 .map(|m| m.keys().cloned().collect())
                 .unwrap_or_default(),
             can_restore: data.rollback.contains_key(&id),
-            // Trae / 豆包等只在应用内提供 MCP 配置界面，不猜测可写文件。
+            // 没有已验证写入格式的工具只展示官方位置或应用内管理说明，不猜测 schema。
             app_managed: !data.bindings.contains_key(&id)
                 && super::mcp_catalog::guide(&id).is_some_and(|g| g.format.is_empty()),
             guide: super::mcp_catalog::guide(&id).cloned(),
+            guide_path: super::mcp_catalog::guide_path(&id).unwrap_or_default(),
             reload_notice: super::mcp_catalog::reload_notice(&id).into(),
             blocked_reason: agent_policy::require_agent(&cfg, inventory.as_ref(), &id)
                 .err()
@@ -2223,6 +2250,22 @@ mod tests {
             let doc = parse(Some(&plan.after), "json").unwrap();
             assert!(doc["mcpServers"]["new"].is_object());
         }
+    }
+    #[test]
+    fn amp_uses_its_literal_dotted_root_key_and_preserves_other_settings() {
+        let before = br#"{"amp.theme":"dark"}"#.to_vec();
+        let (plan, _) = make_plan(
+            "t".into(),
+            b("amp"),
+            Some(before),
+            BTreeMap::new(),
+            vec![server("new", json!({"command":"y","args":["--flag"]}))],
+        )
+        .unwrap();
+        let doc = parse(Some(&plan.after), "amp").unwrap();
+        assert_eq!(doc["amp.theme"], "dark");
+        assert!(doc.get("amp").is_none());
+        assert!(doc["amp.mcpServers"]["new"].is_object());
     }
     #[test]
     fn gemini_http_transport_does_not_turn_into_sse() {

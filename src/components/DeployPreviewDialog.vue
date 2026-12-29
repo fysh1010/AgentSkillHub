@@ -3,20 +3,18 @@ import { computed, nextTick, ref, watch } from "vue";
 import type { DiffItem } from "../types";
 
 /**
- * 部署预览弹窗：全局 Agent 与项目 Agent 共用同一套「差异 → 干跑 → 确认部署 → 回滚」流程。
- * 关闭与 Esc 由宿主控制，这里只负责内容、焦点归还与回滚二次确认。
+ * 部署预览弹窗：全局 Agent 与项目 Agent 共用同一套「差异 → 干跑 → 确认部署」流程。
+ * 关闭与 Esc 由宿主控制，这里只负责内容与焦点归还。
  */
 const props = defineProps<{ open: boolean; title: string; diff: DiffItem[]; busy: boolean; mode: "junction" | "copy" }>();
-const emit = defineEmits<{ close: []; dryRun: []; deploy: []; rollback: [] }>();
+const emit = defineEmits<{ close: []; dryRun: []; deploy: [] }>();
 const panel = ref<HTMLElement | null>(null);
-const rollbackArmed = ref(false);
 let opener: HTMLElement | null = null;
 
 const actionable = computed(() => props.diff.filter(item => item.kind !== "keep" && item.kind !== "external" && item.kind !== "skip"));
 
 watch(() => props.open, async open => {
   if (open) {
-    rollbackArmed.value = false;
     opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     await nextTick();
     panel.value?.querySelector<HTMLElement>("button")?.focus();
@@ -26,16 +24,6 @@ watch(() => props.open, async open => {
   if (opener?.isConnected) opener.focus();
   opener = null;
 });
-
-function requestRollback() {
-  if (props.busy) return;
-  if (!rollbackArmed.value) {
-    rollbackArmed.value = true;
-    return;
-  }
-  rollbackArmed.value = false;
-  emit("rollback");
-}
 
 function diffLabel(kind: string): string {
   const map: Record<string, string> = {
@@ -102,10 +90,7 @@ function diffTone(kind: string): string {
         </div>
       </div>
       <div class="modal-foot">
-        <button class="btn danger" style="margin-right: auto" :disabled="busy" :title="rollbackArmed ? '再次点击确认回滚到上次部署前' : '把该 Agent 的部署恢复到上次部署前'" @click="requestRollback">
-          {{ rollbackArmed ? "确认回滚？" : "回滚上次部署" }}
-        </button>
-        <button class="btn" :disabled="busy" @click="emit('close')">取消</button>
+        <button class="btn" style="margin-right: auto" :disabled="busy" @click="emit('close')">取消</button>
         <button class="btn" :disabled="busy" @click="emit('dryRun')">仅预览（干跑）</button>
         <button class="btn primary" :disabled="busy" @click="emit('deploy')">确认部署</button>
       </div>

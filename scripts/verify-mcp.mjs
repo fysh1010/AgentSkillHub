@@ -33,7 +33,7 @@ const fixtureConfig = JSON.stringify({
   skills_root: path.join(home, "library"),
   agents: [{ id: "mcp-fixture", name: "MCP 验证工具", skills_dir: path.join(codex, "skills"), builtin: true }, { id: "mcp-fixture-two", name: "MCP 验证工具 · 二", skills_dir: path.join(home,"second-agent","skills"), builtin: true }],
   agent_preferences: { "mcp-fixture": { enabled: true, executable_path: exe, manual_confirmed: true }, "mcp-fixture-two": { enabled: true, executable_path: exe, manual_confirmed: true } },
-  agent_configs: { "mcp-fixture": { enabled_skills: [] } }, audit: [],
+  agent_configs: { "mcp-fixture": { enabled_skills: [] } },
 });
 await Promise.all([writeFile(path.join(app, "config.json"), fixtureConfig), writeFile(path.join(knownApp, "config.json"), fixtureConfig)]);
 await Promise.all([writeFile(path.join(app, "mcp-library.json"), "{}"), writeFile(path.join(knownApp, "mcp-library.json"), "{}")]);

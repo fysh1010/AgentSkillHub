@@ -22,6 +22,7 @@ pub mod security;
 pub mod tokens;
 pub mod mcp;
 pub mod mcp_catalog;
+pub mod mcp_dsh;
 pub mod mcp_probe;
 pub mod skill_sync;
 pub mod skill_backup;
@@ -29,7 +30,8 @@ pub mod updates;
 
 use crate::models::*;
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
+use std::sync::atomic::{AtomicU64, Ordering};
 use tauri::{AppHandle, Manager, State};
 
 pub struct AppState {
@@ -120,6 +122,7 @@ pub fn load_config(app: &AppHandle) -> AppConfig {
     } else {
         migrate_legacy_agent_paths(&mut cfg.agents);
     }
+    agent_policy::canonicalize_config(&mut cfg);
     if cfg.market_sources.is_empty() {
         cfg.market_sources = market::default_market_sources();
     } else {
@@ -154,6 +157,15 @@ pub fn load_config(app: &AppHandle) -> AppConfig {
         cfg.agent_configs.entry(a.id.clone()).or_default();
     }
     scan::normalize_skill_references(&cfg.skills_root, &mut cfg.agent_configs, &mut cfg.skill_meta);
+    // 旧版本把 CodeBuddy / Kimi Code 的项目目录回落到共用的 `.agents/skills`，加载时一次性迁移。
+    if projects::migrate_legacy_project_agent_dirs(&mut cfg) {
+        if let Ok(dir) = app.path().app_config_dir() {
+            let _ = std::fs::create_dir_all(&dir);
+            if let Ok(json) = serde_json::to_string_pretty(&cfg) {
+                let _ = std::fs::write(dir.join("config.json"), json);
+            }
+        }
+    }
     cfg
 }
 
@@ -176,15 +188,6 @@ fn find_agent<'a>(cfg: &'a AppConfig, id: &str) -> Option<&'a AgentDef> {
 
 fn configurable_agent<'a>(cfg: &'a AppConfig, state: &AppState, id: &str) -> Result<&'a AgentDef, String> {
     agent_policy::require_agent(cfg, state.inventory.lock().unwrap().as_ref(), id)
-}
-
-/// 追加一条审计记录（200 条封顶）
-fn push_audit(cfg: &mut AppConfig, entry: AuditEntry) {
-    cfg.audit.push(entry);
-    let overflow = cfg.audit.len().saturating_sub(200);
-    if overflow > 0 {
-        cfg.audit.drain(0..overflow);
-    }
 }
 
 /// Agent 目录名的友好显示名：优先查内置已知清单，其余首字母大写兜底
@@ -212,6 +215,60 @@ fn pretty_agent_name(id: &str) -> String {
 
 // ================= 命令 =================
 
+static SNAPSHOT_HASH: AtomicU64 = AtomicU64::new(0);
+static SNAPSHOT_WRITE: OnceLock<Mutex<()>> = OnceLock::new();
+
+fn snapshot_file(handle: &AppHandle) -> Option<PathBuf> {
+    handle.path().app_cache_dir().ok().map(|dir| dir.join("startup-sync-v2.json"))
+}
+
+/// 启动快照只用于首帧：读失败、过期字段或技能库根变化都回落全量扫描。
+fn persist_snapshot(handle: &AppHandle, snapshot: &SyncResult) {
+    use std::hash::{Hash, Hasher};
+    let Some(file) = snapshot_file(handle) else { return };
+    let Ok(bytes) = serde_json::to_vec(snapshot) else { return };
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    bytes.hash(&mut hasher);
+    let digest = hasher.finish();
+    let lock = SNAPSHOT_WRITE.get_or_init(|| Mutex::new(()));
+    let Ok(_guard) = lock.lock() else { return };
+    if SNAPSHOT_HASH.load(Ordering::Relaxed) == digest && file.is_file() {
+        return;
+    }
+    let Some(dir) = file.parent() else { return };
+    if std::fs::create_dir_all(dir).is_err() {
+        return;
+    }
+    let temp = dir.join(format!("startup-sync-v2.{}.tmp", std::process::id()));
+    if std::fs::write(&temp, &bytes).is_err() {
+        return;
+    }
+    #[cfg(windows)]
+    let _ = std::fs::remove_file(&file);
+    if std::fs::rename(&temp, &file).is_err() {
+        let _ = std::fs::remove_file(&temp);
+        return;
+    }
+    SNAPSHOT_HASH.store(digest, Ordering::Relaxed);
+}
+
+#[tauri::command]
+pub async fn get_startup_sync_data(state: State<'_, AppState>) -> Result<Option<SyncResult>, String> {
+    let root = state.config.lock().unwrap().skills_root.clone();
+    let Some(file) = snapshot_file(&state.handle) else { return Ok(None) };
+    tauri::async_runtime::spawn_blocking(move || {
+        let Ok(meta) = std::fs::metadata(&file) else { return None };
+        if meta.len() > 64 * 1024 * 1024 {
+            return None;
+        }
+        let data = std::fs::read(&file).ok()?;
+        let snapshot: SyncResult = serde_json::from_slice(&data).ok()?;
+        (snapshot.config.skills_root == root).then_some(snapshot)
+    })
+    .await
+    .map_err(|e| format!("读取启动快照失败: {e}"))
+}
+
 /// 全量同步数据（技能 + Agent 状态 + 配置）。
 /// async：扫描要遍历整个技能库（重 I/O），放线程池执行，避免卡住窗口主线程。
 #[tauri::command]
@@ -220,7 +277,7 @@ pub async fn get_sync_data(state: State<'_, AppState>) -> Result<SyncResult, Str
     let (active, readable) = {
         let inv_guard = state.inventory.lock().unwrap();
         let active = agent_policy::active_config(&cfg, inv_guard.as_ref());
-        // owned_skills 仅读取 skills_root 与 agents，无需深拷贝 audit / skill_meta 等字段
+        // owned_skills 仅读取 skills_root 与 agents，无需深拷贝 skill_meta 等字段
         let mut readable = AppConfig {
             skills_root: cfg.skills_root.clone(),
             agents: cfg.agents.clone(),
@@ -240,6 +297,7 @@ pub async fn get_sync_data(state: State<'_, AppState>) -> Result<SyncResult, Str
         }
         (active, readable)
     };
+    let handle = state.handle.clone();
     tauri::async_runtime::spawn_blocking(move || {
         // 同步负载不带图标与审计明细：两者都由前端按需拉取，避免每次操作后重传数 MB 的 base64。
         let skills = scan::scan_skills_light(&cfg.skills_root);
@@ -249,14 +307,14 @@ pub async fn get_sync_data(state: State<'_, AppState>) -> Result<SyncResult, Str
             .iter()
             .map(|a| deploy::agent_status(a, &cfg))
             .collect();
-        let mut config = cfg;
-        config.audit = Vec::new();
-        SyncResult {
+        let snapshot = SyncResult {
             skills,
             agents,
-            config,
+            config: cfg,
             owned_skills,
-        }
+        };
+        persist_snapshot(&handle, &snapshot);
+        snapshot
     })
     .await
     .map_err(|e| format!("扫描任务异常: {e}"))
@@ -272,6 +330,8 @@ pub async fn workspace_stamp(state: State<'_, AppState>) -> Result<String, Strin
         paths.push(PathBuf::from(&cfg.skills_root));
         paths.extend(cfg.agents.iter().map(|a| PathBuf::from(&a.skills_dir)));
         paths.extend(cfg.builtin_sources.iter().map(|s| PathBuf::from(&s.skills_dir)));
+        // 项目内已登记的 Agent 技能目录：手动删除 / 重建后能自动触发工作区刷新。
+        paths.extend(projects::project_agent_watch_paths(&cfg));
         paths
     };
     if let Ok(dir) = state.handle.path().app_config_dir() {
@@ -322,21 +382,12 @@ pub async fn apply_skill_assignments(app: AppHandle, changes: Vec<SkillAssignmen
             {
                 let mut cfg = state.config.lock().unwrap();
                 assignments::update_config(&mut cfg, &changes);
-                let ids: std::collections::HashSet<_> = changes.iter().map(|c| &c.agent_id).collect();
-                for id in ids {
-                    let agent = before.agents.iter().find(|a| &a.id == id).unwrap();
-                    let agent_actions: Vec<_> = actions.iter().filter(|a| std::path::Path::new(&a.link_path).parent() == Some(std::path::Path::new(&agent.skills_dir))).cloned().collect();
-                    if !agent_actions.is_empty() {
-                        push_audit(&mut cfg, AuditEntry { id:format!("{}-assign-{id}", now_ts()), ts:now_ts(), action:"deploy".into(), agent_id:id.clone(), detail:format!("即时技能分配：{} 项", agent_actions.len()), actions:agent_actions });
-                    }
-                }
             }
             if let Err(error) = save_config(&state) {
                 let rollback = assignments::undo(&actions);
                 let mut cfg = state.config.lock().unwrap();
                 let restore: Vec<_> = changes.iter().map(|c| SkillAssignment { enabled:before.agent_configs.get(&c.agent_id).is_some_and(|a| a.enabled_skills.contains(&c.skill_key)), ..c.clone() }).collect();
                 assignments::update_config(&mut cfg, &restore);
-                cfg.audit = before.audit;
                 return Err(format!("保存配置失败：{error}；{}", rollback.err().unwrap_or_else(|| "已撤销链接变更".into())));
             }
         }
@@ -368,14 +419,12 @@ pub async fn convert_skill_link(app: AppHandle, agent_id: String, skill_key: Str
             let mut cfg = state.config.lock().unwrap();
             cfg.skill_link_backups.push(receipt.clone());
             assignments::update_config(&mut cfg, &[SkillAssignment {agent_id:agent_id.clone(),skill_key:skill_key.clone(),enabled:true,deploy_mode:String::new()}]);
-            push_audit(&mut cfg, AuditEntry {id:receipt.id.clone(),ts:now_ts(),action:"skill_link".into(),agent_id:agent_id.clone(),detail:format!("{skill_key}：原目录保留在 {}，已改为库链接",receipt.backup_path),actions:vec![]});
         }
         if let Err(error) = save_config(&state) {
             let restore = skill_links::restore(&before, &receipt);
             let mut cfg = state.config.lock().unwrap();
             cfg.skill_link_backups = before.skill_link_backups;
             cfg.agent_configs = before.agent_configs;
-            cfg.audit = before.audit;
             return Err(format!("保存配置失败：{error}；{}",restore.err().unwrap_or_else(||"已恢复原目录".into())));
         }
         Ok(format!("已启用技能库链接，原目录备份：{}",receipt.backup_path))
@@ -396,14 +445,12 @@ pub async fn restore_skill_link(app: AppHandle, backup_id: String) -> Result<Str
             let mut cfg = state.config.lock().unwrap();
             cfg.skill_link_backups.retain(|b|b.id != backup_id);
             assignments::update_config(&mut cfg, &[SkillAssignment {agent_id:receipt.agent_id.clone(),skill_key:receipt.skill_key.clone(),enabled:false,deploy_mode:String::new()}]);
-            push_audit(&mut cfg, AuditEntry {id:format!("{}-restore",now_ts()),ts:now_ts(),action:"skill_link".into(),agent_id:receipt.agent_id.clone(),detail:format!("{}：已恢复原实体目录",receipt.skill_key),actions:vec![]});
         }
         if let Err(error) = save_config(&state) {
             let undo = skill_links::undo_restore(receipt, had_link);
             let mut cfg = state.config.lock().unwrap();
             cfg.skill_link_backups = before.skill_link_backups;
             cfg.agent_configs = before.agent_configs;
-            cfg.audit = before.audit;
             return Err(format!("保存配置失败：{error}；{}",undo.err().unwrap_or_else(||"已撤销恢复".into())));
         }
         Ok("已恢复原实体技能目录".into())
@@ -493,25 +540,6 @@ pub fn deploy_cmd(
         let agent = configurable_agent(&cfg, &state, &agent_id)?;
         deploy::deploy(agent, &cfg, dry_run)
     };
-    if !dry_run && !result.actions.is_empty() {
-        let entry = AuditEntry {
-            id: format!("{}-{}", now_ts(), agent_id),
-            ts: now_ts(),
-            action: "deploy".into(),
-            agent_id: agent_id.clone(),
-            detail: result.summary.clone(),
-            actions: result.actions.clone(),
-        };
-        {
-            let mut cfg = state.config.lock().unwrap();
-            cfg.audit.push(entry);
-            let overflow = cfg.audit.len().saturating_sub(200);
-            if overflow > 0 {
-                cfg.audit.drain(0..overflow);
-            }
-        }
-        save_config(&state)?;
-    }
     if !dry_run {
         // 刷新状态
         let cfg = state.config.lock().unwrap();
@@ -519,37 +547,6 @@ pub fn deploy_cmd(
             let st = deploy::agent_status(agent, &cfg);
             result.summary = format!("{}｜{}", result.summary, st.message);
         }
-    }
-    Ok(result)
-}
-
-/// 回滚某 Agent 最近一次部署
-#[tauri::command]
-pub fn rollback_cmd(state: State<AppState>, agent_id: String) -> Result<DeployResult, String> {
-    let _io = SKILL_IO.lock().unwrap();
-    let result = {
-        let cfg = state.config.lock().unwrap();
-        configurable_agent(&cfg, &state, &agent_id)?;
-        deploy::rollback_last(&cfg, &agent_id)
-    };
-    if !result.actions.is_empty() && result.actions.iter().any(|a| a.ok) {
-        let entry = AuditEntry {
-            id: format!("{}-{}", now_ts(), agent_id),
-            ts: now_ts(),
-            action: "rollback".into(),
-            agent_id: agent_id.clone(),
-            detail: result.summary.clone(),
-            actions: result.actions.clone(),
-        };
-        {
-            let mut cfg = state.config.lock().unwrap();
-            cfg.audit.push(entry);
-            let overflow = cfg.audit.len().saturating_sub(200);
-            if overflow > 0 {
-                cfg.audit.drain(0..overflow);
-            }
-        }
-        save_config(&state)?;
     }
     Ok(result)
 }
@@ -569,53 +566,8 @@ fn delete_skill_sync(state: State<AppState>, key: String) -> Result<DeleteResult
         let allowed = agent_policy::active_config(&cfg,state.inventory.lock().unwrap().as_ref()).agents.into_iter().map(|a| a.id).collect();
         delete::delete_skill_with_access(&mut cfg, &key, &allowed)?
     };
-    // 破坏性操作留痕
-    {
-        let mut actions = result.removed_links.clone();
-        actions.push(DeployAction {
-            kind: "recycle_dir".into(),
-            skill_key: result.skill_key.clone(),
-            link_path: result.path.clone(),
-            target: if result.recycled {
-                "应用内回收站".into()
-            } else {
-                String::new()
-            },
-            ok: true,
-            message: result.message.clone(),
-        });
-        let mut cfg = state.config.lock().unwrap();
-        cfg.audit.push(AuditEntry {
-            id: format!("{}-del-{}", now_ts(), result.skill_key),
-            ts: now_ts(),
-            action: "delete_skill".into(),
-            agent_id: "-".into(),
-            detail: result.message.clone(),
-            actions,
-        });
-        let overflow = cfg.audit.len().saturating_sub(200);
-        if overflow > 0 {
-            cfg.audit.drain(0..overflow);
-        }
-    }
     save_config(&state)?;
     Ok(result)
-}
-
-/// 清空审计日志
-#[tauri::command]
-pub fn clear_audit(state: State<AppState>) -> Result<(), String> {
-    {
-        let mut cfg = state.config.lock().unwrap();
-        cfg.audit.clear();
-    }
-    save_config(&state)
-}
-
-/// 审计明细（最近 200 条）。同步负载不再携带审计，由「部署记录」页按需读取。
-#[tauri::command]
-pub fn audit_entries(state: State<AppState>) -> Result<Vec<AuditEntry>, String> {
-    Ok(state.config.lock().unwrap().audit.clone())
 }
 
 /// 按需读取技能图标（data URL）。`ids` 可以是技能库 key 或技能目录绝对路径。
@@ -728,64 +680,16 @@ pub fn set_default_deploy_mode(state: State<AppState>, mode: String) -> Result<A
     Ok(state.config.lock().unwrap().clone())
 }
 
-/// 保存或更新技能包；id 为空时新建，name 必填。
+/// 清除所有 Agent 的单独部署方式覆盖，统一改为跟随全局默认。
 #[tauri::command]
-pub fn save_preset(
-    state: State<AppState>,
-    id: String,
-    name: String,
-    skills: Vec<String>,
-    categories: Vec<String>,
-) -> Result<AppConfig, String> {
-    let name = name.trim().to_string();
-    if name.is_empty() {
-        return Err("技能包名称不能为空".into());
-    }
-    let mut skills: Vec<String> = skills
-        .into_iter()
-        .map(|k| k.trim().trim_matches(['/', '\\']).replace('\\', "/"))
-        .filter(|k| !k.is_empty())
-        .collect();
-    skills.sort();
-    skills.dedup();
-    let mut categories: Vec<String> = categories
-        .into_iter()
-        .map(|c| c.trim().trim_matches(['/', '\\']).replace('\\', "/"))
-        .filter(|c| !c.is_empty())
-        .collect();
-    categories.sort();
-    categories.dedup();
+pub fn reset_agent_deploy_modes(state: State<AppState>) -> Result<AppConfig, String> {
+    let _io = SKILL_IO.lock().unwrap();
     {
         let mut cfg = state.config.lock().unwrap();
-        if cfg.presets.iter().any(|p| p.name == name && p.id != id) {
-            return Err(format!("已有同名技能包「{name}」"));
+        agent_policy::clear_deploy_mode_overrides(&mut cfg);
+        if let Some(inventory) = state.inventory.lock().unwrap().as_mut() {
+            agent_policy::annotate(&cfg, inventory);
         }
-        let preset = crate::models::SkillPreset {
-            id: if id.trim().is_empty() {
-                format!("preset-{}-{}", crate::commands::now_ts(), cfg.presets.len())
-            } else {
-                id.trim().to_string()
-            },
-            name,
-            skills,
-            categories,
-            updated_ts: crate::commands::now_ts(),
-        };
-        match cfg.presets.iter_mut().find(|p| p.id == preset.id) {
-            Some(existing) => *existing = preset,
-            None => cfg.presets.push(preset),
-        }
-    }
-    save_config(&state)?;
-    Ok(state.config.lock().unwrap().clone())
-}
-
-/// 删除技能包（只删组合定义，不改动已分配到 Agent 的技能）。
-#[tauri::command]
-pub fn delete_preset(state: State<AppState>, id: String) -> Result<AppConfig, String> {
-    {
-        let mut cfg = state.config.lock().unwrap();
-        cfg.presets.retain(|p| p.id != id);
     }
     save_config(&state)?;
     Ok(state.config.lock().unwrap().clone())
@@ -813,21 +717,6 @@ pub fn convert_agent_deploy_mode(
         let agent = configurable_agent(&cfg, &state, &agent_id)?;
         deploy::convert_deploy_mode(agent, &cfg, &mode, only)
     };
-    if !result.actions.is_empty() {
-        let entry = AuditEntry {
-            id: format!("{}-convert-{}", now_ts(), agent_id),
-            ts: now_ts(),
-            action: "deploy".into(),
-            agent_id: agent_id.clone(),
-            detail: result.summary.clone(),
-            actions: result.actions.clone(),
-        };
-        {
-            let mut cfg = state.config.lock().unwrap();
-            push_audit(&mut cfg, entry);
-        }
-        save_config(&state)?;
-    }
     {
         let cfg = state.config.lock().unwrap();
         if let Some(agent) = find_agent(&cfg, &agent_id) {
@@ -1495,7 +1384,7 @@ pub fn export_manifest(state: State<AppState>) -> Result<String, String> {
     manifest::write_manifest(&cfg, env!("CARGO_PKG_VERSION"))
 }
 
-/// 导入环境清单（覆盖分配关系），写入审计日志
+/// 导入环境清单（覆盖分配关系）
 #[tauri::command]
 pub fn import_manifest(
     state: State<AppState>,
@@ -1506,17 +1395,6 @@ pub fn import_manifest(
         let allowed = agent_policy::active_config(&cfg,state.inventory.lock().unwrap().as_ref()).agents.into_iter().map(|a| a.id).collect();
         let r = manifest::import_manifest(&mut cfg, &path, &allowed)?;
         migrate_legacy_agent_paths(&mut cfg.agents);
-        push_audit(
-            &mut cfg,
-            AuditEntry {
-                id: format!("{}-manifest", now_ts()),
-                ts: now_ts(),
-                action: "import_manifest".into(),
-                agent_id: "-".into(),
-                detail: r.message.clone(),
-                actions: Vec::new(),
-            },
-        );
         r
     };
     save_config(&state)?;

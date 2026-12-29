@@ -82,8 +82,10 @@ watch(() => props.open, open => {
 });
 
 useEsc(() => {
-  if (props.open && !running.value) emit("close");
-});
+  if (!props.open || running.value) return false;
+  emit("close");
+  return true;
+}, { active: () => props.open });
 </script>
 
 <template>

@@ -2,25 +2,32 @@ import { computed } from "vue";
 import { store, ui, type AgentTab, type SettingsTab } from "./state";
 import type { PageId } from "../navigation";
 import type { Project } from "../types";
+import { formatRoute, parseRoute, type AppRoute } from "../utils/route";
+import { writeStored } from "../utils/storage";
 
-function hashForRoute(): string {
-  if (ui.page === "agents") {
-    const base = ui.agentId ? `#/agents/${encodeURIComponent(ui.agentId)}` : "#/agents";
-    return ui.agentTab === "deploy" ? base : `${base}?tab=${ui.agentTab}`;
-  }
-  if (ui.page === "settings") return `#/settings/${ui.settingsTab}`;
-  return `#/${ui.page}`;
+function currentRoute(): AppRoute {
+  return {
+    page: ui.page,
+    agentId: ui.agentId || undefined,
+    agentTab: ui.agentTab,
+    settingsTab: ui.settingsTab,
+    mcpTab: ui.mcpTab,
+    skillsUnassigned: ui.skillsUnassigned,
+    skillKey: ui.skillKey || undefined,
+    category: ui.skillCategory || undefined,
+  };
 }
 
-function writeHash() {
+/** 把当前界面状态写回地址栏（仅 replaceState，不产生历史记录）。 */
+export function writeRouteHash() {
   if (typeof window === "undefined") return;
   try {
-    const next = hashForRoute();
+    const next = formatRoute(currentRoute());
     if (window.location.hash !== next) window.history.replaceState(null, "", next);
   } catch { /* 非浏览器环境忽略。 */ }
 }
 
-/** 统一跳转入口：页面、Agent、设置 tab 都从 hash 中可恢复。 */
+/** 统一跳转入口：页面、Agent、设置页签、技能定位都从 hash 中可恢复。 */
 export function navigate(
   page: PageId,
   opts: {
@@ -29,23 +36,18 @@ export function navigate(
     settingsTab?: SettingsTab;
     skillKey?: string;
     category?: string;
-    resource?: "library" | "owned" | "trash";
     skillsUnassigned?: boolean;
-    install?: boolean;
   } = {}
 ) {
   if (opts.agentId !== undefined) ui.agentId = opts.agentId;
   if (page === "agents" && opts.agentTab) ui.agentTab = opts.agentTab;
   if (opts.skillKey !== undefined) ui.skillKey = opts.skillKey;
   if (opts.category !== undefined) ui.skillCategory = opts.category;
-  if (opts.resource !== undefined) ui.skillsResource = opts.resource;
   if (opts.skillsUnassigned !== undefined) ui.skillsUnassigned = opts.skillsUnassigned;
   if (page === "agents" && !ui.agentId && store.agents.length) ui.agentId = store.agents[0].agent.id;
   if (page === "settings" && opts.settingsTab) ui.settingsTab = opts.settingsTab;
-  if (page !== "agents") ui.agentToolsOpen = false;
   ui.page = page;
-  ui.installOpen = false;
-  writeHash();
+  writeRouteHash();
 }
 
 /** 切换全局 / 项目作用域；项目为空时回退到全局。 */
@@ -53,7 +55,7 @@ export function selectScope(projectId = "") {
   const exists = !!projectId && !!store.config?.projects?.some(p => p.id === projectId);
   ui.scope = exists ? "project" : "global";
   ui.projectId = exists ? projectId : "";
-  try { localStorage.setItem("ash.projectId", ui.projectId); } catch { /* 本地存储不可用时忽略。 */ }
+  writeStored("ash.projectId", ui.projectId);
 }
 
 export const activeProject = computed<Project | null>(() =>
@@ -62,43 +64,24 @@ export const activeProject = computed<Project | null>(() =>
 
 /**
  * 从地址栏恢复路由（启动和手动改 hash 时调用）。
- * 旧地址（market / settings 的 agents、builtin）会重定向到新结构。
+ * 旧地址（market / backups / skills/install 等）由 parseRoute 统一重定向到新结构。
  */
 export function applyRouteFromHash() {
   if (typeof window === "undefined") return;
-  const raw = window.location.hash.replace(/^#\/?/, "");
-  if (!raw) return;
-  const [path, search] = raw.split("?");
-  const [page, param] = path.split("/").filter(Boolean);
-  if (page === "agents") {
-    ui.page = "agents";
-    if (param) ui.agentId = decodeURIComponent(param);
-    const tab = new URLSearchParams(search || "").get("tab");
-    ui.agentTab = tab === "tools" || tab === "owned" || tab === "deploy" ? tab : "deploy";
-    return;
-  }
-  if (page === "settings") {
-    ui.page = "settings";
-    ui.settingsTab = param === "about" ? "about" : "general";
-    return;
-  }
-  if (page === "install" || page === "market") {
-    ui.page = "install";
-    return;
-  }
-  if (page === "skills") {
-    ui.page = "skills";
-    ui.skillsResource = "library";
-    if (param === "install") ui.page = "install";
-    return;
-  }
-  if (page === "dashboard" || page === "workspaces" || page === "presets" || page === "audit" || page === "backups") {
-    ui.page = page;
-    return;
-  }
-  if (page === "mcp") {
-    ui.page = "mcp";
-    if (search) ui.mcpTab = new URLSearchParams(search).get("tab") || "";
+  const route = parseRoute(window.location.hash);
+  if (!route) return;
+  ui.page = route.page;
+  if (route.page === "agents") {
+    if (route.agentId) ui.agentId = route.agentId;
+    ui.agentTab = route.agentTab ?? "deploy";
+  } else if (route.page === "settings") {
+    ui.settingsTab = route.settingsTab ?? "general";
+  } else if (route.page === "skills") {
+    ui.skillsUnassigned = !!route.skillsUnassigned;
+    if (route.category) ui.skillCategory = route.category;
+    if (route.skillKey) ui.skillKey = route.skillKey;
+  } else if (route.page === "mcp") {
+    ui.mcpTab = route.mcpTab ?? "";
   }
 }
 

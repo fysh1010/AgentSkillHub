@@ -218,6 +218,7 @@ pub fn update_config(cfg: &mut AppConfig, changes: &[SkillAssignment]) {
 }
 
 /// 用户安装的实体目录和库外链接，复用标准技能扫描，按实际 Agent 保留来源。
+#[cfg(test)]
 pub fn owned_skills(cfg: &AppConfig, library: &[SkillInfo]) -> Vec<AgentOwnedSkill> {
     owned_skills_with(cfg, library, true)
 }
@@ -301,6 +302,37 @@ mod tests {
         };
         (tmp, cfg, change)
     }
+    #[test]
+    #[ignore = "本机性能对照，显式运行以避免 CI 计时噪声"]
+    fn assignment_benchmark() {
+        let (tmp, mut cfg, change) = fixture("assignment_benchmark");
+        let batch: Vec<_> = (0..90).map(|index| {
+            let skill_key = format!("开发工具/skill-{index}");
+            let dir = tmp.join("library").join(&skill_key);
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join("SKILL.md"), "---\nname: demo\ndescription: test skill\n---\n").unwrap();
+            SkillAssignment { skill_key, deploy_mode: "junction".into(), ..change.clone() }
+        }).collect();
+        for _ in 0..5 {
+            let start = std::time::Instant::now();
+            assert_eq!(preview(&cfg, &batch).unwrap().len(), 90);
+            let preview_time = start.elapsed();
+            let start = std::time::Instant::now();
+            let actions = apply(&cfg, &batch).unwrap();
+            update_config(&mut cfg, &batch);
+            let apply_time = start.elapsed();
+            let start = std::time::Instant::now();
+            let status = deploy::agent_status(&cfg.agents[0], &cfg);
+            let status_time = start.elapsed();
+            assert_eq!(status.assigned_skills.len(), 90);
+            assert!(!status.drift);
+            eprintln!("preview={preview_time:?} apply={apply_time:?} status={status_time:?}");
+            undo(&actions).unwrap();
+            cfg.agent_configs.clear();
+        }
+        fs::remove_dir_all(tmp).unwrap();
+    }
+
     #[test]
     fn unassign_succeeds_after_source_skill_disappears() {
         let (tmp, cfg, change) = fixture("assign_missing_source");
@@ -508,6 +540,43 @@ mod tests {
         undo(&actions).unwrap();
         assert!(!dest.exists(), "撤销应清理托管副本");
         assert!(tmp.join("library/demo/SKILL.md").is_file());
+        fs::remove_dir_all(tmp).unwrap();
+    }
+
+    #[test]
+    fn empty_mode_follows_global_default_and_override_wins() {
+        let (tmp, mut cfg, change) = fixture("assign_default_mode");
+        let dest = tmp.join("agent/demo");
+        // 1) 全局默认 junction + 不指定方式 → 软连接
+        let actions = apply(&cfg, &[change.clone()]).unwrap();
+        assert_eq!(actions[0].kind, "create_link");
+        assert!(deploy::is_junction(&dest), "全局默认软连接应创建 Junction");
+        undo(&actions).unwrap();
+        // 2) 全局默认 copy + 不指定方式 → 直接复制
+        cfg.default_deploy_mode = "copy".into();
+        let actions = apply(&cfg, &[change.clone()]).unwrap();
+        assert_eq!(actions[0].kind, "copy_skill");
+        assert!(!deploy::is_junction(&dest) && deploy::read_copy_marker(&dest).is_some(), "全局默认直接复制应生成托管副本");
+        undo(&actions).unwrap();
+        // 3) 全局默认 copy + Agent 单独指定 junction → 软连接
+        cfg.agent_preferences.entry("fixture".into()).or_default().deploy_mode = "junction".into();
+        let actions = apply(&cfg, &[change.clone()]).unwrap();
+        assert_eq!(actions[0].kind, "create_link");
+        assert!(deploy::is_junction(&dest), "Agent 单独软连接应覆盖全局复制");
+        undo(&actions).unwrap();
+        // 4) 全局默认 junction + Agent 单独指定 copy → 直接复制
+        cfg.default_deploy_mode = "junction".into();
+        cfg.agent_preferences.get_mut("fixture").unwrap().deploy_mode = "copy".into();
+        let actions = apply(&cfg, &[change.clone()]).unwrap();
+        assert_eq!(actions[0].kind, "copy_skill");
+        assert!(!deploy::is_junction(&dest) && deploy::read_copy_marker(&dest).is_some(), "Agent 单独复制应覆盖全局软连接");
+        undo(&actions).unwrap();
+        // 5) 清除覆盖后恢复跟随全局默认（软连接）
+        crate::commands::agent_policy::clear_deploy_mode_overrides(&mut cfg);
+        let actions = apply(&cfg, &[change]).unwrap();
+        assert_eq!(actions[0].kind, "create_link");
+        assert!(deploy::is_junction(&dest));
+        undo(&actions).unwrap();
         fs::remove_dir_all(tmp).unwrap();
     }
 }

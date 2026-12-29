@@ -11,6 +11,7 @@ import { useMarketScroll } from '../composables/useMarketScroll';
 import MarketDescription from './MarketDescription.vue';
 import MarketLoading from './MarketLoading.vue';
 import { installedMarketServer, marketOrigin, marketServerName, needsLegacyMarketDetail } from '../utils/mcpMarketInstallation';
+import { readStored, writeStored } from '../utils/storage';
 
 interface Input { name?: string; description?: string; value?: string; default?: string; isRequired?: boolean; isSecret?: boolean; type?: string; variables?: Record<string, Input>; isRepeated?: boolean }
 interface Endpoint { type: string; url: string; headers?: Input[]; variables?: Record<string, Input> }
@@ -89,7 +90,7 @@ async function search(more = false) {
   const id=++request;
   ++detailRequest;detailBusy.value='';chosen.value=undefined;
   busy.value = true; moreError.value = '';
-  try {localStorage.setItem('ash.mcpMarketSource',sourceId.value);} catch { /* 存储不可用时仍可使用 */ }
+  writeStored('ash.mcpMarketSource', sourceId.value);
   if (!more) { activeQuery.value = query.value.trim(); cursor.value = ''; items.value = []; legacyDetails.value={}; category.value=''; error.value=''; totalCount.value=undefined; }
   if (source.value?.kind === 'directory') { busy.value=false; return; }
   try {
@@ -151,7 +152,7 @@ function configure() {
     configureListing(chosen.value,{name:marketServerName(chosen.value.name),config}); chosen.value=undefined;
   } catch(e) {formError.value=String(e instanceof Error?e.message:e);}
 }
-onMounted(async()=>{try{sources.value=await mcpMarketSources();const saved=localStorage.getItem('ash.mcpMarketSource');if(saved&&sources.value.some(s=>s.id===saved))sourceId.value=saved;await search();}catch(e){error.value=String(e);}});
+onMounted(async()=>{try{sources.value=await mcpMarketSources();const saved=readStored('ash.mcpMarketSource','');if(saved&&sources.value.some(s=>s.id===saved))sourceId.value=saved;await search();}catch(e){error.value=String(e);}});
 </script>
 
 <template>
@@ -224,13 +225,6 @@ a { font-size: 12px; color: var(--accent); }
   height:204px;
   content-visibility:auto;
   contain-intrinsic-size:auto 204px;
-  transition: border-color 0.18s, box-shadow 0.18s, background-color 0.18s, transform 0.18s;
-}
-.grid article:hover {
-  border-color: color-mix(in srgb, var(--accent) 46%, var(--border));
-  background: var(--panel-hover);
-  box-shadow: var(--shadow), var(--glass-highlight);
-  transform: translateY(-2px);
 }
 .grid h3 { font-size: 13px; margin: 0; overflow-wrap: anywhere; }
 .grid code { font-size: 10px; color: var(--faint);max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex-shrink:0; }

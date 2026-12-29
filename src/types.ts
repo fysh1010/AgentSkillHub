@@ -205,30 +205,12 @@ export interface DeployAction {
   message: string;
 }
 
-export interface AuditEntry {
-  id: string;
-  ts: number;
-  action: string;
-  agent_id: string;
-  detail: string;
-  actions: DeployAction[];
-}
-
 export interface AgentConfig {
   enabled_skills: string[];
 }
 
 export interface SkillLinkBackup { id: string; agent_id: string; skill_key: string; original_path: string; link_path: string; backup_path: string; target: string; fingerprint: string }
 export interface SkillLinkPreview { agent_id: string; skill_key: string; source_key: string; original_path: string; link_path: string; target: string; fingerprint: string }
-/** 技能包：一组常用技能，可一键应用到多个 Agent */
-export interface SkillPreset {
-  id: string;
-  name: string;
-  skills: string[];
-  categories: string[];
-  updated_ts: number;
-}
-
 export interface ProjectAgent {
   agent_id: string;
   /** 相对项目根目录的技能目录，如 .claude/skills */
@@ -236,6 +218,10 @@ export interface ProjectAgent {
   /** "" 跟随全局默认 | junction | copy */
   deploy_mode: "" | "junction" | "copy";
   enabled_skills: string[];
+  /** 已安装但暂停的技能；保留所属 Agent，重新启用时恢复。 */
+  disabled_skills: string[];
+  /** 关掉整个项目 Agent：保留分配清单，不再部署到项目目录，重新启用时恢复。 */
+  paused?: boolean;
 }
 
 export interface Project {
@@ -257,6 +243,21 @@ export interface ProjectAgentCandidate {
   skill_count: number;
 }
 
+/** 已登记项目 Agent 的目录存在性（只读检测）：用于识别被手动删除的 Agent 目录 */
+export interface ProjectAgentDirState {
+  agent_id: string;
+  /** 项目内 Agent 顶层目录名，如 .kimi-code */
+  dir_name: string;
+  /** 相对项目根目录的技能目录，如 .kimi-code/skills */
+  skills_subdir: string;
+  /** 顶层 Agent 目录是否存在（真实目录，不是链接） */
+  dir_exists: boolean;
+  /** 技能目录是否存在（真实目录） */
+  skills_dir_exists: boolean;
+  /** 技能目录下的条目数 */
+  skill_count: number;
+}
+
 /** 技能库多级文件夹的渲染节点 */
 export interface FolderNode {
   id: string;
@@ -273,7 +274,6 @@ export interface AppConfig {
   agents: AgentDef[];
   agent_preferences: Record<string, AgentPreference>;
   agent_configs: Record<string, AgentConfig>;
-  audit: AuditEntry[];
   market_sources?: MarketSource[];
   /** 用户对技能的个性化标注（收藏 / 标签），key 为技能 key */
   skill_meta?: Record<string, SkillUserMeta>;
@@ -281,8 +281,6 @@ export interface AppConfig {
   token_budget?: number;
   /** 全局默认技能部署方式：junction（软连接）或 copy（直接复制） */
   default_deploy_mode?: "junction" | "copy";
-  /** 技能包 */
-  presets?: SkillPreset[];
   /** 项目级技能配置 */
   projects?: Project[];
   /** 是否启用系统托盘图标 */
@@ -335,7 +333,6 @@ export interface DeleteResult {
 export interface RelocateResult {
   key: string;
   updated_agents: number;
-  updated_presets: number;
   /** 同步更新的项目级分配数量 */
   updated_projects: number;
   removed_links: number;

@@ -1,15 +1,23 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
-import { activeProject, assignSkills, ensureTranslate, hasExternalSkill, isAssigned, isEnabled, loadAll, skillIcon, store, toast } from "../store";
+import { activeProject, ensureTranslate, hasExternalSkill, isEnabled, loadAll, skillIcon, store, toast } from "../store";
 import { applyProjectAssignments } from "../api/tauri";
-import { previewAssignments } from "../composables/useSkillAssignments";
+import { applyAssignments, toggleAssignment } from "../composables/useSkillAssignments";
 import type { SkillInfo } from "../types";
 import SkillIcon from "./SkillIcon.vue";
 import AgentIcon from "./AgentIcon.vue";
 
 const props = defineProps<{ skill: SkillInfo; scope: "global" | "project"; filterAgent?: string; card?: boolean; selectable?: boolean; checked?: boolean }>();
-defineEmits<{ detail: [skill: SkillInfo]; remove: [skill: SkillInfo]; check: [] }>();
+const emit = defineEmits<{ detail: [skill: SkillInfo]; remove: [skill: SkillInfo]; check: [] }>();
 const busy = ref(false);
+
+/** 整行 / 整卡点击查看详情：忽略内部按钮、复选框与表单控件，批量选择模式下不触发。 */
+function openFromRow(event: MouseEvent) {
+  if (props.selectable) return;
+  const target = event.target as HTMLElement | null;
+  if (target?.closest("button, a, input, label, select, textarea, summary")) return;
+  emit("detail", props.skill);
+}
 
 interface Chip { id: string; name: string; on: boolean; title: string; disabled?: boolean }
 
@@ -29,13 +37,18 @@ const agents = computed<Chip[]>(() => {
       };
     });
   }
-  return store.agents.map(a => ({
-    id: a.agent.id,
-    name: a.agent.name,
-    on: isEnabled(a.agent.id, props.skill.key),
-    title: hasExternalSkill(a.agent.id, props.skill.key) ? `${a.agent.name} · 存在同名外部技能，请到 Agent 自有技能处理` : `${a.agent.name} · ${isEnabled(a.agent.id, props.skill.key) ? "已配置，点击取消分配" : "未配置，点击分配"}`,
-    disabled: hasExternalSkill(a.agent.id, props.skill.key),
-  }));
+  return store.agents.map(a => {
+    const external = hasExternalSkill(a.agent.id, props.skill.key);
+    const on = isEnabled(a.agent.id, props.skill.key);
+    const stateText = on ? "已配置" : "未配置";
+    return {
+      id: a.agent.id,
+      name: a.agent.name,
+      on,
+      title: external ? `${a.agent.name} · 存在同名外部技能，请到 Agent 自有技能处理` : `${a.agent.name} · ${stateText}，点击${on ? "停用" : "启用"}`,
+      disabled: external,
+    };
+  });
 });
 
 const targetAgent = computed(() => props.filterAgent ? agents.value.find(agent => agent.id === props.filterAgent) : undefined);
@@ -80,12 +93,10 @@ function bulk(mode: "all" | "none" | "invert") {
     void changeProjectAgents(agents.value.map(a => ({ agentId: a.id, enabled: mode === "invert" ? !a.on : mode === "all" })));
   } else {
     const changes = agents.value.filter(a => !a.disabled).flatMap(a => {
-      const configured = isEnabled(a.id, props.skill.key);
-      const deployed = isAssigned(a.id, props.skill.key);
-      const enabled = mode === "invert" ? !configured : mode === "all";
-      return configured === enabled && deployed === enabled ? [] : [{ agent_id: a.id, skill_key: props.skill.key, enabled }];
+      const enabled = mode === "invert" ? !a.on : mode === "all";
+      return enabled === a.on ? [] : [{ agent_id: a.id, skill_key: props.skill.key, enabled }];
     });
-    previewAssignments(changes, "分配技能 · " + props.skill.name);
+    void applyAssignments(changes);
   }
 }
 
@@ -97,22 +108,15 @@ async function toggle(agentId: string) {
     await changeProjectAgents([{ agentId, enabled: !chip.on }]);
     return;
   }
-  busy.value = true;
-  try {
-    await assignSkills([{ agent_id: agentId, skill_key: props.skill.key, enabled: !chip.on }]);
-    if (!chip.on && /gemini|antigravity/i.test(agentId)) {
-      toast("提示：Google 系 Agent 可能不支持软连接；若技能未生效，请在 Agents → 分配 → 配置改用直接复制", "info");
-    }
-  } catch (e) {
-    toast(String(e), "error");
-  } finally {
-    busy.value = false;
+  await toggleAssignment(agentId, props.skill.key, props.skill.name);
+  if (!chip.on && /gemini|antigravity/i.test(agentId)) {
+    toast("提示：Google 系 Agent 可能不支持软连接；若技能未生效，请在 Agents → 分配 → 配置改用直接复制", "info");
   }
 }
 </script>
 
 <template>
-  <article class="skill-row" :class="{ 'project-skill-row': scope === 'project', 'skill-card': card, 'is-selectable': selectable, 'is-checked': checked }">
+  <article class="skill-row" :class="{ 'project-skill-row': scope === 'project', 'skill-card': card, 'is-selectable': selectable, 'is-checked': checked, 'clickable': !selectable }" @click="openFromRow">
     <label v-if="selectable" class="skill-select"><input type="checkbox" :checked="checked" :aria-label="`选择技能 ${skill.name}`" :disabled="store.assigning" @change="$emit('check')" /></label>
     <SkillIcon class="row-icon" :name="skill.name" :identity="skill.key" :description="skill.description" :src="skillIcon(skill.path)" />
     <div class="skill-main">
@@ -146,6 +150,9 @@ async function toggle(agentId: string) {
 .skill-row { display: grid; grid-template-columns: 30px minmax(160px, 1fr) auto; align-items: center; gap: 11px; min-height: 60px; padding: 9px 12px; border-top: 1px solid var(--border-soft); transition: background-color 0.12s; }
 .skill-row:first-child { border-top: 0; }
 .skill-row:hover { background: var(--bg-soft); }
+.skill-row.clickable { cursor: pointer; }
+.skill-row.clickable .skill-desc { transition: color .12s ease; }
+.skill-row.clickable:hover .skill-desc { color: var(--text); }
 .skill-row > .row-icon { width: 30px; height: 30px; border-radius: 6px; }
 .skill-main { display: grid; gap: 4px; min-width: 0; }
 .skill-title-line { display: flex; align-items: baseline; gap: 9px; min-width: 0; }
@@ -170,6 +177,7 @@ async function toggle(agentId: string) {
 .agent-chip:hover:not(:disabled) { border-color: var(--accent); }
 .agent-chip:hover:not(:disabled) :deep(.agent-icon), .agent-chip.on :deep(.agent-icon) { filter: none; opacity: 1; }
 .agent-chip.on { background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 38%, var(--border)); }
+.agent-chip.pending { border-style: dashed; border-color: var(--amber); box-shadow: 0 0 0 2px color-mix(in srgb, var(--amber) 18%, transparent); }
 .agent-chip.blocked { cursor: not-allowed; opacity: .65; }
 .agent-chip:disabled { cursor: wait; opacity: 0.7; }
 .agent-empty { color: var(--faint); font-size: 10.5px; white-space: nowrap; }
@@ -179,7 +187,6 @@ async function toggle(agentId: string) {
 .skill-row.is-selectable:not(.skill-card) { grid-template-columns: 18px 30px minmax(100px, 1fr) auto; }
 .skill-row.is-checked { background: var(--accent-soft); }
 .skill-row.skill-card { position: relative; display: grid; grid-template-columns: 36px minmax(0, 1fr); grid-template-rows: auto 1fr auto; align-items: start; gap: 12px; min-height: 174px; padding: 16px; border: 1px solid var(--border-soft); border-radius: var(--radius); background: var(--panel); box-shadow: var(--glass-highlight); }
-.skill-row.skill-card:hover { border-color: color-mix(in srgb, var(--accent) 40%, var(--border)); background: var(--panel-hover); }
 .skill-card > .row-icon { grid-column: 1; width: 36px; height: 36px; border-radius: 9px; }
 .skill-card .skill-main { display: contents; }
 .skill-card .skill-title-line { grid-column: 2; display: grid; align-content: center; gap: 3px; min-height: 36px; padding-right: 12px; }

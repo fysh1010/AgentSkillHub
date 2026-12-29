@@ -16,7 +16,10 @@ export async function verifyMaintenance({ invoke, root, checks, click, waitText,
   await assert.rejects(invoke("open_update_link", { url: "https://example.invalid/download.exe" }));
   checks.push("GitHub 仓库设置持久化、拒绝带凭证 URL、自动更新开关持久化、阻止非官方下载地址");
 
-  assert(await dom(() => { const button = [...document.querySelectorAll('.nav-item')].find(b => b.textContent.includes('备份与同步')); if (!button) return false; button.click(); return true; }));
+  assert(await dom(() => { const button = [...document.querySelectorAll('.nav-item')].find(b => b.textContent.includes('设置')); if (!button) return false; button.click(); return true; }));
+  await waitText("备份与同步");
+  assert(await dom(() => ![...document.querySelectorAll('.nav-item')].some(b => b.textContent.includes('备份与同步'))), "侧栏不应再保留备份与同步入口");
+  assert(await dom(() => { const tab = [...document.querySelectorAll('.settings-tabs button')].find(b => b.textContent.trim() === '备份与同步'); if (!tab) return false; tab.click(); return true; }));
   await waitText("本地备份");
   assert(await dom(() => [...document.querySelectorAll('.task-tabs button')].some(b => b.textContent === 'GitHub / Git 同步' && b.getClientRects().length)));
   await waitText("加密技能备份");

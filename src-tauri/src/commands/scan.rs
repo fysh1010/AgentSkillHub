@@ -181,6 +181,40 @@ pub(crate) fn dir_fingerprint(path: &Path) -> u64 {
     acc
 }
 
+/// 一次遍历同时得到浅层内容指纹与四层内文件大小，避免缓存未命中时走两遍目录树。
+fn dir_fingerprint_and_size(path: &Path) -> (u64, u64) {
+    fn walk(dir: &Path, fp_depth: u32, size_depth: u32, acc: &mut u64, size: &mut u64) {
+        let Ok(rd) = fs::read_dir(dir) else { return };
+        for e in rd.flatten() {
+            let Ok(md) = fs::symlink_metadata(e.path()) else { continue };
+            let in_fp = fp_depth <= 2;
+            if in_fp {
+                let name_hash = e.file_name().to_string_lossy().bytes().fold(0u64, |h, b| h.wrapping_mul(131).wrapping_add(b as u64));
+                *acc = acc.wrapping_add(mtime_ms(&md)).wrapping_add(md.len()).wrapping_add(name_hash).wrapping_add(1);
+            }
+            if md.file_type().is_symlink() {
+                continue;
+            }
+            if md.is_dir() {
+                let name = e.file_name().to_string_lossy().to_string();
+                let hidden = name.starts_with('.') || name == "node_modules";
+                let fp_child = if in_fp && fp_depth < 2 && !hidden { fp_depth + 1 } else { 3 };
+                let size_child = if size_depth < 4 { size_depth + 1 } else { 5 };
+                if fp_child <= 2 || size_child <= 4 {
+                    walk(&e.path(), fp_child, size_child, acc, size);
+                }
+            } else if size_depth <= 4 {
+                *size = size.wrapping_add(md.len());
+            }
+        }
+    }
+    let root = fs::metadata(path).ok().map(|md| (mtime_ms(&md), md.len()));
+    let mut acc = root.map(|(m, l)| m.wrapping_add(l)).unwrap_or(0);
+    let mut size = 0u64;
+    walk(path, 0, 0, &mut acc, &mut size);
+    (acc, size)
+}
+
 /// 复制部署用的源指纹：覆盖「实际会被复制的每一个文件」，不限深度。
 ///
 /// `dir_fingerprint` 只看两层，适合缓存目录大小；但直接复制模式会把整个技能目录
@@ -226,11 +260,6 @@ pub(crate) fn copy_fingerprint(path: &Path) -> u64 {
 fn dir_size_cached(path: &Path) -> u64 {
     let p = path.to_path_buf();
     crate::commands::cache::cached(size_cache(), p, dir_fingerprint(path), || dir_size(path, 0))
-}
-
-/// 带缓存的目录大小（复用调用方已算好的指纹，避免同一技能重复遍历目录）
-fn dir_size_with_fingerprint(path: &Path, fingerprint: u64) -> u64 {
-    crate::commands::cache::cached(size_cache(), path.to_path_buf(), fingerprint, || dir_size(path, 0))
 }
 
 /// 带缓存的技能图标（复用调用方已算好的指纹）
@@ -568,8 +597,24 @@ pub(super) fn make_skill_with(
     } else {
         dir_name
     };
-    // 大小与图标共用同一次目录指纹，避免每个技能重复遍历两遍。
-    let fingerprint = dir_fingerprint(&path);
+    // 大小与图标共用同一次目录指纹；缓存未命中时一次遍历同时拿到指纹和大小。
+    let (fingerprint, size_bytes) = match crate::commands::cache::peek(size_cache(), &path) {
+        Some((cached_fp, cached_size)) => {
+            let fresh_fp = dir_fingerprint(&path);
+            if fresh_fp == cached_fp {
+                (fresh_fp, cached_size)
+            } else {
+                let (fp, size) = dir_fingerprint_and_size(&path);
+                crate::commands::cache::cached(size_cache(), path.clone(), fp, || size);
+                (fp, size)
+            }
+        }
+        None => {
+            let (fp, size) = dir_fingerprint_and_size(&path);
+            crate::commands::cache::cached(size_cache(), path.clone(), fp, || size);
+            (fp, size)
+        }
+    };
     SkillInfo {
         name: display,
         category,
@@ -577,7 +622,7 @@ pub(super) fn make_skill_with(
         path: path.to_string_lossy().to_string(),
         description: fdesc,
         has_scripts: path.join("scripts").is_dir(),
-        size_bytes: dir_size_with_fingerprint(&path, fingerprint),
+        size_bytes,
         modified_ts: modified,
         healthy,
         icon_b64: if with_icon { icon_with_fingerprint(&path, fingerprint) } else { String::new() },

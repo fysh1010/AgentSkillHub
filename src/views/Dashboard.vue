@@ -1,9 +1,12 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { discovery, ensureTranslate, isEnabled, navigate, openSkillAllocation, skillIcon, store } from "../store";
-import { useAttention, resolveAttention } from "../composables/useAttention";
+import { useAttention } from "../composables/useAttention";
 import { agentDisplayStatus } from "../utils/agentStatus";
+import { deployedSkillKeys } from "../utils/selectors";
+import { setupChecklist, type SetupStepId } from "../utils/setupChecklist";
 import AgentIcon from "../components/AgentIcon.vue";
+import AttentionList from "../components/AttentionList.vue";
 import SkillIcon from "../components/SkillIcon.vue";
 
 const { items: attention, unassigned } = useAttention();
@@ -12,13 +15,24 @@ const totalSkills = computed(() => store.skills.length);
 const agents = computed(() => store.agents);
 
 /** 已部署到至少一个 Agent 的技能数 */
-const deployedSkills = computed(() => {
-  const keys = new Set<string>();
-  for (const a of store.agents) for (const k of a.assigned_skills) keys.add(k);
-  return keys.size;
-});
+const deployedSkills = computed(() => deployedSkillKeys(store.agents).size);
 
 const unassignedCount = computed(() => unassigned.value.length);
+
+const checklist = computed(() => setupChecklist({
+  discovered: !!discovery.inventory,
+  agents: store.agents.length,
+  skills: store.skills.length,
+  deployed: deployedSkills.value,
+  projects: store.config?.projects?.length ?? 0,
+}));
+
+function openSetupStep(id: SetupStepId) {
+  if (id === "discover" || id === "agents") navigate("agents", { agentTab: "tools" });
+  else if (id === "skills") navigate("install");
+  else if (id === "deployed") navigate("skills", { skillsUnassigned: true });
+  else navigate("workspaces");
+}
 
 const attentionAgents = computed(() => store.agents.filter(a => agentDisplayStatus(a).needsAttention));
 
@@ -73,15 +87,28 @@ function openStat(label: string) {
       </button>
     </div>
 
-    <section v-if="attention.length" class="dash-block">
-      <div class="block-head"><h2>需要处理</h2><span class="muted">{{ attention.length }} 项</span></div>
-      <div class="attention-list">
-        <button v-for="item in attention" :key="item.id" class="attention-row" type="button" @click="resolveAttention(item)">
-          <span class="attention-dot" :class="item.tone"></span>
-          <span class="attention-copy"><b>{{ item.title }}</b><small>{{ item.detail }}</small></span>
-          <span class="attention-action">{{ item.actionLabel }} →</span>
+    <section v-if="!checklist.complete" class="dash-block setup-block" aria-label="开始使用">
+      <div class="block-head"><h2>开始使用</h2><span class="muted">{{ checklist.done }} / {{ checklist.total }} 必做步骤</span></div>
+      <div class="setup-list">
+        <button
+          v-for="step in checklist.steps"
+          :key="step.id"
+          type="button"
+          class="setup-step"
+          :class="{ done: step.done, current: checklist.nextStep?.id === step.id }"
+          @click="openSetupStep(step.id)"
+        >
+          <span class="setup-check" aria-hidden="true">{{ step.done ? "✓" : "○" }}</span>
+          <span class="setup-copy"><b>{{ step.label }}</b><small>{{ step.hint }}</small></span>
+          <span v-if="step.optional" class="setup-tag">可选</span>
+          <span v-else-if="step.done" class="setup-tag done">已完成</span>
         </button>
       </div>
+    </section>
+
+    <section v-if="attention.length" class="dash-block">
+      <div class="block-head"><h2>需要处理</h2><span class="muted">{{ attention.length }} 项</span></div>
+      <AttentionList :items="attention" />
     </section>
 
     <div class="dash-columns">
@@ -133,8 +160,7 @@ h1 { font-size: 21px; font-weight: 650; letter-spacing: -.4px; }
 .head-actions { display: flex; gap: 8px; }
 
 .stat-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 20px; }
-.stat-card { display: grid; gap: 3px; padding: 16px 18px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--panel); color: var(--text); text-align: left; cursor: pointer; box-shadow: var(--glass-highlight); transition: border-color 0.15s, transform 0.14s; }
-.stat-card:hover { border-color: var(--accent); transform: translateY(-1px); }
+.stat-card { display: grid; gap: 3px; padding: 16px 18px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--panel); color: var(--text); text-align: left; cursor: pointer; box-shadow: var(--glass-highlight); }
 .stat-card b { font-size: 26px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .stat-card.blue b { color: var(--accent); }
 .stat-card.amber b { color: var(--amber); }
@@ -149,22 +175,10 @@ h1 { font-size: 21px; font-weight: 650; letter-spacing: -.4px; }
 .link-btn { border: 0; background: none; color: var(--accent); font: inherit; font-size: 11.5px; cursor: pointer; }
 .link-btn:hover { text-decoration: underline; }
 
-.attention-list { display: grid; gap: 6px; }
-.attention-row { display: flex; align-items: center; gap: 10px; width: 100%; padding: 9px 11px; border: 1px solid var(--border-soft); border-radius: 8px; background: var(--panel-2); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
-.attention-row:hover { border-color: var(--accent); }
-.attention-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
-.attention-dot.amber { background: var(--amber); }
-.attention-dot.red { background: var(--red); }
-.attention-dot.blue { background: var(--accent); }
-.attention-copy { display: grid; gap: 2px; min-width: 0; flex: 1; }
-.attention-copy b { font-size: 12.5px; font-weight: 600; }
-.attention-copy small { color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.attention-action { color: var(--accent); font-size: 11.5px; flex-shrink: 0; }
-
 .dash-columns { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }
 .agent-list, .recent-list { display: grid; gap: 4px; }
 .agent-row, .recent-row { display: flex; align-items: center; gap: 10px; width: 100%; padding: 7px 9px; border: 1px solid transparent; border-radius: 8px; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
-.agent-row:hover, .recent-row:hover { background: var(--panel-2); border-color: var(--border-soft); }
+.agent-row:hover, .recent-row:hover { background: var(--bg-soft); }
 .agent-copy, .recent-copy { display: grid; gap: 1px; min-width: 0; flex: 1; }
 .agent-copy b, .recent-copy b { font-size: 12.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .agent-copy small, .recent-copy small { color: var(--faint); font-size: 10.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -176,6 +190,19 @@ h1 { font-size: 21px; font-weight: 650; letter-spacing: -.4px; }
 .recent-count { flex-shrink: 0; color: var(--faint); font-size: 10.5px; }
 .dash-empty { display: grid; gap: 8px; justify-items: start; padding: 10px 2px; color: var(--muted); font-size: 12px; }
 .dash-empty p { margin: 0; }
+.setup-list { display: grid; gap: 6px; }
+.setup-step { display: flex; align-items: center; gap: 10px; width: 100%; padding: 9px 10px; border: 1px solid var(--border-soft); border-radius: 8px; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; transition: background 0.15s; }
+.setup-step:hover { background: var(--bg-soft); }
+.setup-step.current { border-color: var(--glass-rim); background: var(--nav-active-bg); }
+.setup-step.done .setup-copy b { color: var(--muted); }
+.setup-check { width: 18px; flex-shrink: 0; text-align: center; color: var(--faint); font-size: 12px; }
+.setup-step.done .setup-check { color: var(--green); }
+.setup-step.current .setup-check { color: var(--accent); }
+.setup-copy { display: grid; gap: 1px; min-width: 0; flex: 1; }
+.setup-copy b { font-size: 12.5px; font-weight: 600; }
+.setup-copy small { color: var(--faint); font-size: 10.5px; }
+.setup-tag { flex-shrink: 0; padding: 1px 7px; border-radius: 999px; background: var(--bg-soft); color: var(--muted); font-size: 10px; font-weight: 600; }
+.setup-tag.done { background: var(--green-soft); color: var(--green); }
 .footer-note { display: flex; flex-wrap: wrap; gap: 16px; color: var(--faint); font-size: 11px; }
 .footer-note code { font: 10.5px "Consolas", monospace; }
 @media (max-width: 1000px) { .stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .dash-columns { grid-template-columns: 1fr; } }

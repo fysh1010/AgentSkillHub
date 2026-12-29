@@ -54,15 +54,6 @@
     "status": "adapted"
   },
   {
-    "agent_id": "qoder-cli",
-    "path": "~/.qoder/settings.json",
-    "format": "json",
-    "docs_url": "https://docs.qoder.com/cli/mcp-reference",
-    "notes": "CLI 与 IDE 使用 ~/.qoder；支持 QODER_CONFIG_DIR。MCP 修改需要重启 CLI；共用配置文件的 Agent 不能独立覆盖对方。",
-    "checked_at": "2026-11-04",
-    "status": "adapted"
-  },
-  {
     "agent_id": "cursor",
     "path": "~/.cursor/mcp.json",
     "format": "json",
@@ -185,15 +176,6 @@
     "format": "antigravity",
     "docs_url": "https://www.antigravity.google/docs/mcp",
     "notes": "新版 IDE / CLI 共用配置；远程端点字段为 serverUrl。旧目录另行只读发现。",
-    "checked_at": "2026-10-25",
-    "status": "adapted"
-  },
-  {
-    "agent_id": "antigravity-cli",
-    "path": "~/.gemini/config/mcp_config.json",
-    "format": "antigravity",
-    "docs_url": "https://www.antigravity.google/docs/mcp",
-    "notes": "与新版 Antigravity IDE 共用配置；不把旧 antigravity 目录当成新版默认。",
     "checked_at": "2026-10-25",
     "status": "adapted"
   },
@@ -333,15 +315,6 @@
     "status": "guide"
   },
   {
-    "agent_id": "rovodev",
-    "path": "~/.rovodev/mcp.json",
-    "format": "",
-    "docs_url": "https://support.atlassian.com/rovo/docs/use-rovo-dev-in-the-ide/",
-    "notes": "已确认路径；请在 Rovo Dev 中管理，当前未验证完整 schema。",
-    "checked_at": "2026-10-25",
-    "status": "guide"
-  },
-  {
     "agent_id": "vibe",
     "path": "~/.vibe/config.toml",
     "format": "",
@@ -414,31 +387,22 @@
     "status": "verified"
   },
   {
-    "agent_id": "lingma",
-    "path": "",
-    "format": "",
-    "docs_url": "https://help.aliyun.com/zh/lingma/agent",
-    "notes": "产品已转向 Qoder CN；使用 Qoder CN MCP 面板，旧版本路径不混用。",
-    "checked_at": "2026-10-25",
-    "status": "app"
-  },
-  {
     "agent_id": "doubao",
     "path": "",
     "format": "",
     "docs_url": "https://www.doubao.com/",
-    "notes": "技能·连接器·伙伴 → 新建自定义连接器；未查到可核实的外部文件 schema。",
-    "checked_at": "2026-10-25",
+    "notes": "豆包桌面端通过应用内「技能·连接器·伙伴 → 新建自定义连接器」配置远程 MCP；用户数据目录暂无可安全读写的外部 MCP 配置文件，本工具仅提供配置说明，不自动写入。",
+    "checked_at": "2026-12-28",
     "status": "app"
   },
   {
     "agent_id": "minimax",
-    "path": "",
-    "format": "",
-    "docs_url": "https://agent.minimaxi.com/about",
-    "notes": "通过插件/连接器管理，未确认稳定的用户级独立 MCP 文件。",
-    "checked_at": "2026-10-25",
-    "status": "app"
+    "path": "~/.minimax/mcp.json",
+    "format": "json",
+    "docs_url": "https://code.minimax.io/docs/code/agents/mcp",
+    "notes": "MiniMax Code 本地 MCP 配置位于数据目录 ~/.minimax/mcp.json（mcpServers）。除 command/args/env 与 url/headers 外，还支持 type/enabled/description/timeout 字段；写入后请在 MiniMax 内确认并重连。",
+    "checked_at": "2026-12-27",
+    "status": "verified"
   },
   {
     "agent_id": "meituan-catpaw",
@@ -513,15 +477,6 @@
     "status": "app"
   },
   {
-    "agent_id": "codestudio",
-    "path": "",
-    "format": "",
-    "docs_url": "",
-    "notes": "产品名存在歧义，未找到足以确认当前 Agent 的 MCP 格式的官方资料。",
-    "checked_at": "2026-10-25",
-    "status": "app"
-  },
-  {
     "agent_id": "firebender",
     "path": "",
     "format": "",
@@ -568,11 +523,155 @@
   },
   {
     "agent_id": "openhands",
+    "path": "~/.openhands/mcp.json",
+    "format": "json",
+    "docs_url": "https://docs.openhands.dev/openhands/usage/cli/mcp-servers",
+    "notes": "OpenHands CLI 的标准 mcpServers JSON；GUI 云端设置与 SDK 配置位置不同，本项仅改 CLI 用户文件。",
+    "checked_at": "2026-12-27",
+    "status": "verified"
+  },
+  {
+    "agent_id": "omp-agent",
     "path": "",
     "format": "",
-    "docs_url": "https://docs.openhands.dev/api-reference/store-settings",
-    "notes": "MCP 由 OpenHands 设置中的 mcp_config 管理；部署和 SDK 配置不同，当前不自动写入。",
-    "checked_at": "2026-10-25",
-    "status": "app"
+    "docs_url": "https://github.com/can1357/oh-my-pi",
+    "notes": "Oh My Pi 的 MCP 目前由应用内配置或版本相关；尚未适配自动写入，请在目标工具中按官方文档配置。",
+    "checked_at": "2026-12-27",
+    "status": "guide"
+  },
+  {
+    "agent_id": "amp",
+    "path": "~/.config/amp/settings.json",
+    "format": "amp",
+    "docs_url": "https://ampcode.com/docs/customize/mcp",
+    "notes": "写入顶层键 amp.mcpServers；仅改用户全局配置 ~/.config/amp/settings.json，不写入项目 .amp/settings.json。支持 command/args/env 与 url/headers。",
+    "checked_at": "2026-12-27",
+    "status": "verified"
+  },
+  {
+    "agent_id": "replit",
+    "path": "",
+    "format": "",
+    "docs_url": "https://docs.replit.com/replitai/agent",
+    "notes": "Replit Agent 的 MCP 目前由应用内配置或版本相关；尚未适配自动写入，请在目标工具中按官方文档配置。",
+    "checked_at": "2026-12-27",
+    "status": "guide"
+  },
+  {
+    "agent_id": "warp",
+    "path": "",
+    "format": "",
+    "docs_url": "https://docs.warp.dev/features/mcp",
+    "notes": "Warp 的 MCP 目前由应用内配置或版本相关；尚未适配自动写入，请在目标工具中按官方文档配置。",
+    "checked_at": "2026-12-27",
+    "status": "guide"
+  },
+  {
+    "agent_id": "bob",
+    "path": "",
+    "format": "",
+    "docs_url": "https://www.ibm.com/products/bob",
+    "notes": "IBM Bob 的 MCP 目前由应用内配置或版本相关；尚未适配自动写入，请在目标工具中按官方文档配置。",
+    "checked_at": "2026-12-27",
+    "status": "guide"
+  },
+  {
+    "agent_id": "command-code",
+    "path": "~/.commandcode/mcp.json",
+    "format": "json",
+    "docs_url": "https://commandcode.ai/docs/settings",
+    "notes": "用户级 MCP 配置为 ~/.commandcode/mcp.json（或 .mcp.json），结构是 mcpServers；项目级为 .mcp.json，局部项目级为 ~/.commandcode/projects/{project}/mcp.json。",
+    "checked_at": "2026-12-27",
+    "status": "verified"
+  },
+  {
+    "agent_id": "kode",
+    "path": "",
+    "format": "",
+    "docs_url": "https://github.com/shareAI-lab/Kode-cli/blob/main/docs/mcp.md",
+    "notes": "Kode 官方文档只定义项目根目录的 .mcp.json（标准 mcpServers）或 .mcprc，未确认用户级全局文件；如需写入请先绑定实际配置文件。",
+    "checked_at": "2026-12-27",
+    "status": "guide"
+  },
+  {
+    "agent_id": "rovo",
+    "path": "",
+    "format": "",
+    "docs_url": "https://support.atlassian.com/rovo/docs/configure-mcp-servers/",
+    "notes": "Rovo Dev CLI 的 MCP 目前由应用内配置或版本相关；尚未适配自动写入，请在目标工具中按官方文档配置。",
+    "checked_at": "2026-12-27",
+    "status": "guide"
+  },
+  {
+    "agent_id": "adal",
+    "path": "",
+    "format": "",
+    "docs_url": "https://github.com/SylphAI-Inc/Adalide",
+    "notes": "AdaL 的 MCP 目前由应用内配置或版本相关；尚未适配自动写入，请在目标工具中按官方文档配置。",
+    "checked_at": "2026-12-27",
+    "status": "guide"
+  },
+  {
+    "agent_id": "qclaw",
+    "path": "",
+    "format": "",
+    "docs_url": "https://github.com/QClaw",
+    "notes": "QClaw 的 MCP 目前由应用内配置或版本相关；尚未适配自动写入，请在目标工具中按官方文档配置。",
+    "checked_at": "2026-12-27",
+    "status": "guide"
+  },
+  {
+    "agent_id": "easyclaw",
+    "path": "",
+    "format": "",
+    "docs_url": "https://github.com/easyclaw",
+    "notes": "EasyClaw 的 MCP 目前由应用内配置或版本相关；尚未适配自动写入，请在目标工具中按官方文档配置。",
+    "checked_at": "2026-12-27",
+    "status": "guide"
+  },
+  {
+    "agent_id": "autoclaw",
+    "path": "",
+    "format": "",
+    "docs_url": "https://github.com/autoclaw",
+    "notes": "AutoClaw 的 MCP 目前由应用内配置或版本相关；尚未适配自动写入，请在目标工具中按官方文档配置。",
+    "checked_at": "2026-12-27",
+    "status": "guide"
+  },
+  {
+    "agent_id": "workbuddy-overseas",
+    "path": "~/.workbuddy-ai/mcp.json",
+    "format": "",
+    "docs_url": "https://www.workbuddy.ai/",
+    "notes": "海外版数据目录为 ~/.workbuddy-ai（与国内版 ~/.workbuddy 分开）。MCP 文件预计与国内版同构为 ~/.workbuddy-ai/mcp.json；当前仅展示位置，请在 WorkBuddy AI 中确认实际文件后再绑定。",
+    "checked_at": "2026-12-27",
+    "status": "guide"
+  },
+  {
+    "agent_id": "deepseek-harness",
+    "path": "$DSH_HOME/profiles/desktop/cordis.patch.yml",
+    "format": "dsh",
+    "docs_url": "https://deepseekdocs.com/en/docs/features/mcp",
+    "notes": "DeepSeek Harness 将 MCP 服务器作为 @deepseek-ai/dsh-mcp-client 插件实例写入 profile 的 cordis.patch.yml（顶层 YAML patch 的 insert 列表）；支持 DSH_HOME，默认 ~/.dsh，优先 desktop profile。本工具只修改 MCP 实例条目，保留其它 patch、注释与 !!js 表达式；修改后请在 DSH 中重载或重启。",
+    "checked_at": "2026-12-28",
+    "status": "adapted"
+  },
+  {
+    "agent_id": "gitlab-duo",
+    "path": "~/.gitlab/duo/mcp.json",
+    "format": "json",
+    "docs_url": "https://docs.gitlab.com/user/gitlab_duo/model_context_protocol/mcp_clients/",
+    "notes": "用户级 mcp.json：Linux/macOS 为 ~/.gitlab/duo/mcp.json，Windows 为 %APPDATA%\\GitLab\\duo\\mcp.json；GLAB_CONFIG_DIR 优先为 $GLAB_CONFIG_DIR/duo/mcp.json，XDG_CONFIG_HOME 为 $XDG_CONFIG_HOME/gitlab/duo/mcp.json。项目级 .gitlab/duo/mcp.json 不在此处写入。",
+    "checked_at": "2026-12-27",
+    "status": "verified"
+  },
+  {
+    "agent_id": "freebuff",
+    "path": "",
+    "format": "",
+    "docs_url": "https://codebuff.com/",
+    "notes": "Freebuff 的 MCP 目前由应用内配置或版本相关；尚未适配自动写入，请在目标工具中按官方文档配置。",
+    "checked_at": "2026-12-27",
+    "status": "guide"
   }
 ]

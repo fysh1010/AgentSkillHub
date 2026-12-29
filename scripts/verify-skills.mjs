@@ -20,7 +20,7 @@ const validationTarget = path.resolve("src-tauri/target");
 const exe = path.join(validationTarget, "debug/agentskillhub.exe");
 const output = path.resolve("_tmp/skill-allocation-preview.png");
 const agentNames = { codex: "Codex", claude: "Claude Code", zcode: "Zcode", workbuddy: "WorkBuddy", doubao: "豆包 Doubao", "trae-cn": "Trae CN", "qoder-cn": "Qoder CN", antigravity: "Google Antigravity" };
-const agentIds = process.argv.includes("--layouts-only") || process.argv.includes("--presets-only") ? Object.keys(agentNames) : ["codex", "claude"];
+const agentIds = process.argv.includes("--layouts-only") ? Object.keys(agentNames) : ["codex", "claude"];
 const dirs = Object.fromEntries(agentIds.map(id => [id, path.join(home, "." + id, "skills")]));
 const skill = (name, description) => `---\nname: ${name}\ndescription: ${description}\n---\n\n# ${name}\n`;
 async function makeSkill(dir, name, description) {
@@ -35,7 +35,7 @@ const cfg = {
   skills_root: library,
   agents: Object.entries(dirs).map(([id, skills_dir]) => ({ id, name: agentNames[id], skills_dir, builtin: true })),
   agent_preferences: Object.fromEntries(Object.keys(dirs).map(id => [id, { enabled: true, manual_confirmed: true, executable_path: exe }])),
-  agent_configs: {}, audit: [], projects: [], tray_enabled: false,
+  agent_configs: {}, projects: [], tray_enabled: false,
 };
 const configDirs = [...new Set([path.join(process.env.APPDATA, identifier), path.join(home, "AppData/Roaming", identifier)])];
 for (const dir of configDirs) {
@@ -90,7 +90,7 @@ try {
   const navigation = async text => {
     if (text.includes("市场")) {
       await navigation("技能库");
-      await click(text.includes("市场") ? "安装技能" : "场景包");
+      await click("安装技能");
     } else if (text === "设置") {
       assert(await dom(() => { const b = document.querySelector(".nav-settings"); if (!b || !b.getClientRects().length) return false; b.click(); return true; }), "设置导航不可点");
     } else {
@@ -113,7 +113,7 @@ try {
       const surface = element => { const style = getComputedStyle(element); return { ...rect(element), radius: parseFloat(style.borderTopLeftRadius), border: parseFloat(style.borderTopWidth), shadow: style.boxShadow }; };
       return { viewport: { width: innerWidth, height: innerHeight }, theme: document.documentElement.dataset.appearance,
         sidebar: surface(sidebar), main: surface(main),
-        footer: ['.nav-settings', '.workspace-location'].map(selector => rect(document.querySelector(selector))) };
+        footer: ['.nav-settings'].map(selector => rect(document.querySelector(selector))) };
     });
     for (const [name, surface] of [['导航', evidence.sidebar], ['内容', evidence.main]]) {
       assert(surface.left >= 0 && surface.top >= 0 && surface.right <= evidence.viewport.width && surface.bottom <= evidence.viewport.height,
@@ -121,7 +121,9 @@ try {
     }
     assert(Math.abs(evidence.main.left - evidence.sidebar.right) <= 1, `${label} 两栏应保持连贯布局 ${JSON.stringify(evidence)}`);
     assert.equal(evidence.sidebar.radius, 0, `${label} 导航不再包裹厚重悬浮圆角`);
-    assert(evidence.main.radius > 0 && evidence.main.border > 0 && evidence.main.shadow === 'none', `${label} 正文使用轻描边而非悬浮重阴影 ${JSON.stringify(evidence)}`);
+    assert.equal(evidence.main.radius, 0, `${label} 正文平铺不额外包裹圆角 ${JSON.stringify(evidence)}`);
+    assert.equal(evidence.main.border, 0, `${label} 正文与侧栏之间只保留侧栏分隔线 ${JSON.stringify(evidence)}`);
+    assert.equal(evidence.main.shadow, 'none', `${label} 正文不使用悬浮阴影 ${JSON.stringify(evidence)}`);
     assert(evidence.footer.every(footer => footer.top >= evidence.sidebar.top && footer.bottom <= evidence.sidebar.bottom + 1), `${label} 侧栏底部入口被裁切 ${JSON.stringify(evidence)}`);
     shellEvidence.push({ label, ...evidence });
   };
@@ -145,20 +147,6 @@ try {
   if (process.argv.includes("--layouts-only")) {
     await verifySkillLayouts({ cdp, dom, invoke, wait, navigation, click, setField, library, dirs, projectDir, root, output });
     assert.equal(exceptions.length, 0, JSON.stringify(exceptions));
-  } else if (process.argv.includes('--presets-only')) {
-    const config = await invoke('save_project', { project: { id: '', name: '验证项目', path: projectDir, agents: [] } });
-    const project = config.projects[0];
-    for (const agent_id of ['claude', 'codex', 'zcode', 'workbuddy', 'doubao']) await invoke('save_project_agent', { projectId: project.id, agent: { agent_id, skills_subdir: '', deploy_mode: '', enabled_skills: [] } });
-    await invoke('apply_project_assignments', { projectId: project.id, agentId: 'claude', changes: [{ agent_id: 'claude', skill_key: 'dev-assistant', enabled: true }], dryRun: false });
-    await cdp('Page.reload');
-    await wait(() => !!document.querySelector('.skills-page'), '重载夹具失败');
-    const pressEscape = async () => { await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }); await cdp('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }); };
-    const openAssignment = async id => { await wait(id=>!!document.querySelector(`.agent-overview-row[data-agent-id="${id}"]`),'Agent列表未就绪',id); await dom(id=>document.querySelector(`.agent-overview-row[data-agent-id="${id}"] .agent-assign-btn`).click(),id); await wait(()=>!!document.querySelector('.agent-assignment-drawer'),'分配抽屉未打开'); };
-    const closeAssignment = async () => { await click('关闭分配面板'); await wait(()=>!document.querySelector('.agent-assignment-drawer'),'分配抽屉未关闭'); };
-    const { verifyPresets } = await import('./verify-presets.mjs');
-    await verifyPresets({invoke,dom,wait,click,setField,navigation,pressEscape,cdp,checks,openAssignment,closeAssignment});
-    assert.equal(exceptions.length,0,JSON.stringify(exceptions));
-    console.log(JSON.stringify({ok:true,checks},null,2));
   } else {
   assert.equal(await dom(() => !!document.querySelector('.workspace-bar,.breadcrumb')), false, "不应重复显示全局面包屑工具栏");
   assert.equal(await dom(() => document.querySelectorAll('.skill-row .agent-chip').length), 6, "每个技能应直接显示两个 Agent 图标");
@@ -237,7 +225,6 @@ try {
 
   // 简化筛选入口；批量预览不得修改分配或文件。
   assert.equal(await dom(() => !!document.querySelector(".advanced-filters,.filter-trigger")), false);
-  assert(!await dom(() => [...document.querySelectorAll('button')].some(b => b.textContent.trim() === '存为场景包')), '未进入批量选择时不能出现保存入口');
   await click("批量选择");
   assert(!await dom(() => [...document.querySelectorAll('.selection-bar button')].some(b => b.textContent.startsWith('批量分配'))), '未勾选技能时不能出现分配操作');
   await dom(() => document.querySelector('.select-all input').click());
@@ -248,17 +235,9 @@ try {
   assert.equal((await invoke("get_sync_data")).config.agent_configs.codex?.enabled_skills?.length || 0, 0);
   assert(await lstat(path.join(dirs.codex, "dev-assistant")).then(() => false, () => true));
   await click("取消");
-  await setField('input[aria-label="搜索技能"]', "dev-assistant");
-  await dom(() => document.querySelector('.select-all input').click());
-  await click("存为场景包");
-  await setField('.preset-modal input.input', "验证开发场景");
-  await click("保存场景包");
-  await wait(() => !document.querySelector(".preset-modal"), "场景包未保存并关闭");
-  const savedPreset = (await invoke("get_sync_data")).config.presets.find(p => p.name === "验证开发场景");
-  assert.deepEqual(savedPreset.skills, ["dev-assistant"]);
   await setField('input[aria-label="搜索技能"]', "");
   await click("完成选择");
-  checks.push("批量选择后才出现保存/分配入口；只处理勾选的技能，预览取消不落盘");
+  checks.push("批量选择后才出现分配入口；只处理勾选的技能，预览取消不落盘");
 
   // Agents 默认只显示工具列表；分配技能、MCP 与配置在右侧抽屉内完成。
   const agentTab = async label => {
@@ -444,7 +423,7 @@ try {
   await openAssignment("codex");
   checks.push("Agents 抽屉直接勾选技能并即时落盘；工具页深链可恢复，返回总览保持收起");
 
-  // 差异 → 干跑 → 部署 → 回滚：只在确认后落盘，回滚能撤销本次部署。
+  // 差异 → 干跑 → 部署：只在确认后落盘。
   // 先用面板启用，再在外部删除链接；重载（等价重启应用）后应出现待部署差异。
   await dom(expr => eval(expr)?.querySelector('input')?.click(), assignRow("data-analysis"));
   await waitLink(path.join(dirs.codex, "data-analysis"), true);
@@ -466,21 +445,17 @@ try {
   await click("部署");
   await click("确认部署");
   await waitLink(path.join(dirs.codex, "data-analysis"), true);
-  await click("部署");
-  await click("回滚上次部署");
-  await click("确认回滚？");
-  await waitLink(path.join(dirs.codex, "data-analysis"), false);
   await assignmentTab("技能");
   await dom(expr => eval(expr)?.querySelector('input')?.click(), assignRow("data-analysis"));
   await waitEnabled("data-analysis");
   await closeAssignment("codex");
-  checks.push("部署差异支持干跑不落盘、确认后创建链接，回滚可撤销本次部署");
+  checks.push("部署差异支持干跑不落盘、确认后创建链接");
 
   // 工作区：添加项目文件夹 → 添加项目 Agent → 项目级分配
   await navigation("工作区");
   await wait(() => document.querySelector("h1")?.textContent === "项目工作区", "工作区页面未打开");
   assert(await dom(() => document.querySelector('.project-empty h2')?.textContent === '为项目配置专属技能'
-    && document.querySelector('.project-empty p')?.textContent.includes('勾选技能或场景包')), "首次打开应说明添加项目、选择 Agent、分配技能的顺序");
+    && document.querySelector('.project-empty p')?.textContent.includes('勾选技能')), "首次打开应说明添加项目、选择 Agent、分配技能的顺序");
   await click("＋ 添加项目文件夹");
   await assertViewportOverlay('.modal-mask', '添加项目');
   assert(await dom(() => { const input=document.querySelector('#project-folder-path'); return input?.type === 'text' && !document.querySelector('.project-folder-input button'); }), '项目路径应在应用弹窗内直接输入，不打开系统文件夹选择框');
@@ -512,7 +487,7 @@ try {
   await wait(() => !document.querySelector('.project-children'), '项目树应能收起 Agent 子项');
   await click('展开项目 验证项目');
   await wait(() => document.querySelectorAll('.project-children .project-agent-line').length === 2, '展开项目后应恢复 Agent 子项');
-  assert(await dom(() => !!document.querySelector('.project-assignment-inline') && !document.querySelector('.project-assignment-mask') && [...document.querySelectorAll('.project-agent-line')].every(row => row.querySelector('.project-agent-select .agent-icon')) && document.querySelectorAll('.project-assignment-inline').length === 1), '工作区只显示一个技能与场景包分配区');
+  assert(await dom(() => !!document.querySelector('.project-assignment-inline') && !document.querySelector('.project-assignment-mask') && [...document.querySelectorAll('.project-agent-line')].every(row => row.querySelector('.project-agent-select .agent-icon')) && document.querySelectorAll('.project-assignment-inline').length === 1), '工作区只显示一个技能分配区');
   const projectBefore = await invoke('get_sync_data');
   const projectId = projectBefore.config.projects[0].id;
   const projectSkillKeys = Object.fromEntries(projectBefore.skills.map(skill => [skill.name, skill.key]));
@@ -638,9 +613,6 @@ try {
   await openProjectAssignment('codex');
   await closeProjectAssignment('codex');
   checks.push('项目单技能开关创建/清理真实链接；技能详情关闭后仍可操作，树中 Agent 保持当前分配区');
-  // 项目场景包直接在唯一分配区勾选；应用范围预览在场景包仓库单独验证。
-  const {verifyPresets} = await import('./verify-presets.mjs');
-  await verifyPresets({invoke,dom,wait,click,setField,navigation,pressEscape,cdp,checks,openAssignment,closeAssignment});
 
   // 外部项目选择变化时关闭旧目标抽屉，避免分配到错误项目。
   const secondProjectDir = path.join(root, '中文项目 空格', '第二个项目');
@@ -672,30 +644,32 @@ try {
   assert(await dom(() => !!document.querySelector(".sync-card")?.getClientRects().length));
   checks.push("本地备份、GitHub同步、WebDAV和环境迁移直接可达，各保留单一入口");
 
-  // 中央仓库由侧栏直接配置，不跳转设置、不因取消改动配置。
-  await navigation("仪表盘");
+  // 中央仓库只在「设置 → 通用」配置：侧栏不展示入口，弹窗取消不落盘并归还焦点。
+  await navigation("设置");
+  await wait(() => !!document.querySelector(".settings-tabs"), "设置页未显示");
   const libraryRoute = await dom(() => location.hash);
-  await dom(() => document.querySelector('.workspace-location').focus());
-  await click("配置中央仓库");
-  await wait(() => !!document.querySelector('.library-settings-modal'), "侧栏未打开中央仓库配置");
+  await dom(() => document.querySelector('[data-library-settings-trigger]').focus());
+  await click("更改目录…");
+  await wait(() => !!document.querySelector('.library-settings-modal'), "设置页未打开中央仓库配置");
   assert.equal(await dom(() => document.querySelector('#library-root-path')?.value), library, "中央仓库路径未显示");
-  assert.equal(await dom(() => location.hash), libraryRoute, "配置中央仓库不应跳转设置页");
+  assert.equal(await dom(() => location.hash), libraryRoute, "配置中央仓库不应离开设置页");
   await setField('#library-root-path', library + '-cancelled-draft');
   await pressEscape();
   await wait(() => !document.querySelector('.library-settings-modal'), "Esc 未关闭中央仓库配置");
-  await wait(() => document.activeElement === document.querySelector('.workspace-location'), "关闭仓库配置后焦点未返回侧栏入口");
+  await wait(() => document.activeElement === document.querySelector('[data-library-settings-trigger]'), "关闭仓库配置后焦点未返回设置页入口");
   assert.equal((await invoke("get_sync_data")).config.skills_root, library, "取消仓库配置不应落盘");
-  checks.push("侧栏中央仓库直接打开配置并保留当前页面；取消不落盘，Esc 返回入口焦点");
+  checks.push("设置页中央仓库入口展示当前路径；弹窗取消不落盘，Esc 关闭后焦点返回入口");
 
-  // 设置：两个页签、直接切换主题、字号、托盘、关于；中央仓库由侧栏管理。
+  // 设置：两个页签、直接切换主题、字号、托盘、关于；中央仓库位于设置页而非侧栏。
   await navigation("设置");
   await wait(() => !!document.querySelector(".settings-tabs"), "设置页未显示");
   assert.equal(await dom(() => [...document.querySelectorAll(".settings-tabs button")].map(b => b.textContent.trim()).join("|")), "通用|关于");
-  assert.equal(await dom(() => [...document.querySelectorAll('.settings-section h3')].some(heading => heading.textContent.trim() === '中央仓库')), false, "中央仓库不应重复放在设置页");
-  assert.equal(await dom(() => document.querySelector('#settings-appearance')?.options.length), 10, "设置页应提供十种主题");
-  assert.equal(await dom(() => document.querySelectorAll('.theme-grid .theme-option').length), 10, "十套主题应提供实景预览");
-  await setField('#settings-appearance', 'fluent');
-  await wait(() => document.documentElement.dataset.appearance === 'fluent' && document.querySelector('.appearance-trigger')?.getAttribute('aria-label')?.includes('Fluent 云母'), "设置与侧栏主题未同步");
+  assert.equal(await dom(() => [...document.querySelectorAll('.settings-section h3')].some(heading => heading.textContent.trim() === '中央仓库')), true, "中央仓库应放在设置页");
+  assert.equal(await dom(() => !!document.querySelector('.workspace-location')), false, "侧栏不应再展示中央仓库入口");
+  assert.equal(await dom(() => document.querySelector('#settings-appearance')?.options.length), 2, "设置页应提供浅色与深色两种主题");
+  assert.equal(await dom(() => document.querySelectorAll('.theme-grid .theme-option').length), 2, "两种主题应提供实景预览");
+  await setField('#settings-appearance', 'dark');
+  await wait(() => document.documentElement.dataset.appearance === 'dark' && document.querySelector('.appearance-trigger')?.getAttribute('aria-label')?.includes('深夜'), "设置与侧栏主题未同步");
   const themeIds = await dom(() => [...document.querySelector('#settings-appearance').options].map(option => option.value));
   const themeSignatures = new Set();
   for (const id of themeIds) {
@@ -719,17 +693,17 @@ try {
     const shot = await cdp('Page.captureScreenshot', { format: 'png' });
     await writeFile(path.resolve(`_tmp/ui-theme-${id}.png`), Buffer.from(shot.data, 'base64'));
   }
-  assert.equal(themeSignatures.size, 10, '十套主题应在表面、边框、圆角和阴影上各有差异');
-  await setField('#settings-appearance', 'oled');
+  assert.equal(themeSignatures.size, 2, '浅色与深色主题的配色应有差异');
+  await setField('#settings-appearance', 'dark');
   await evaluate('setTimeout(() => location.reload(), 50), true');
   await pause(1800);
-  await wait(() => document.documentElement.dataset.appearance === 'oled' && !!document.querySelector('#settings-appearance'), '重启页面后应保留主题选择');
-  await setField('#settings-appearance', 'fluent');
+  await wait(() => document.documentElement.dataset.appearance === 'dark' && !!document.querySelector('#settings-appearance'), '重启页面后应保留主题选择');
+  await setField('#settings-appearance', 'light');
   assert((await invoke("default_skills_root")).replace(/\\/g, "/").endsWith("/.agents/skills"));
   await click("大");
   await wait(() => document.documentElement.style.zoom === "1.08", "界面字号未应用");
   await assertShell('大字号');
-  assert(await dom(() => ['.nav-settings', '.workspace-location'].every(selector => { const element = document.querySelector(selector); const rect = element.getBoundingClientRect(); return rect.top >= 0 && rect.bottom <= innerHeight + 1 && rect.height > 0; })), "大字号时设置或中央仓库入口被裁切");
+  assert(await dom(() => ['.nav-settings'].every(selector => { const element = document.querySelector(selector); const rect = element.getBoundingClientRect(); return rect.top >= 0 && rect.bottom <= innerHeight + 1 && rect.height > 0; })), "大字号时设置入口被裁切");
   await click("标准");
   await wait(() => document.documentElement.style.zoom === "1" || document.documentElement.style.zoom === "", "字号未恢复");
   assert(await dom(() => document.body.innerText.includes("系统托盘") && [...document.querySelectorAll("button")].some(b => b.textContent.includes("点击开启"))));
@@ -1022,7 +996,7 @@ try {
   await click('通用');
   await click('标准');
   await wait(() => document.documentElement.style.zoom === '1' || document.documentElement.style.zoom === '', '项目字号检查未恢复标准');
-  checks.push('项目与Agent只保留一个分配区；快速切换Agent可直接勾选技能/场景包，面板与筛选栏在窗口和大字号下可用');
+  checks.push('项目与Agent只保留一个分配区；快速切换Agent可直接勾选技能，面板与筛选栏在窗口和大字号下可用');
   await navigation("备份与同步");
   await assertPageGeometry("1080×720 备份与同步", ".backups", ".primary-backup .skill-backup");
   await assertBackupLayout("1080×720", false);
@@ -1042,7 +1016,6 @@ try {
     { nav: "工作区", name: "projects", root: ".workspaces", content: ".project-panel" },
     { nav: "备份与同步", name: "backups", root: ".backups", content: ".primary-backup .skill-backup" },
     { nav: "设置", name: "settings", root: ".settings", content: ".settings-section" },
-    { nav: "场景包", name: "presets", root: ".presets-page", content: ".library-panel" },
   ];
   const captureWidePage = async (page, width, height, theme) => {
     await navigation(page.nav);

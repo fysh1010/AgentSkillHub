@@ -226,6 +226,44 @@ pub fn name_for(id: &str) -> Option<&'static str> {
     KNOWN_AGENTS.iter().find(|a| a.id == id).map(|a| a.name)
 }
 
+/// 把旧版本或外部工具使用的别名 ID 规范到当前内置 ID（大小写不敏感）。
+/// 只处理单个产品身份，不合并按账号展开的通配实例（如 meituan-catpaw-<id>）。
+pub fn canonical_agent_id(id: &str) -> Option<&'static str> {
+    let lower = id.to_ascii_lowercase();
+    if let Some(agent) = KNOWN_AGENTS.iter().find(|a| a.id.eq_ignore_ascii_case(&lower)) {
+        return Some(agent.id);
+    }
+    let canonical = match lower.as_str() {
+        "deepseek" | "dsh" | "deepseek_harness" | "deepseekharness" => "deepseek-harness",
+        "claude_code" | "claude-code" | "claudecode" => "claude",
+        "github_copilot" | "github-copilot" => "copilot",
+        "kilo_code" | "kilo-code" => "kilo",
+        "roo_code" | "roo-code" => "roo",
+        "gemini_cli" | "gemini-cli" => "gemini",
+        "qwen_code" | "qwen-code" => "qwen",
+        "minimax_code" | "minimax-code" => "minimax",
+        "mistral_vibe" => "vibe",
+        "omp_agent" => "omp-agent",
+        "workbuddy_overseas" => "workbuddy-overseas",
+        "gitlab_duo" => "gitlab-duo",
+        "trae_cn" => "trae-cn",
+        "command_code" => "command-code",
+        "hermes" => "hermes-agent",
+        "droid" | "factory-droid" => "factory",
+        "open_hands" => "openhands",
+        "deep_agents" => "deepagents",
+        "mcp_jam" => "mcpjam",
+        "kimi" => "kimi-code",
+        "autohand" => "autohand-code",
+        "aiderdesk" => "aider-desk",
+        _ => return None,
+    };
+    KNOWN_AGENTS
+        .iter()
+        .find(|a| a.id == canonical)
+        .map(|a| a.id)
+}
+
 /// 内置清单（精选常用产品，非穷举；未收录的由通用 ~\.xxx\skills 扫描兜底）。
 /// id 与产品在自己主目录下的点目录名保持一致，便于和通用扫描结果对齐。
 pub const KNOWN_AGENTS: &[KnownAgent] = &[
@@ -247,13 +285,7 @@ pub const KNOWN_AGENTS: &[KnownAgent] = &[
         id: "cline",
         name: "Cline",
         root: Root::Home,
-        rel: &[".cline", "skills"],
-    },
-    KnownAgent {
-        id: "antigravity-cli",
-        name: "Antigravity CLI",
-        root: Root::Home,
-        rel: &[".gemini", "antigravity-cli", "skills"],
+        rel: &[".agents", "skills"],
     },
     KnownAgent {
         id: "autohand-code",
@@ -269,7 +301,7 @@ pub const KNOWN_AGENTS: &[KnownAgent] = &[
     },
     KnownAgent {
         id: "grok",
-        name: "Grok Build",
+        name: "Grok Build CLI",
         root: Root::Home,
         rel: &[".grok", "skills"],
     },
@@ -278,12 +310,6 @@ pub const KNOWN_AGENTS: &[KnownAgent] = &[
         name: "Codemaker",
         root: Root::Home,
         rel: &[".codemaker", "skills"],
-    },
-    KnownAgent {
-        id: "codestudio",
-        name: "Code Studio",
-        root: Root::Home,
-        rel: &[".codestudio", "skills"],
     },
     KnownAgent {
         id: "firebender",
@@ -311,7 +337,7 @@ pub const KNOWN_AGENTS: &[KnownAgent] = &[
     },
     KnownAgent {
         id: "codex",
-        name: "OpenAI Codex",
+        name: "Codex",
         root: Root::Home,
         rel: &[".codex", "skills"],
     },
@@ -353,13 +379,13 @@ pub const KNOWN_AGENTS: &[KnownAgent] = &[
     },
     KnownAgent {
         id: "crush",
-        name: "Charm Crush",
+        name: "Crush",
         root: Root::Home,
         rel: &[".config", "crush", "skills"],
     },
     KnownAgent {
         id: "goose",
-        name: "Block Goose",
+        name: "Goose",
         root: Root::Home,
         rel: &[".config", "goose", "skills"],
     },
@@ -391,7 +417,7 @@ pub const KNOWN_AGENTS: &[KnownAgent] = &[
         id: "kilo",
         name: "Kilo Code",
         root: Root::Home,
-        rel: &[".kilo", "skills"],
+        rel: &[".kilocode", "skills"],
     },
     KnownAgent {
         id: "kiro",
@@ -407,7 +433,7 @@ pub const KNOWN_AGENTS: &[KnownAgent] = &[
     },
     KnownAgent {
         id: "augment",
-        name: "Augment Code",
+        name: "Augment",
         root: Root::Home,
         rel: &[".augment", "skills"],
     },
@@ -419,7 +445,7 @@ pub const KNOWN_AGENTS: &[KnownAgent] = &[
     },
     KnownAgent {
         id: "junie",
-        name: "JetBrains Junie",
+        name: "Junie",
         root: Root::Home,
         rel: &[".junie", "skills"],
     },
@@ -431,7 +457,7 @@ pub const KNOWN_AGENTS: &[KnownAgent] = &[
     },
     KnownAgent {
         id: "cortex",
-        name: "Snowflake Cortex Code",
+        name: "Cortex Code",
         root: Root::Home,
         rel: &[".snowflake", "cortex", "skills"],
     },
@@ -464,12 +490,6 @@ pub const KNOWN_AGENTS: &[KnownAgent] = &[
         name: "Mux",
         root: Root::Home,
         rel: &[".mux", "skills"],
-    },
-    KnownAgent {
-        id: "rovodev",
-        name: "Rovo Dev",
-        root: Root::Home,
-        rel: &[".rovodev", "skills"],
     },
     KnownAgent {
         id: "neovate",
@@ -515,7 +535,7 @@ pub const KNOWN_AGENTS: &[KnownAgent] = &[
     },
     KnownAgent {
         id: "factory",
-        name: "Factory Droid",
+        name: "Droid",
         root: Root::Home,
         rel: &[".factory", "skills"],
     },
@@ -545,12 +565,6 @@ pub const KNOWN_AGENTS: &[KnownAgent] = &[
         rel: &[".qoder-cn", "skills"],
     },
     KnownAgent {
-        id: "qoder-cli",
-        name: "Qoder CLI",
-        root: Root::Home,
-        rel: &[".qoder", "skills"],
-    },
-    KnownAgent {
         id: "lingxi",
         name: "WPS 灵犀",
         root: Root::AppData,
@@ -558,7 +572,7 @@ pub const KNOWN_AGENTS: &[KnownAgent] = &[
     },
     KnownAgent {
         id: "trae",
-        name: "Trae",
+        name: "TRAE IDE",
         root: Root::Home,
         rel: &[".trae", "skills"],
     },
@@ -570,7 +584,7 @@ pub const KNOWN_AGENTS: &[KnownAgent] = &[
     },
     KnownAgent {
         id: "zcode",
-        name: "Zcode",
+        name: "ZCode",
         root: Root::Home,
         rel: &[".zcode", "skills"],
     },
@@ -581,14 +595,8 @@ pub const KNOWN_AGENTS: &[KnownAgent] = &[
         rel: &[".workbuddy", "skills"],
     },
     KnownAgent {
-        id: "lingma",
-        name: "通义灵码 Lingma",
-        root: Root::Home,
-        rel: &[".lingma", "skills"],
-    },
-    KnownAgent {
         id: "codebuddy",
-        name: "腾讯 CodeBuddy",
+        name: "CodeBuddy",
         root: Root::Home,
         rel: &[".codebuddy", "skills"],
     },
@@ -600,13 +608,13 @@ pub const KNOWN_AGENTS: &[KnownAgent] = &[
     },
     KnownAgent {
         id: "kimi-code",
-        name: "Kimi Code",
+        name: "Kimi Code CLI",
         root: Root::Home,
         rel: &[".kimi-code", "skills"],
     },
     KnownAgent {
         id: "codeartsdoer",
-        name: "华为 CodeArts Agent",
+        name: "CodeArts Doer",
         root: Root::Home,
         rel: &[".codeartsdoer", "skills"],
     },
@@ -629,6 +637,103 @@ pub const KNOWN_AGENTS: &[KnownAgent] = &[
         name: "Meituan CatPaw",
         root: Root::Home,
         rel: &[".meituan-catpaw", "*", "skills"],
+    },
+    // ---------- 对齐 xingkongliang/skills-manager v1.51.0 内置适配器 ----------
+    KnownAgent {
+        id: "omp-agent",
+        name: "OMP Agent",
+        root: Root::Home,
+        rel: &[".omp", "agent", "skills"],
+    },
+    KnownAgent {
+        id: "amp",
+        name: "Amp",
+        root: Root::Home,
+        rel: &[".config", "agents", "skills"],
+    },
+    KnownAgent {
+        id: "replit",
+        name: "Replit",
+        root: Root::Home,
+        rel: &[".config", "agents", "skills"],
+    },
+    KnownAgent {
+        id: "warp",
+        name: "Warp",
+        root: Root::Home,
+        rel: &[".agents", "skills"],
+    },
+    KnownAgent {
+        id: "bob",
+        name: "IBM Bob",
+        root: Root::Home,
+        rel: &[".bob", "skills"],
+    },
+    KnownAgent {
+        id: "command-code",
+        name: "Command Code",
+        root: Root::Home,
+        rel: &[".commandcode", "skills"],
+    },
+    KnownAgent {
+        id: "kode",
+        name: "Kode",
+        root: Root::Home,
+        rel: &[".kode", "skills"],
+    },
+    KnownAgent {
+        id: "rovo",
+        name: "Rovo CLI",
+        root: Root::Home,
+        rel: &[".rovo", "skills"],
+    },
+    KnownAgent {
+        id: "adal",
+        name: "AdaL",
+        root: Root::Home,
+        rel: &[".adal", "skills"],
+    },
+    KnownAgent {
+        id: "qclaw",
+        name: "QClaw",
+        root: Root::Home,
+        rel: &[".qclaw", "skills"],
+    },
+    KnownAgent {
+        id: "easyclaw",
+        name: "EasyClaw",
+        root: Root::Home,
+        rel: &[".easyclaw", "skills"],
+    },
+    KnownAgent {
+        id: "autoclaw",
+        name: "AutoClaw",
+        root: Root::Home,
+        rel: &[".openclaw-autoclaw", "skills"],
+    },
+    KnownAgent {
+        id: "workbuddy-overseas",
+        name: "WorkBuddy AI",
+        root: Root::Home,
+        rel: &[".workbuddy-ai", "skills"],
+    },
+    KnownAgent {
+        id: "deepseek-harness",
+        name: "DeepSeek Harness",
+        root: Root::Home,
+        rel: &[".dsh", "skills"],
+    },
+    KnownAgent {
+        id: "gitlab-duo",
+        name: "GitLab Duo",
+        root: Root::Home,
+        rel: &[".gitlab", "duo", "skills"],
+    },
+    KnownAgent {
+        id: "freebuff",
+        name: "Freebuff",
+        root: Root::Home,
+        rel: &[".agents", "skills"],
     },
 ];
 

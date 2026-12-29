@@ -6,7 +6,7 @@ export function friendlyError(error: unknown): string {
       ? error
       : String(error ?? "");
   const text = raw.trim();
-  if (!text) return "操作失败，请查看部署记录或稍后重试";
+  if (!text) return "操作失败，请稍后重试";
 
   if (/os error 5\b/i.test(text) || /access is denied/i.test(text)) {
     return `没有权限访问目标位置：${text}。请确认目录未被占用，或尝试以管理员身份运行。`;

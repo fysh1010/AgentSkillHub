@@ -3,38 +3,33 @@ import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, 
 import {
   store,
   ui,
-  discovery,
   openAgentSettings,
   navigate,
   deploy,
-  rollback,
   toast,
   loadAll,
   tokenStats,
-  assignSkills,
-  isEnabled,
   hasExternalSkill,
+  isEnabled,
   ensureTranslate,
   skillIcon,
 } from "../store";
-import { ROOT_CATEGORY } from "../utils/skillCategories";
+import { filterSkills } from "../utils/skillFilter";
 import { agentDisplayStatus } from "../utils/agentStatus";
 import { computeDiff, importExistingLinks, revealPath, setAgentDeployMode, setTokenBudget } from "../api/tauri";
-import type { DiffItem, SkillAssignment } from "../types";
+import type { DiffItem } from "../types";
 import AgentIcon from "../components/AgentIcon.vue";
 import SkillIcon from "../components/SkillIcon.vue";
-import PresetGroups from "../components/PresetGroups.vue";
-import SkillReadOnlyDrawer from "../components/SkillReadOnlyDrawer.vue";
+import CategoryFilter from "../components/CategoryFilter.vue";
 import DeployPreviewDialog from "../components/DeployPreviewDialog.vue";
-import type { SkillInfo } from "../types";
 import { previewSkillLink, skillLinkDialog } from '../composables/useSkillLinks';
+import { applyAssignments } from '../composables/useSkillAssignments';
 import { usePagination } from '../composables/usePagination';
 
 const emit = defineEmits<{ configurePath: [agentId: string, opener: EventTarget | null] }>();
 const McpManager = defineAsyncComponent(() => import('./McpManager.vue'));
 type AssignmentTab = "skills" | "mcp" | "settings";
 const drawerOpen = ref(false);
-const presetDetail = ref<SkillInfo | null>(null);
 const drawerTab = ref<AssignmentTab>("skills");
 const drawer = ref<HTMLElement | null>(null);
 const mcpPanel = ref<{ hasOpenDialog: boolean; dialogKey: string; busy: boolean } | null>(null);
@@ -98,32 +93,31 @@ const externalConflicts = computed(() => {
 // ---------- 为当前 Agent 分配技能（Agent → 技能方向） ----------
 const assignKw = ref("");
 const assignCategory = ref("");
-const assigningKey = ref("");
+const assignState = ref<"all" | "assigned" | "unassigned">("all");
 
-/** 只有一级分类：`a/b/c` 归到 `a`，与技能库的 chip 规则一致。 */
-const assignCategories = computed(() => {
-  const set = new Set<string>();
-  for (const s of store.skills) {
-    if (s.category && s.category !== ROOT_CATEGORY) set.add(s.category.split("/")[0]);
+/** 当前 Agent 在「当前配置」下启用的技能集合，供筛选与排序共用。 */
+const plannedEnabledKeys = computed(() => {
+  const id = current.value?.agent.id;
+  const keys = new Set<string>();
+  if (!id) return keys;
+  for (const skill of store.skills) {
+    if (isEnabled(id, skill.key)) keys.add(skill.key);
   }
-  return [...set].sort((a, b) => a.localeCompare(b, "zh", { numeric: true }));
+  return keys;
 });
 
 const assignSkills_sorted = computed(() => {
-  const kw = assignKw.value.trim().toLowerCase();
-  const cat = assignCategory.value;
-  return [...store.skills]
-    .filter((s) => {
-      if (cat === ROOT_CATEGORY) return s.category === ROOT_CATEGORY || !s.category;
-      if (cat && !(s.category === cat || s.category.startsWith(cat + "/"))) return false;
-      return true;
-    })
-    .filter((s) => !kw || s.name.toLowerCase().includes(kw) || s.key.toLowerCase().includes(kw) || s.description.toLowerCase().includes(kw))
-    .sort((a, b) => {
-      const id = current.value?.agent.id;
-      if (!id) return a.name.localeCompare(b.name, "zh");
-      return Number(isEnabled(id, b.key)) - Number(isEnabled(id, a.key)) || a.name.localeCompare(b.name, "zh");
-    });
+  const id = current.value?.agent.id;
+  const filtered = filterSkills(store.skills, {
+    keyword: assignKw.value,
+    category: assignCategory.value,
+    state: assignState.value,
+    assignedKeys: plannedEnabledKeys.value,
+  });
+  return [...filtered].sort((a, b) => {
+    if (!id) return a.name.localeCompare(b.name, "zh");
+    return Number(plannedEnabledKeys.value.has(b.key)) - Number(plannedEnabledKeys.value.has(a.key)) || a.name.localeCompare(b.name, "zh");
+  });
 });
 
 const assignEnabledCount = computed(() => current.value ? current.value.assigned_skills.length : 0);
@@ -141,34 +135,24 @@ const { page: assignPage, pageCount: assignPageCount, paged: assignPagedSkills }
 function assignGoPage(target: number) {
   assignPage.value = Math.min(Math.max(1, target), assignPageCount.value);
 }
+watch([assignKw, assignCategory, assignState, selectedId], () => { assignPage.value = 1; });
 
 async function toggleAssign(skillKey: string) {
   const id = current.value?.agent.id;
-  if (!id || hasExternalSkill(id, skillKey)) return;
-  await saveAssignChanges([{ agent_id: id, skill_key: skillKey, enabled: !isEnabled(id, skillKey) }]);
+  if (!id || working.value) return;
+  await applyAssignments([{ agent_id: id, skill_key: skillKey, enabled: !isEnabled(id, skillKey) }]);
 }
 
+/** 批量选择直接应用：不作额外预览，由后端统一检查并在失败时回滚。 */
 async function selectFilteredSkills(mode: "all" | "none" | "invert") {
   const id = current.value?.agent.id;
   if (!id || working.value) return;
   const changes = assignWritableSkills.value.flatMap(s => {
-    const selected = isEnabled(id, s.key);
-    const enabled = mode === "invert" ? !selected : mode === "all";
-    return enabled === selected ? [] : [{ agent_id: id, skill_key: s.key, enabled }];
+    const current = isEnabled(id, s.key);
+    const enabled = mode === "invert" ? !current : mode === "all";
+    return enabled === current ? [] : [{ agent_id: id, skill_key: s.key, enabled }];
   });
-  await saveAssignChanges(changes);
-}
-
-async function saveAssignChanges(changes: SkillAssignment[]) {
-  if (working.value || !changes.length) return;
-  const id = changes[0].agent_id;
-  assigningKey.value = changes[0].skill_key;
-  try {
-    const ok = await assignSkills(changes);
-    if (ok) await refreshDiff(id);
-  } finally {
-    assigningKey.value = "";
-  }
+  await applyAssignments(changes);
 }
 
 const diffSummary = computed(() => {
@@ -223,16 +207,11 @@ function openAssignment(id: string, tab: AssignmentTab = "skills", trigger?: Eve
   opener = trigger instanceof HTMLElement ? trigger : document.activeElement as HTMLElement | null;
   assignKw.value = "";
   assignCategory.value = "";
+  assignState.value = "all";
   selectAgent(id);
   drawerTab.value = tab;
   drawerOpen.value = true;
 }
-
-const unmanaged = computed(() =>
-  (discovery.inventory?.agents || []).filter(
-    a => a.installed && !a.shared && !a.management_enabled && !store.agents.some(x => x.agent.id === a.id)
-  )
-);
 
 async function refreshDiff(agentId: string = selectedId.value) {
   if (!agentId) return;
@@ -263,19 +242,6 @@ async function doDeploy(dryRun: boolean) {
 
 function openPreview() {
   showPreview.value = true;
-}
-
-async function doRollback() {
-  if (!current.value) return;
-  busy.value = true;
-  try {
-    const r = await rollback(current.value.agent.id);
-    if (r) lastResult.value = { ok: r.ok, summary: r.summary };
-    showPreview.value = false;
-  } finally {
-    busy.value = false;
-    await refreshDiff();
-  }
 }
 
 async function doImportExisting() {
@@ -326,12 +292,12 @@ async function changeDeployMode(event: Event) {
 
 watch(() => store.revision, () => { if (drawerOpen.value && !busy.value) void refreshDiff(); });
 
-const working = computed(() => busy.value || !!assigningKey.value || store.assigning || modeSaving.value || budgetSaving.value || !!mcpPanel.value?.busy || skillLinkDialog.loading || skillLinkDialog.saving);
+const working = computed(() => busy.value || store.assigning || modeSaving.value || budgetSaving.value || !!mcpPanel.value?.busy || skillLinkDialog.loading || skillLinkDialog.saving);
 
 const overviewStatus = agentDisplayStatus;
 
 function closeAssignment() {
-  if (working.value || showPreview.value || mcpPanel.value?.hasOpenDialog || skillLinkDialog.open || presetDetail.value || document.querySelector('.check-dialog')) return;
+  if (working.value || showPreview.value || mcpPanel.value?.hasOpenDialog || skillLinkDialog.open || document.querySelector('.check-dialog')) return;
   drawerOpen.value = false;
 }
 
@@ -402,7 +368,7 @@ function handleDrawerKey(event: KeyboardEvent) {
     event.preventDefault(); event.stopImmediatePropagation();
     return;
   }
-  if (skillLinkDialog.open || ui.paletteOpen || presetDetail.value) return;
+  if (skillLinkDialog.open || ui.paletteOpen) return;
   if (event.key === 'Escape' && (nested || mcpPanel.value?.hasOpenDialog)) return;
   if (event.key === 'Escape') {
     if (showPreview.value) { if (!working.value) showPreview.value = false; }
@@ -455,9 +421,6 @@ onUnmounted(() => { document.removeEventListener('keydown', handleDrawerKey, tru
       </div>
       <div v-if="agents.length && !visibleAgents.length" class="empty">没有匹配的工具</div>
     </div>
-      <button v-if="unmanaged.length" class="agent-enable-link" type="button" @click="openAgentSettings()">
-        {{ unmanaged.length }} 个已安装工具未启用配置 · 去开启 →
-      </button>
 
     <Teleport to="body">
     <Transition name="agent-assignment">
@@ -557,11 +520,12 @@ onUnmounted(() => { document.removeEventListener('keydown', handleDrawerKey, tru
         <div class="assign-toolbar">
         <header class="assign-head">
           <div><h3>技能库</h3><span>{{ assignEnabledCount }} 个已部署 · {{ store.skills.length }} 个可用</span></div>
-          <span class="assign-hint">开关变更后立即部署</span>
+          <span class="assign-hint">开关变更后立即分配并落地</span>
         </header>
           <div class="assign-tools">
             <input v-model="assignKw" class="input" placeholder="搜索技能名称 / 标识 / 描述…" aria-label="搜索要分配的技能" />
-            <select v-model="assignCategory" class="input assign-category" aria-label="按分类筛选分配技能"><option value="">全部分类</option><option :value="ROOT_CATEGORY">未分类</option><option v-for="c in assignCategories" :key="c" :value="c">{{ c.replace(/^\d+-/, "") }}</option></select>
+            <CategoryFilter v-model="assignCategory" class="assign-category" label="按分类筛选分配技能" />
+            <select v-model="assignState" class="input assign-state" aria-label="按分配状态筛选技能"><option value="all">全部状态</option><option value="assigned">已分配</option><option value="unassigned">未分配</option></select>
           </div>
           <div class="assign-selection">
             <span aria-live="polite">当前筛选 {{ assignSkills_sorted.length }} 项 · 已选 {{ assignVisibleSelected }} 项<span v-if="assignVisibleSkipped" class="assign-skipped"> · {{ assignVisibleSkipped }} 项外部技能保留</span></span>
@@ -572,12 +536,12 @@ onUnmounted(() => { document.removeEventListener('keydown', handleDrawerKey, tru
             </div>
           </div>
         </div>
-          <PresetGroups :agent-id="current.agent.id" :keyword="assignKw" :busy="working" @detail="presetDetail = $event" @assign="saveAssignChanges" />
           <div class="assign-list" :aria-busy="working">
             <label v-for="s in assignPagedSkills" :key="s.key" class="assign-row" :class="{ assigned: isEnabled(current.agent.id, s.key), external: hasExternalSkill(current.agent.id, s.key) }" :title="hasExternalSkill(current.agent.id, s.key) ? '同名外部技能会保留，请在自有技能中处理' : undefined">
               <SkillIcon :name="s.name" :identity="s.key" :description="s.description" :src="skillIcon(s.path)" />
               <span class="assign-copy"><span class="assign-name" :title="s.key">{{ s.name }}</span><span class="assign-desc" :title="s.description">{{ ensureTranslate(s.description) || '暂无描述' }}</span></span>
               <span v-if="hasExternalSkill(current.agent.id, s.key)" class="assigned-indicator external-indicator">外部技能</span>
+              <span v-else class="assigned-indicator" :class="isEnabled(current.agent.id, s.key) ? 'on-indicator' : 'off-indicator'">{{ isEnabled(current.agent.id, s.key) ? '已分配' : '未分配' }}</span>
               <input
                 class="toggle-input"
                 type="checkbox"
@@ -590,7 +554,7 @@ onUnmounted(() => { document.removeEventListener('keydown', handleDrawerKey, tru
               />
             </label>
             <div v-if="!store.skills.length" class="empty assignment-empty"><span>技能库还没有技能</span><button class="btn" type="button" @click="navigate('skills')">前往技能库 →</button></div>
-            <div v-else-if="!assignSkills_sorted.length" class="empty" style="padding: 18px">没有匹配的技能</div>
+            <div v-else-if="!assignSkills_sorted.length" class="empty" style="padding: 18px">没有匹配的技能{{ assignKw || assignCategory || assignState !== 'all' ? '，请放宽搜索或状态筛选' : '' }}</div>
           </div>
           <nav v-if="assignPageCount > 1" class="assign-pagination" aria-label="分配技能分页">
             <span>第 {{ (assignPage - 1) * ASSIGN_PAGE_SIZE + 1 }}–{{ Math.min(assignPage * ASSIGN_PAGE_SIZE, assignSkills_sorted.length) }} 项，共 {{ assignSkills_sorted.length }} 个</span>
@@ -600,7 +564,7 @@ onUnmounted(() => { document.removeEventListener('keydown', handleDrawerKey, tru
           </nav>
       </section>
     </div>
-      <footer class="assignment-footer"><span aria-live="polite">{{ working ? '正在保存，请稍候…' : drawerTab === 'skills' ? '技能开关的变更会立即保存' : drawerTab === 'mcp' ? 'MCP 变更经预览确认后保存' : '部署前可先检查变更明细' }}</span><button class="btn" type="button" :disabled="working || showPreview || !!mcpPanel?.hasOpenDialog || skillLinkDialog.open" @click="closeAssignment">完成</button></footer>
+      <footer class="assignment-footer"><span aria-live="polite">{{ working ? '正在保存，请稍候…' : drawerTab === 'skills' ? '技能开关变更后会立即分配并落地' : drawerTab === 'mcp' ? 'MCP 变更经预览确认后保存' : '部署前可先检查变更明细' }}</span><button class="btn" type="button" :disabled="working || showPreview || !!mcpPanel?.hasOpenDialog || skillLinkDialog.open" @click="closeAssignment">完成</button></footer>
     </aside>
     </div>
     </Transition>
@@ -615,10 +579,8 @@ onUnmounted(() => { document.removeEventListener('keydown', handleDrawerKey, tru
       @close="showPreview = false"
       @dry-run="doDeploy(true)"
       @deploy="doDeploy(false)"
-      @rollback="doRollback()"
     />
     </Teleport>
-    <SkillReadOnlyDrawer :skill="presetDetail" context="场景包" @close="presetDetail = null" />
   </div>
 </template>
 
@@ -629,7 +591,7 @@ onUnmounted(() => { document.removeEventListener('keydown', handleDrawerKey, tru
 .agent-overview { overflow: hidden; border: var(--border-width) solid var(--border); border-radius: var(--radius); background: var(--panel); box-shadow: var(--shadow-sm); container: agent-overview / inline-size; }
 .agent-overview-row { display: grid; grid-template-columns: 36px minmax(140px, .8fr) minmax(0, 1.8fr) 78px 104px auto; align-items: center; gap: 16px; min-height: 68px; padding: 11px 18px; border-bottom: 1px solid var(--border-soft); }
 .agent-overview-row:last-child { border-bottom: 0; }
-.agent-overview-row:hover { background: var(--panel-hover); }
+.agent-overview-row:hover { background: var(--bg-soft); }
 .overview-icon { display: grid; place-items: center; width: 38px; height: 38px; flex-shrink: 0; }
 .overview-identity { display: grid; gap: 3px; min-width: 0; }
 .overview-identity b { color: var(--text); font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -659,8 +621,8 @@ onUnmounted(() => { document.removeEventListener('keydown', handleDrawerKey, tru
 .agent-assign-btn { gap: 14px; font-size: 12px; }
 .agent-assign-btn > span { color: var(--faint); }
 .agent-enable-link { margin-top: 12px; padding: 6px 0; border: 0; background: none; color: var(--muted); font: inherit; font-size: 11.5px; text-align: left; cursor: pointer; }
-.agent-enable-link:hover { color: var(--text); border-color: var(--accent); }
-.agent-assignment-mask { position: fixed; inset: 0; z-index: 80; display: flex; justify-content: flex-end; background: rgba(15, 23, 42, .25); }
+.agent-enable-link:hover { color: var(--text); }
+.agent-assignment-mask { position: fixed; inset: var(--titlebar-height) 0 0 0; z-index: 80; display: flex; justify-content: flex-end; background: rgba(15, 23, 42, .25); }
 .agent-assignment-drawer { display: flex; flex-direction: column; width: min(720px, 100vw); height: 100%; min-width: 0; background: var(--panel-solid); color: var(--text); border-left: var(--border-width) solid var(--border); border-radius: var(--drawer-radius) 0 0 var(--drawer-radius); box-shadow: var(--shadow-drawer); outline: none; overflow: hidden; }
 .agent-head { display: flex; align-items: center; justify-content: space-between; flex-shrink: 0; gap: 16px; padding: 22px 24px 18px; }
 .agent-heading { display: flex; align-items: center; gap: 11px; min-width: 0; }
@@ -735,7 +697,8 @@ h2 { font-size: 20px; font-weight: 650; line-height: 1.3; }
 .assign-tools { display: flex; gap: 8px; margin: 16px 0 8px; }
 .assign-tools .input { min-width: 0; font-size: 12px; }
 .assign-tools > input { flex: 1; }
-.assign-tools .assign-category { width: 150px; flex-shrink: 0; }
+.assign-tools .assign-category { width: 168px; flex-shrink: 0; }
+.assign-tools .assign-state { width: 116px; flex-shrink: 0; }
 .assign-selection { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 7px 12px; color: var(--muted); font-size: 11px; }
 .assign-skipped { color: var(--faint); }
 .assign-selection-actions { display: flex; flex-wrap: wrap; gap: 5px; }
@@ -753,7 +716,11 @@ h2 { font-size: 20px; font-weight: 650; line-height: 1.3; }
 .assign-copy { display: grid; gap: 4px; min-width: 0; flex: 1; }
 .assign-name { color: var(--text); font-size: 12.5px; font-weight: 600; overflow-wrap: anywhere; }
 .assign-desc { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; color: var(--muted); font-size: 11.5px; line-height: 1.6; overflow: hidden; overflow-wrap: anywhere; }
-.assigned-indicator { align-self: flex-start; flex-shrink: 0; margin-top: 2px; padding: 2px 6px; border-radius: 4px; background: var(--accent-soft); color: var(--accent); font-size: 10.5px; }
+.assigned-indicator { align-self: flex-start; flex-shrink: 0; margin-top: 2px; padding: 2px 6px; border-radius: 4px; background: var(--accent-soft); color: var(--accent); font-size: 10.5px; white-space: nowrap; }
+.assigned-indicator.on-indicator { background: rgba(34,197,94,.11); color: #15803d; }
+.assign-row.pending { background: var(--amber-soft); }
+.pending-indicator { background: var(--amber-soft); color: var(--amber); border: 1px dashed color-mix(in srgb, var(--amber) 45%, transparent); }
+.assigned-indicator.off-indicator { background: var(--bg-soft); border: 1px solid var(--border-soft); color: var(--muted); }
 .external-indicator { background: var(--amber-soft); color: var(--amber); }
 .assignment-empty { display: grid; justify-items: center; gap: 12px; padding: 24px 18px; }
 @container agent-overview (max-width: 760px) {
@@ -773,7 +740,7 @@ h2 { font-size: 20px; font-weight: 650; line-height: 1.3; }
   .path-setting, .parent-banner { align-items: flex-start; flex-direction: column; }
   .assign-tools { flex-wrap: wrap; }
   .assign-tools > input { flex-basis: 100%; }
-  .assign-tools .assign-category { width: 100%; }
+  .assign-tools .assign-category, .assign-tools .assign-state { width: 100%; }
   .assign-toolbar { margin-left: -18px; margin-right: -18px; padding-left: 18px; padding-right: 18px; }
   .assign-row { gap: 9px; padding: 11px 9px; }
   .assigned-indicator { display: none; }

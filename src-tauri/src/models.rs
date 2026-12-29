@@ -37,24 +37,6 @@ pub struct SkillUserMeta {
     pub tags: Vec<String>,
 }
 
-/// 技能包：一组常用技能，可一键应用到多个 Agent。
-/// 技能以 key 保存（相对技能库路径），分类以 key 前缀匹配，便于“整个文件夹一次分配”。
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-pub struct SkillPreset {
-    #[serde(default)]
-    pub id: String,
-    #[serde(default)]
-    pub name: String,
-    /// 显式包含的技能 key
-    #[serde(default)]
-    pub skills: Vec<String>,
-    /// 包含的分类（key 前缀），为空表示仅按 skills 展开
-    #[serde(default)]
-    pub categories: Vec<String>,
-    #[serde(default)]
-    pub updated_ts: u64,
-}
-
 /// 技能目录里的一个文件条目
 #[derive(Debug, Clone, Serialize)]
 pub struct FileEntry {
@@ -318,17 +300,6 @@ pub struct DiffItem {
     pub expected_target: Option<String>,
 }
 
-/// 审计条目
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct AuditEntry {
-    pub id: String,
-    pub ts: u64,
-    pub action: String,
-    pub agent_id: String,
-    pub detail: String,
-    pub actions: Vec<DeployAction>,
-}
-
 /// Agent 当前状态（用于总览红绿灯）
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AgentStatus {
@@ -419,8 +390,6 @@ pub struct RelocateResult {
     pub key: String,
     /// 同步更新的 Agent 配置数量
     pub updated_agents: usize,
-    /// 同步更新的技能包数量
-    pub updated_presets: usize,
     /// 同步更新的项目级分配数量
     #[serde(default)]
     pub updated_projects: usize,
@@ -525,9 +494,6 @@ pub struct Manifest {
     pub agent_configs: HashMap<String, AgentConfig>,
     #[serde(default)]
     pub skill_meta: HashMap<String, SkillUserMeta>,
-    /// 技能包（可选，旧清单缺省为空）
-    #[serde(default)]
-    pub presets: Vec<SkillPreset>,
     /// 项目级分配（可选，旧清单缺省为空）。项目路径是机器相关的绝对路径，
     /// 导入时只在目标路径仍然存在时原样恢复，否则跳过并在结果中报告。
     #[serde(default)]
@@ -572,6 +538,12 @@ pub struct ProjectAgent {
     pub deploy_mode: String,
     #[serde(default)]
     pub enabled_skills: Vec<String>,
+    /// 项目里已安装但被主人暂停的技能；保留原启用它的 Agent，重新启用时恢复。
+    #[serde(default)]
+    pub disabled_skills: Vec<String>,
+    /// 关掉整个项目 Agent：保留分配清单但不再部署到项目目录，重新启用时恢复。
+    #[serde(default)]
+    pub paused: bool,
 }
 
 /// 一个项目文件夹：可分别给多个 Agent 配置项目级技能。
@@ -597,7 +569,6 @@ pub struct AppConfig {
     #[serde(default)]
     pub agent_preferences: HashMap<String, AgentPreference>,
     pub agent_configs: HashMap<String, AgentConfig>,
-    pub audit: Vec<AuditEntry>,
     /// 技能市场源列表
     #[serde(default)]
     pub market_sources: Vec<MarketSource>,
@@ -610,9 +581,6 @@ pub struct AppConfig {
     /// 全局默认技能部署方式："junction"（软连接，默认）或 "copy"（直接复制）
     #[serde(default = "default_deploy_mode")]
     pub default_deploy_mode: String,
-    /// 用户保存的技能包，可一键应用到 Agent
-    #[serde(default)]
-    pub presets: Vec<SkillPreset>,
     /// 项目级技能配置（按项目文件夹保存）
     #[serde(default)]
     pub projects: Vec<Project>,
@@ -642,12 +610,10 @@ impl Default for AppConfig {
             agents: Vec::new(),
             agent_preferences: HashMap::new(),
             agent_configs: HashMap::new(),
-            audit: Vec::new(),
             market_sources: Vec::new(),
             skill_meta: HashMap::new(),
             token_budget: default_token_budget(),
             default_deploy_mode: default_deploy_mode(),
-            presets: Vec::new(),
             projects: Vec::new(),
             tray_enabled: true,
         }

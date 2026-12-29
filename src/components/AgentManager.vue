@@ -14,7 +14,7 @@ const editor = ref<HTMLElement | null>(null);
 const editorTitleId = useId();
 let editorRequest = 0;
 onBeforeUnmount(() => { editorRequest++; });
-const list = ref<"installed" | "uninstalled">("installed");
+const list = ref<"all" | "enabled" | "disabled">("all");
 const keyword = ref("");
 const busy = ref("");
 const editing = ref(false);
@@ -31,8 +31,19 @@ async function refreshBindings() {
   catch(e) { if (request === bindingRequest) bindingError.value = String(e); }
 }
 function mcpTarget(id: string) { return mcpTargets.value.find(t => t.agent_id === id); }
+function mcpPath(id: string) {
+  const target = mcpTarget(id);
+  if (!target) return "正在读取 MCP 配置位置…";
+  if (target.binding?.path) return target.binding.path;
+  if (target.guide_path) return target.guide_path;
+  return target.app_managed ? "由原工具设置管理" : "尚未绑定，可在编辑路径中指定";
+}
 watch(() => store.revision, () => { if (!editing.value && !saving.value && !busy.value) void refreshBindings(); });
-useEsc(() => { if (!saving.value) editing.value = false; });
+useEsc(() => {
+  if (saving.value) return false;
+  editing.value = false;
+  return true;
+}, { active: () => editing.value, element: () => editor.value });
 watch(editing, async open => {
   if (!open) { if (props.editorOnly) emit("close"); return; }
   await nextTick();
@@ -41,12 +52,14 @@ watch(editing, async open => {
 
 const candidates = computed(() => (discovery.inventory?.agents || []).filter(a => !a.shared));
 const installed = computed(() => candidates.value.filter(a => a.installed));
-const uninstalled = computed(() => candidates.value.filter(a => !a.installed));
 const configured = computed(() => installed.value.filter(a => a.management_enabled).length);
 // 历史内置来源配置保留，其校验提示不属于当前的工具接入范围。
 const warnings = computed(() => (discovery.inventory?.warnings || []).filter(w => !w.startsWith("手动来源「")));
-const visible = computed(() => (list.value === "installed" ? installed.value : uninstalled.value).filter(a =>
-  `${a.name} ${a.id} ${a.skills_dir}`.toLowerCase().includes(keyword.value.trim().toLowerCase())));
+const visible = computed(() => installed.value.filter(a => {
+  if (list.value === "enabled" && !a.management_enabled) return false;
+  if (list.value === "disabled" && a.management_enabled) return false;
+  return `${a.name} ${a.id} ${a.skills_dir}`.toLowerCase().includes(keyword.value.trim().toLowerCase());
+}));
 
 onMounted(() => {
   if (props.editorOnly) return;
@@ -63,7 +76,7 @@ async function toggle(agent: MachineAgent, value: boolean) {
     if (updated) { updated.management_enabled = value; updated.registered ||= value; }
     await loadAll();
     await refreshBindings();
-    toast(value ? `已允许配置 ${agent.name}` : `已关闭 ${agent.name} 的配置，原技能分配与链接保留`, "success");
+    toast(value ? `已启用 ${agent.name}` : `已停用 ${agent.name} 的配置，原技能分配与链接保留`, "success");
   } catch (e) { toast(String(e),"error"); }
   finally { busy.value = ""; }
 }
@@ -79,10 +92,9 @@ async function openEditor(agent?: PathTarget) {
   originalId.value = agent?.id || "";
   Object.assign(form, { id:agent?.id || "", name:agent?.name || "", skills_dir:agent?.skills_dir || "",
     executable_path:agent?.executable_path || store.config?.agent_preferences?.[agent?.id || ""]?.executable_path || "",
-    enabled:agent?.management_enabled ?? true,
+    enabled:agent?.management_enabled ?? false,
     mcp_path:mcpTargets.value.find(t => t.agent_id === agent?.id)?.binding?.path || "",
     mcp_format:mcpTargets.value.find(t => t.agent_id === agent?.id)?.binding?.format || "json" });
-  if (agent && !agent.installed) form.enabled = true;
   editing.value = true;
   return true;
 }
@@ -122,7 +134,7 @@ async function save() {
     }
     mcpTargets.value = (await mcpInventory()).targets;
     editing.value = false;
-    list.value = "installed";
+    list.value = "all";
     toast("自定义路径已保存", "success");
   } catch(e) { toast(String(e),"error"); }
   finally { saving.value = false; }
@@ -132,7 +144,7 @@ function openPath(path: string) { revealPath(path).catch(e => toast(String(e),"e
 function configure() { openSkillAllocation(); }
 function evidenceLabel(agent: MachineAgent) {
   if (agent.custom) return "手动确认";
-  return agent.evidence.filter(e => ["PATH 命令","安装登记","运行进程","IDE 扩展","开始菜单","常见安装位置"].includes(e.kind))
+  return agent.evidence.filter(e => ["PATH 命令","安装登记","运行进程","IDE 扩展","开始菜单","常见安装位置","配置目录","环境变量"].includes(e.kind))
     .map(e => e.kind).filter((v,i,a) => a.indexOf(v) === i).join(" · ");
 }
 </script>
@@ -151,21 +163,22 @@ function evidenceLabel(agent: MachineAgent) {
     <p v-for="warning in warnings" :key="warning" class="manager-warning">{{ warning }}</p>
 
     <div class="manager-toolbar">
-      <div class="manager-tabs" role="tablist" aria-label="安装状态">
-        <button role="tab" :aria-selected="list === 'installed'" :class="{active:list === 'installed'}" @click="list = 'installed'">已安装 <span>{{ installed.length }}</span></button>
-        <button role="tab" :aria-selected="list === 'uninstalled'" :class="{active:list === 'uninstalled'}" @click="list = 'uninstalled'">未安装 / 待确认 <span>{{ uninstalled.length }}</span></button>
+      <div class="manager-tabs" role="tablist" aria-label="启用状态">
+        <button role="tab" :aria-selected="list === 'all'" :class="{active:list === 'all'}" @click="list = 'all'">全部 <span>{{ installed.length }}</span></button>
+        <button role="tab" :aria-selected="list === 'enabled'" :class="{active:list === 'enabled'}" @click="list = 'enabled'">已启用 <span>{{ configured }}</span></button>
+        <button role="tab" :aria-selected="list === 'disabled'" :class="{active:list === 'disabled'}" @click="list = 'disabled'">未启用 <span>{{ installed.length - configured }}</span></button>
       </div>
       <input v-model="keyword" class="input manager-search" placeholder="搜索工具名称或路径…" aria-label="搜索 Agent 工具" />
     </div>
-    <p class="manager-note">{{ list === 'installed' ? '关闭「允许配置」后，该工具会从总览、技能和 MCP 分配中隐藏；原目录、链接与分配记录保留。' : '目录或缓存残留不视为已安装。安装后重新扫描即可识别；未知或便携工具可以编辑并确认自定义路径。' }}</p>
+    <p class="manager-note">只列出本机已安装的工具；关闭「启用」后，该工具会从总览、技能和 MCP 分配中隐藏，原目录、链接与分配记录保留。</p>
 
     <div class="agent-settings-list">
       <article v-for="agent in visible" :key="agent.id" class="agent-settings-row" :data-agent-id="agent.id">
         <div class="tool-avatar"><AgentIcon :id="agent.id" :name="agent.name" :size="25" /></div>
         <div class="tool-content">
-          <div class="tool-title"><h3>{{ agent.name }}</h3><span class="badge" :class="agent.installed ? agent.custom ? 'gray' : 'green' : 'gray'">{{ agent.installed ? agent.custom ? '手动确认' : '已安装' : agent.confidence === 'missing' ? '未安装' : '待确认' }}</span></div>
+          <div class="tool-title"><h3>{{ agent.name }}</h3><span class="badge" :class="agent.installed ? agent.custom ? 'gray' : 'green' : 'gray'">{{ agent.installed ? agent.custom ? '手动确认' : '已安装' : '未安装' }}</span></div>
           <div class="tool-path"><span>Skills</span><code :title="agent.skills_dir">{{ agent.skills_dir }}</code><button v-if="agent.dir_exists" class="path-link" title="打开技能目录" @click="openPath(agent.skills_dir)">↗</button></div>
-          <div class="tool-path"><span>MCP</span><code>{{ mcpTarget(agent.id)?.binding?.path || (mcpTarget(agent.id)?.app_managed ? '由原工具设置管理' : '尚未绑定，可在编辑路径中指定') }}</code><button v-if="mcpTarget(agent.id)?.binding" class="path-link" title="打开 MCP 配置位置" @click="openPath(mcpTarget(agent.id)!.binding!.path)">↗</button></div>
+          <div class="tool-path"><span>MCP</span><code :title="mcpPath(agent.id)">{{ mcpPath(agent.id) }}</code><button v-if="mcpTarget(agent.id)?.binding?.path" class="path-link" title="打开 MCP 配置位置" @click="openPath(mcpTarget(agent.id)!.binding!.path)">↗</button></div>
           <div v-for="link in agent.path_links.filter(item => item.scope === 'directory')" :key="link.path" class="tool-link-map"><span>路径联接</span><code :title="link.path">{{ link.path }}</code><span>→ 实际目录</span><code :title="link.target">{{ link.target }}</code></div>
           <details v-if="agent.path_links.some(item => item.scope === 'skill')" class="tool-skill-links"><summary>{{ agent.path_links.filter(item => item.scope === 'skill').length }} 个技能目录链接 · 查看实际目标</summary><div v-for="link in agent.path_links.filter(item => item.scope === 'skill')" :key="link.path" class="tool-link-map"><code :title="link.path">{{ link.path }}</code><span>→</span><code :title="link.target">{{ link.target }}</code></div></details>
           <p v-if="agent.installed" class="tool-evidence" :title="agent.executable_path">{{ evidenceLabel(agent) }}<span v-if="!agent.dir_exists"> · 技能目录将在部署时创建</span></p>
@@ -174,14 +187,13 @@ function evidenceLabel(agent: MachineAgent) {
         </div>
         <div class="tool-actions">
           <button class="tool-edit" :disabled="discovery.loading || !!busy" @click="openEditor(agent)">{{ agent.installed ? '编辑路径' : '自定义确认' }}</button>
-          <div v-if="agent.installed" class="management-control">
-            <span>{{ agent.management_enabled ? '允许配置' : '未开启配置' }}</span>
-            <button class="management-switch" role="switch" :aria-checked="agent.management_enabled" :aria-label="`允许配置 ${agent.name}`" :class="{on:agent.management_enabled}" :disabled="!!busy || discovery.loading" @click="toggle(agent,!agent.management_enabled)"><span></span></button>
+          <div class="management-control">
+            <span>{{ agent.management_enabled ? '已启用' : '未启用' }}</span>
+            <button class="management-switch" role="switch" :aria-checked="agent.management_enabled" :aria-label="`启用 ${agent.name}`" :class="{on:agent.management_enabled}" :disabled="!!busy || discovery.loading" @click="toggle(agent,!agent.management_enabled)"><span></span></button>
           </div>
-          <span v-else class="unavailable-label">不可配置</span>
         </div>
       </article>
-      <div v-if="!visible.length" class="empty"><div class="icon">⌕</div>{{ discovery.loading ? '正在查找本机安装的工具…' : keyword ? '没有匹配的工具。' : list === 'installed' ? '尚未确认已安装的 Agent，可以重新扫描或自定义添加。' : '没有其他待确认的工具。' }}</div>
+      <div v-if="!visible.length" class="empty"><div class="icon">⌕</div>{{ discovery.loading ? '正在查找本机安装的工具…' : keyword ? '没有匹配的工具。' : list === 'enabled' ? '还没有启用的工具。' : list === 'disabled' ? '所有已安装工具都已启用。' : '尚未确认已安装的 Agent，可以重新扫描或自定义添加。' }}</div>
     </div>
     <div v-if="configured" class="manager-footer"><span>开关即时保存，无需额外点击保存。</span><button class="btn" @click="configure">查看部署差异 →</button></div>
     </template>

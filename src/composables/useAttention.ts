@@ -1,6 +1,7 @@
 import { computed } from "vue";
 import { discovery, openAgentSettings, openSkillAllocation, navigate, store } from "../store";
 import { agentDisplayStatus } from "../utils/agentStatus";
+import { unassignedSkills } from "../utils/selectors";
 
 export interface AttentionItem {
   id: string;
@@ -18,18 +19,7 @@ export interface AttentionItem {
  */
 export function useAttention() {
   // 库存未分配是正常状态，单独提供入口，不占用异常计数。
-  const unassigned = computed(() => {
-    const assignedKeys = new Set<string>();
-    for (const cfg of Object.values(store.config?.agent_configs || {})) {
-      for (const key of cfg.enabled_skills) assignedKeys.add(key);
-    }
-    for (const project of store.config?.projects || []) {
-      for (const agent of project.agents) {
-        for (const key of agent.enabled_skills) assignedKeys.add(key);
-      }
-    }
-    return store.skills.filter((skill) => !assignedKeys.has(skill.key));
-  });
+  const unassigned = computed(() => unassignedSkills(store.skills, store.config));
 
   const items = computed<AttentionItem[]>(() => {
     const result: AttentionItem[] = [];
@@ -94,7 +84,7 @@ export function useAttention() {
 export function resolveAttention(item: AttentionItem) {
   switch (item.kind) {
     case "unassigned":
-      navigate("skills", { resource: "library", skillsUnassigned: true });
+      navigate("skills", { skillsUnassigned: true });
       break;
     case "drift":
       openSkillAllocation(item.agentId, "settings");

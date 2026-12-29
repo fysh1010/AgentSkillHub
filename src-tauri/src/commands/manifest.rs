@@ -44,7 +44,6 @@ pub fn write_manifest(cfg: &AppConfig, app_version: &str) -> Result<String, Stri
         agents: cfg.agents.clone(),
         agent_configs: cfg.agent_configs.clone(),
         skill_meta: cfg.skill_meta.clone(),
-        presets: cfg.presets.clone(),
         projects: cfg.projects.clone(),
     };
     if cfg.skills_root.trim().is_empty() {
@@ -115,14 +114,6 @@ pub fn import_manifest(
     // 收藏标签并入
     for (k, m) in &manifest.skill_meta {
         cfg.skill_meta.insert(k.clone(), m.clone());
-    }
-    // 技能包并入（同 id 覆盖，保留本机其他包）
-    for p in &manifest.presets {
-        if p.id.trim().is_empty() { continue; }
-        match cfg.presets.iter_mut().find(|x| x.id == p.id) {
-            Some(existing) => *existing = p.clone(),
-            None => cfg.presets.push(p.clone()),
-        }
     }
     // 项目级分配：项目路径是绝对路径，跨机器可能不存在。
     // 规则（明确、可预期）：
@@ -235,6 +226,13 @@ mod tests {
         });
         let ac = AgentConfig { enabled_skills: vec!["a".into(), "b".into()] };
         cfg.agent_configs.insert("claude".into(), ac);
+        cfg.agent_preferences.insert(
+            "claude".into(),
+            crate::models::AgentPreference {
+                enabled: true,
+                ..Default::default()
+            },
+        );
         let meta = SkillUserMeta { starred: true, ..SkillUserMeta::default() };
         cfg.skill_meta.insert("a".into(), meta);
         cfg
@@ -298,6 +296,8 @@ mod tests {
                 skills_subdir: ".claude/skills".into(),
                 deploy_mode: "copy".into(),
                 enabled_skills: vec!["a".into()],
+                disabled_skills: Vec::new(),
+                paused: false,
             }],
         });
         // 路径不存在的项目：导入时应跳过而不是新增一个坏配置。
@@ -310,6 +310,8 @@ mod tests {
                 skills_subdir: ".claude/skills".into(),
                 deploy_mode: "junction".into(),
                 enabled_skills: vec!["b".into()],
+                disabled_skills: Vec::new(),
+                paused: false,
             }],
         });
         let file = write_manifest(&cfg, "1.2.0").unwrap();
@@ -325,6 +327,8 @@ mod tests {
                 skills_subdir: ".claude/skills".into(),
                 deploy_mode: "junction".into(),
                 enabled_skills: vec!["b".into()],
+                disabled_skills: Vec::new(),
+                paused: false,
             }],
         });
 
@@ -383,7 +387,7 @@ mod tests {
             .get_mut("claude")
             .unwrap()
             .enabled_skills = vec!["preserved".into()];
-        local.agent_preferences.entry("claude".into()).or_default();
+        local.agent_preferences.get_mut("claude").unwrap().enabled = false;
         import_manifest(&mut local, &path, &["claude".into()].into_iter().collect()).unwrap();
         assert_eq!(local.agent_configs["claude"].enabled_skills, ["preserved"]);
         local.agents.clear();

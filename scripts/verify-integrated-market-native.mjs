@@ -16,7 +16,7 @@ const library = path.join(root, "library");
 const target = path.resolve("src-tauri/target");
 const exe = path.join(target, "debug/agentskillhub.exe");
 await Promise.all([mkdir(app, { recursive: true }), mkdir(library, { recursive: true })]);
-await writeFile(path.join(app, "config.json"), JSON.stringify({ skills_root: library, agents: [], agent_configs: {}, audit: [] }));
+await writeFile(path.join(app, "config.json"), JSON.stringify({ skills_root: library, agents: [], agent_configs: {} }));
 await writeFile(path.join(app, "update-settings.json"), '{"check_on_start":false}');
 await writeFile(path.join(app, "mcp-library.json"), "{}");
 if (process.argv.includes("--build")) {

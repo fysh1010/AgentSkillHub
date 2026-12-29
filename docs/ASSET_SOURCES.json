@@ -1,12 +1,43 @@
 {
   "schema_version": 1,
-  "verified_on": "2026-12-04",
+  "verified_on": "2026-12-27",
   "scope": "Exact upstream file and license matches; third-party trademarks are not licensed by this record.",
   "upstream_commits": {
     "yetone/magpie": "a6f0141f212573c5b53a27ddc5ff7a95aeb37e51",
-    "lobehub/lobe-icons": "5034719d101444e1e5931831bdc1a858c9111f8a"
+    "lobehub/lobe-icons": "5034719d101444e1e5931831bdc1a858c9111f8a",
+    "xingkongliang/skills-manager": "28c9f62effb865aeb22849f6d199db50769eb0c8",
+    "autohandai/code-cli": "e278a4c067d7c9cfc269d1dbeedff37700f7936f",
+    "codemakerai/codemaker-vscode": "46fec81548c55e8739e9525517a9e82b539093c5",
+    "lvndry/jazz": "54eacecb1a4ccbb182bda869b2bfcdb214291de7",
+    "magiksoft/aider-desk": "87638121a2e26ce14a734c18ea8170c6185b1c63",
+    "AstrBotDevs/AstrBot": "16734c67a0ce2eab622fe8ec8c12a0f3a460c443",
+    "getkimchi/kimchi": "6d927e96fa11229835cc4516e70b774867227577"
   },
   "assets": [
+    {
+      "file": "public/agent-icons/adal.png",
+      "sha256": "409263dd66d5a5d4bd87576d8cd452f18d536a3055a8d75e41b61e001b246cb3",
+      "upstream_blob_sha1": "942c03cc10ec5253a13ae6a61a5ea8ca8598b8e7",
+      "source": "https://github.com/xingkongliang/skills-manager/blob/28c9f62effb865aeb22849f6d199db50769eb0c8/public/agent-icons/adal.png",
+      "license": "MIT",
+      "license_file": "public/agent-icons/LICENSE.skills-manager"
+    },
+    {
+      "file": "public/agent-icons/aider-desk.png",
+      "sha256": "5154bb7bfefbe1b93fe94fbc44de529ee59b5b7ceb07dc60b9d748c7857efbc1",
+      "upstream_blob_sha1": "0f6bcf7ec12becd482ddd7d8ccf1203154dbd12b",
+      "source": "https://github.com/magiksoft/aider-desk/blob/87638121a2e26ce14a734c18ea8170c6185b1c63/build/icon.png",
+      "license": "Apache-2.0",
+      "license_file": "public/agent-icons/LICENSE.apache-2.0.txt"
+    },
+    {
+      "file": "public/agent-icons/amp.svg",
+      "sha256": "215a0ef86a91f9e55e6da25f289f2818896304fb253306d8b317b2e150adb29e",
+      "upstream_blob_sha1": "3820c275589edcf2593ea588939b6fc8eadb433a",
+      "source": "https://github.com/xingkongliang/skills-manager/blob/28c9f62effb865aeb22849f6d199db50769eb0c8/public/agent-icons/amp.svg",
+      "license": "MIT",
+      "license_file": "public/agent-icons/LICENSE.skills-manager"
+    },
     {
       "file": "public/agent-icons/antigravity-color.svg",
       "sha256": "652128cf55a28bb958563ee372d0bd00208d9e6fd446f523f77aafd811eef8ca",
@@ -14,6 +45,45 @@
       "source": "https://github.com/lobehub/lobe-icons/blob/5034719d101444e1e5931831bdc1a858c9111f8a/packages/static-svg/icons/antigravity-color.svg",
       "license": "MIT",
       "license_file": "public/agent-icons/LICENSE.lobe-icons"
+    },
+    {
+      "file": "public/agent-icons/astrbot.svg",
+      "sha256": "5f17f2a86bbee1f6e0751c138f4b4bf7eed65ecef93a4bfecdf14982224e26cb",
+      "upstream_blob_sha1": "e4f30733bdcecb4ee4949512077436f1798e5329",
+      "source": "https://github.com/AstrBotDevs/AstrBot/blob/16734c67a0ce2eab622fe8ec8c12a0f3a460c443/dashboard/src/assets/images/icon-no-shadow.svg",
+      "license": "AGPL-3.0-only",
+      "license_file": "public/agent-icons/LICENSE.agpl-3.0.txt"
+    },
+    {
+      "file": "public/agent-icons/augment.svg",
+      "sha256": "5151bb83fc6ee1f848f183923f25ea92fc2125ec0e7495e2a55b47dc4fd10e81",
+      "upstream_blob_sha1": "2438545ea4517da5023695e841b686647e218f1d",
+      "source": "https://github.com/xingkongliang/skills-manager/blob/28c9f62effb865aeb22849f6d199db50769eb0c8/public/agent-icons/augment.svg",
+      "license": "MIT",
+      "license_file": "public/agent-icons/LICENSE.skills-manager"
+    },
+    {
+      "file": "public/agent-icons/autoclaw.png",
+      "sha256": "acc372d6dfca7b4e4668eaad70151f08046e764575a58941929d348f528e911f",
+      "source": "https://avatars.githubusercontent.com/u/261214834?v=4",
+      "license": "Official product brand asset (nominative identification; not under project license)",
+      "license_file": "public/agent-icons/BRAND-NOTICES.md"
+    },
+    {
+      "file": "public/agent-icons/autohand.svg",
+      "sha256": "c0613f4ec66ad28797dc00e51e9ca238ecec6df10a7bf2c451f2de5d63ae17c1",
+      "upstream_blob_sha1": "be84ef57ecc6266709f21ebd934e4ee02e416a05",
+      "source": "https://github.com/autohandai/code-cli/blob/e278a4c067d7c9cfc269d1dbeedff37700f7936f/assets/autohand-mark.svg",
+      "license": "Apache-2.0",
+      "license_file": "public/agent-icons/LICENSE.apache-2.0.txt"
+    },
+    {
+      "file": "public/agent-icons/bob.png",
+      "sha256": "2584ca4765c69e85dc7621164814284c66a25a0ca3271a703d6406b78305c93c",
+      "upstream_blob_sha1": "dd71ea9ba2e6a5df126e333edd44c9368703fe7d",
+      "source": "https://github.com/xingkongliang/skills-manager/blob/28c9f62effb865aeb22849f6d199db50769eb0c8/public/agent-icons/bob.png",
+      "license": "MIT",
+      "license_file": "public/agent-icons/LICENSE.skills-manager"
     },
     {
       "file": "public/agent-icons/claudecode-color.svg",
@@ -24,12 +94,20 @@
       "license_file": "public/agent-icons/LICENSE.lobe-icons"
     },
     {
-      "file": "public/agent-icons/cline.svg",
-      "sha256": "9003d2cdce82b016147b732abb4def60af55c348ba2cea2ba0b69a3c7d159b19",
-      "upstream_blob_sha1": "f754ea9366810c7d25b46778dda92662a1a5822b",
-      "source": "https://github.com/lobehub/lobe-icons/blob/5034719d101444e1e5931831bdc1a858c9111f8a/packages/static-svg/icons/cline.svg",
+      "file": "public/agent-icons/cline.png",
+      "sha256": "85961ca7f140b76247bb17cd33b22f44d1bdd0784e975d5c2ff05e14d6ed73c1",
+      "upstream_blob_sha1": "ea5c78afd5cc7fe12a91ec9e582f3fdfc7356562",
+      "source": "https://github.com/xingkongliang/skills-manager/blob/28c9f62effb865aeb22849f6d199db50769eb0c8/public/agent-icons/cline.png",
       "license": "MIT",
-      "license_file": "public/agent-icons/LICENSE.lobe-icons"
+      "license_file": "public/agent-icons/LICENSE.skills-manager"
+    },
+    {
+      "file": "public/agent-icons/codeartsdoer.png",
+      "sha256": "a15c53dd4b0a36d8e923b7e4cd39abd9981743879916b3afc6abe12c09298fd7",
+      "source": "https://www.huaweicloud.com/favicon.ico",
+      "derived_from": "ICO converted to PNG",
+      "license": "Official product brand asset (nominative identification; not under project license)",
+      "license_file": "public/agent-icons/BRAND-NOTICES.md"
     },
     {
       "file": "public/agent-icons/codebuddy-color.svg",
@@ -40,6 +118,14 @@
       "license_file": "public/agent-icons/LICENSE.lobe-icons"
     },
     {
+      "file": "public/agent-icons/codemaker.png",
+      "sha256": "442a4985a8f44f8fa44acf12594ecbd6ec7c0615def57fd8e0ad1050bd4a0262",
+      "upstream_blob_sha1": "f0939bd7ef4b22aa1b5948ac9061e2deb3907d9f",
+      "source": "https://github.com/codemakerai/codemaker-vscode/blob/46fec81548c55e8739e9525517a9e82b539093c5/img/icon.png",
+      "license": "MIT",
+      "license_file": "public/agent-icons/LICENSE.mit-codemaker.txt"
+    },
+    {
       "file": "public/agent-icons/codex-color.svg",
       "sha256": "4a2f43ce46b5b6e3722c95088f88d26ef91e6a8c2e598e70642a1c54367386e4",
       "upstream_blob_sha1": "c77ccfdd9073d71cfbc3521dd7f31efb2455d916",
@@ -48,10 +134,66 @@
       "license_file": "public/agent-icons/LICENSE.lobe-icons"
     },
     {
+      "file": "public/agent-icons/command_code.svg",
+      "sha256": "ff1ff5ab357d559559554fb4d6ad5e0e8b97b4ff845aa09d2b172590e99ac799",
+      "upstream_blob_sha1": "cf8c6c1ac1cb13128ffd0a9e5c5f954e32e42a52",
+      "source": "https://github.com/xingkongliang/skills-manager/blob/28c9f62effb865aeb22849f6d199db50769eb0c8/public/agent-icons/command_code.svg",
+      "license": "MIT",
+      "license_file": "public/agent-icons/LICENSE.skills-manager"
+    },
+    {
+      "file": "public/agent-icons/continue.png",
+      "sha256": "f05d72ec403511611f6f65d3d8097f208104912794eed325f4386250b01ed34c",
+      "upstream_blob_sha1": "727a568d3cc2e46152d01887ebdcab4b0bc72960",
+      "source": "https://github.com/xingkongliang/skills-manager/blob/28c9f62effb865aeb22849f6d199db50769eb0c8/public/agent-icons/continue.png",
+      "license": "MIT",
+      "license_file": "public/agent-icons/LICENSE.skills-manager"
+    },
+    {
+      "file": "public/agent-icons/cortex.png",
+      "sha256": "ca8f0dd1101c7d13ba5bcc3e5023c3c1b2cc6533d3b15a86e364a06b929af9f1",
+      "upstream_blob_sha1": "8bf88516bfd421885b5928ede8a3b0fc144f3c2b",
+      "source": "https://github.com/xingkongliang/skills-manager/blob/28c9f62effb865aeb22849f6d199db50769eb0c8/public/agent-icons/cortex.png",
+      "license": "MIT",
+      "license_file": "public/agent-icons/LICENSE.skills-manager"
+    },
+    {
+      "file": "public/agent-icons/crush.png",
+      "sha256": "57f142a8d752d791eccc80e891099d253f9508f52f1fa264f8746e27a817bd4d",
+      "upstream_blob_sha1": "20800e4e157572c4e4c1c8fb063648bacc1df886",
+      "source": "https://github.com/xingkongliang/skills-manager/blob/28c9f62effb865aeb22849f6d199db50769eb0c8/public/agent-icons/crush.png",
+      "license": "MIT",
+      "license_file": "public/agent-icons/LICENSE.skills-manager"
+    },
+    {
       "file": "public/agent-icons/cursor.svg",
       "sha256": "0cb51bddf264ae108926fd554c063ef40fc1aac3c5c921ddb39ad184e4e5d0ef",
       "upstream_blob_sha1": "a5b2ee3b1edeea3785e73ed16bd0476109dce6c7",
       "source": "https://github.com/lobehub/lobe-icons/blob/5034719d101444e1e5931831bdc1a858c9111f8a/packages/static-svg/icons/cursor.svg",
+      "license": "MIT",
+      "license_file": "public/agent-icons/LICENSE.lobe-icons"
+    },
+    {
+      "file": "public/agent-icons/deepagents.png",
+      "sha256": "bab10dccb79d02c355d5f75fecbf688e5d1f6c5476bd496c53c25d268d75fcb7",
+      "upstream_blob_sha1": "6b91f31549534b140b7cb53051d5132551571c7c",
+      "source": "https://github.com/xingkongliang/skills-manager/blob/28c9f62effb865aeb22849f6d199db50769eb0c8/public/agent-icons/deepagents.png",
+      "license": "MIT",
+      "license_file": "public/agent-icons/LICENSE.skills-manager"
+    },
+    {
+      "file": "public/agent-icons/deepseek_harness.svg",
+      "sha256": "035b68e57ac4490f6880e25f4e7f534d7b50b249308ccea77af34cc5d9e840c3",
+      "upstream_blob_sha1": "653b77e15709ae8d100f5478d41d08636b4ae0c1",
+      "source": "https://github.com/xingkongliang/skills-manager/blob/28c9f62effb865aeb22849f6d199db50769eb0c8/public/agent-icons/deepseek_harness.svg",
+      "license": "MIT",
+      "license_file": "public/agent-icons/LICENSE.skills-manager"
+    },
+    {
+      "file": "public/agent-icons/devin.svg",
+      "sha256": "8d197b0c31522517ffa896cd4a1ee65719eb73bff9eb9bbf7edf64db6b1a573d",
+      "source": "https://registry.npmjs.org/@lobehub/icons-static-svg/-/icons-static-svg-1.107.0.tgz",
+      "derived_from": "icons/devin.svg",
       "license": "MIT",
       "license_file": "public/agent-icons/LICENSE.lobe-icons"
     },
@@ -64,12 +206,42 @@
       "license_file": "public/agent-icons/LICENSE.lobe-icons"
     },
     {
+      "file": "public/agent-icons/easyclaw.png",
+      "sha256": "6303d82442072900f2915a28772bf629febb9c0cecf67600eed5b46dd37092f0",
+      "source": "https://avatars.githubusercontent.com/u/265656834?v=4",
+      "license": "Official product brand asset (nominative identification; not under project license)",
+      "license_file": "public/agent-icons/BRAND-NOTICES.md"
+    },
+    {
       "file": "public/agent-icons/factory.svg",
       "sha256": "6a502c844029a326e77aff6554210629ee3e735d81ae42d2b98be0eb20c48bf3",
       "upstream_blob_sha1": "86ab9ef9646429fbe96cc80f87132a55262b3931",
       "source": "https://github.com/yetone/magpie/blob/a6f0141f212573c5b53a27ddc5ff7a95aeb37e51/internal/gui/assets/icons/factory.svg",
       "license": "MIT",
       "license_file": "public/agent-icons/LICENSE.magpie"
+    },
+    {
+      "file": "public/agent-icons/firebender.svg",
+      "sha256": "1c46ee9e48dcde0fd3aa8c5040bae0dac9f291a4e57ac93d9b8ad0c21da28eca",
+      "upstream_blob_sha1": "49fc6e8b74108be25734ffdbfe5ddc9d29c772d7",
+      "source": "https://github.com/xingkongliang/skills-manager/blob/28c9f62effb865aeb22849f6d199db50769eb0c8/public/agent-icons/firebender.svg",
+      "license": "MIT",
+      "license_file": "public/agent-icons/LICENSE.skills-manager"
+    },
+    {
+      "file": "public/agent-icons/forge.png",
+      "sha256": "aa05e7fa0d9a9a6f8908e39153a0988f1ac28a78e57e9d8ec3fbbfe6f3eee26b",
+      "source": "https://forgecode.dev/shared/brand/apple-touch-icon.png",
+      "license": "Official product brand asset (nominative identification; not under project license)",
+      "license_file": "public/agent-icons/BRAND-NOTICES.md"
+    },
+    {
+      "file": "public/agent-icons/freebuff.png",
+      "sha256": "b83cda7109139ad8f90e3dce4ab3aa15c187b706cfc54d49bca29f4bab5f3192",
+      "upstream_blob_sha1": "724bc7de8a62cd29c9ba6fc5c5fc6950f6c8107f",
+      "source": "https://github.com/xingkongliang/skills-manager/blob/28c9f62effb865aeb22849f6d199db50769eb0c8/public/agent-icons/freebuff.png",
+      "license": "MIT",
+      "license_file": "public/agent-icons/LICENSE.skills-manager"
     },
     {
       "file": "public/agent-icons/geminicli-color.svg",
@@ -86,6 +258,14 @@
       "source": "https://github.com/lobehub/lobe-icons/blob/5034719d101444e1e5931831bdc1a858c9111f8a/packages/static-svg/icons/githubcopilot.svg",
       "license": "MIT",
       "license_file": "public/agent-icons/LICENSE.lobe-icons"
+    },
+    {
+      "file": "public/agent-icons/gitlab_duo.svg",
+      "sha256": "6096ed965740cf38c17e26ae65d5ed105958957cdb08d8d8d83ff3a7c90fc06a",
+      "upstream_blob_sha1": "3ecf6db44406aabd4cac1901872502efb3721460",
+      "source": "https://github.com/xingkongliang/skills-manager/blob/28c9f62effb865aeb22849f6d199db50769eb0c8/public/agent-icons/gitlab_duo.svg",
+      "license": "MIT",
+      "license_file": "public/agent-icons/LICENSE.skills-manager"
     },
     {
       "file": "public/agent-icons/goose.svg",
@@ -112,12 +292,51 @@
       "license_file": "public/agent-icons/LICENSE.magpie"
     },
     {
+      "file": "public/agent-icons/iflow.png",
+      "sha256": "c5e787c16eeb95e738fd770f5d1b3089fb4b72c949021bbd9e417a9dcf56682d",
+      "upstream_blob_sha1": "0e3fa943df3e33672f9c8d901c4faf77a223cdc1",
+      "source": "https://github.com/xingkongliang/skills-manager/blob/28c9f62effb865aeb22849f6d199db50769eb0c8/public/agent-icons/iflow.png",
+      "license": "MIT",
+      "license_file": "public/agent-icons/LICENSE.skills-manager"
+    },
+    {
+      "file": "public/agent-icons/inference-sh.svg",
+      "sha256": "6b2826cf7b4544b462bcebc24179800a436e66e5cbf96f71a8a6a4c58afac457",
+      "source": "https://cloud.inference.sh/web/assets/logo.svg",
+      "license": "Official product brand asset (nominative identification; not under project license)",
+      "license_file": "public/agent-icons/BRAND-NOTICES.md"
+    },
+    {
+      "file": "public/agent-icons/jazz.svg",
+      "sha256": "a111a33924ca630dd6dc8534d536a8dd7e52010aeb21533362aa2c1e31f2481e",
+      "upstream_blob_sha1": "daa573d577d75341960a757ce2cb7b02750cb7d4",
+      "source": "https://github.com/lvndry/jazz/blob/54eacecb1a4ccbb182bda869b2bfcdb214291de7/.github/assets/jazz-icon.svg",
+      "license": "MIT",
+      "license_file": "public/agent-icons/LICENSE.mit-lvndry.txt"
+    },
+    {
+      "file": "public/agent-icons/junie.png",
+      "sha256": "440a948dafcb811f6b29c1ffb38b07d15b635444f4736c5cd2b337afea5abe76",
+      "upstream_blob_sha1": "237ac0c2004bba7ea4e3a2834bfba0dcdf1ef7fa",
+      "source": "https://github.com/xingkongliang/skills-manager/blob/28c9f62effb865aeb22849f6d199db50769eb0c8/public/agent-icons/junie.png",
+      "license": "MIT",
+      "license_file": "public/agent-icons/LICENSE.skills-manager"
+    },
+    {
       "file": "public/agent-icons/kilocode.svg",
       "sha256": "a2aef0e0bb992ebe768bfb8c3a3ab6ff2c2638448b09dd88db27877de1c07a22",
       "upstream_blob_sha1": "ff0526264aec522aa3a0085ff125bdd2d44c5184",
       "source": "https://github.com/lobehub/lobe-icons/blob/5034719d101444e1e5931831bdc1a858c9111f8a/packages/static-svg/icons/kilocode.svg",
       "license": "MIT",
       "license_file": "public/agent-icons/LICENSE.lobe-icons"
+    },
+    {
+      "file": "public/agent-icons/kimchi.svg",
+      "sha256": "8f8d6356e202271a73d356b24a075a6c5f0617d2ab48c03eac1974daf9b3036c",
+      "upstream_blob_sha1": "05628666ea0d9a3f24337d4a76328268792ef507",
+      "source": "https://github.com/getkimchi/kimchi/blob/6d927e96fa11229835cc4516e70b774867227577/.github/assets/kimchi-logo.svg",
+      "license": "Apache-2.0",
+      "license_file": "public/agent-icons/LICENSE.apache-2.0.txt"
     },
     {
       "file": "public/agent-icons/kimi.svg",
@@ -136,6 +355,76 @@
       "license_file": "public/agent-icons/LICENSE.lobe-icons"
     },
     {
+      "file": "public/agent-icons/kode.png",
+      "sha256": "b5a778e4d8ef139fd9aef2158b1f09d5217e160226f72612a42645a3724376dd",
+      "upstream_blob_sha1": "361b3252f1bac8b02076446dbefee9c4f33b8ab2",
+      "source": "https://github.com/xingkongliang/skills-manager/blob/28c9f62effb865aeb22849f6d199db50769eb0c8/public/agent-icons/kode.png",
+      "license": "MIT",
+      "license_file": "public/agent-icons/LICENSE.skills-manager"
+    },
+    {
+      "file": "public/agent-icons/lingxi.png",
+      "sha256": "6fa60f1081e22914e2befbdc4f01b6d174b7bba685bb212e585b183a41abb86f",
+      "source": "https://lingxi.wps.cn/official/_astro/lingxi-logo.DtB_ReFy.png",
+      "license": "Official product brand asset (nominative identification; not under project license)",
+      "license_file": "public/agent-icons/BRAND-NOTICES.md"
+    },
+    {
+      "file": "public/agent-icons/mcpjam.png",
+      "sha256": "6893c3a88c46b37e66a732df825aac0e9123d4875bb7af35768ed65082f53b51",
+      "upstream_blob_sha1": "82a84b6cc5f40e89aec57f1d5e53148c8a859e17",
+      "source": "https://github.com/xingkongliang/skills-manager/blob/28c9f62effb865aeb22849f6d199db50769eb0c8/public/agent-icons/mcpjam.png",
+      "license": "MIT",
+      "license_file": "public/agent-icons/LICENSE.skills-manager"
+    },
+    {
+      "file": "public/agent-icons/meituan-catpaw.png",
+      "sha256": "56e9cd216dd197d7bc960e4d290627ddf26909002cf6e6f3b5d4ad5b39eaee55",
+      "source": "https://s3plus.meituan.net/catpaw-external-resources/login/logo.png",
+      "license": "Official product brand asset (nominative identification; not under project license)",
+      "license_file": "public/agent-icons/BRAND-NOTICES.md"
+    },
+    {
+      "file": "public/agent-icons/minimax_code.png",
+      "sha256": "5e4d78a3182b6684ac0938a172e7478e6f9e15d6d46dc8dd005917032a04b197",
+      "upstream_blob_sha1": "fe2f196d3f7363f31175deeaaa5b3e0684832830",
+      "source": "https://github.com/xingkongliang/skills-manager/blob/28c9f62effb865aeb22849f6d199db50769eb0c8/public/agent-icons/minimax_code.png",
+      "license": "MIT",
+      "license_file": "public/agent-icons/LICENSE.skills-manager"
+    },
+    {
+      "file": "public/agent-icons/mistral_vibe.svg",
+      "sha256": "6a9d0bc45bd4bf4ce7bf7b4772d9c437267a2b1ca84b18b2810f91e9db85ccb2",
+      "upstream_blob_sha1": "7be7b391f31cce82d4cdecc248921ed9a6a66562",
+      "source": "https://github.com/xingkongliang/skills-manager/blob/28c9f62effb865aeb22849f6d199db50769eb0c8/public/agent-icons/mistral_vibe.svg",
+      "license": "MIT",
+      "license_file": "public/agent-icons/LICENSE.skills-manager"
+    },
+    {
+      "file": "public/agent-icons/mux.png",
+      "sha256": "0f65fe231a47e45692d3b4fd0358be853c0dd5bf4f381d34ca00ed39be117101",
+      "upstream_blob_sha1": "ecd77d20dc8b52be34e3778707d41eb79a9f10fa",
+      "source": "https://github.com/xingkongliang/skills-manager/blob/28c9f62effb865aeb22849f6d199db50769eb0c8/public/agent-icons/mux.png",
+      "license": "MIT",
+      "license_file": "public/agent-icons/LICENSE.skills-manager"
+    },
+    {
+      "file": "public/agent-icons/neovate.png",
+      "sha256": "e502dcebfbab15775e8ba939b7331766973a0d0454ef84921865e403b140427d",
+      "upstream_blob_sha1": "d6319c0461c181b856a4a5c3341a141d14615097",
+      "source": "https://github.com/xingkongliang/skills-manager/blob/28c9f62effb865aeb22849f6d199db50769eb0c8/public/agent-icons/neovate.png",
+      "license": "MIT",
+      "license_file": "public/agent-icons/LICENSE.skills-manager"
+    },
+    {
+      "file": "public/agent-icons/oh_my_pi.svg",
+      "sha256": "9419975a0c24961341221c4cec18703db26a989fa037768f92cda74e3769fe05",
+      "upstream_blob_sha1": "553490c5e92b9c44f39b5d7b94fb3df1c58c2c1f",
+      "source": "https://github.com/xingkongliang/skills-manager/blob/28c9f62effb865aeb22849f6d199db50769eb0c8/public/agent-icons/oh_my_pi.svg",
+      "license": "MIT",
+      "license_file": "public/agent-icons/LICENSE.skills-manager"
+    },
+    {
       "file": "public/agent-icons/openclaw.svg",
       "sha256": "d66797894d1151ca8c8cc00ab2251a73310affa0f72bbeaca68d45d8dd751c92",
       "upstream_blob_sha1": "3c1241b553ca836ecf058d379608da42589e014d",
@@ -150,6 +439,45 @@
       "source": "https://github.com/lobehub/lobe-icons/blob/5034719d101444e1e5931831bdc1a858c9111f8a/packages/static-svg/icons/opencode.svg",
       "license": "MIT",
       "license_file": "public/agent-icons/LICENSE.lobe-icons"
+    },
+    {
+      "file": "public/agent-icons/openhands.png",
+      "sha256": "9dd1f1a4b415591866778b68149875555c6a3ce13f12ddcc452ebf3afbcbcc77",
+      "upstream_blob_sha1": "a44a8f94c89a3cf324645c9ef07620d655dfe903",
+      "source": "https://github.com/xingkongliang/skills-manager/blob/28c9f62effb865aeb22849f6d199db50769eb0c8/public/agent-icons/openhands.png",
+      "license": "MIT",
+      "license_file": "public/agent-icons/LICENSE.skills-manager"
+    },
+    {
+      "file": "public/agent-icons/pi.svg",
+      "sha256": "a5624bc3b8cac94de75f6f13701eca2ad3ef67bbeba286c4af3f398806f0858a",
+      "upstream_blob_sha1": "c28d6242332dcb8dce3802cbc8cc8334ec69e245",
+      "source": "https://github.com/xingkongliang/skills-manager/blob/28c9f62effb865aeb22849f6d199db50769eb0c8/public/agent-icons/pi.svg",
+      "license": "MIT",
+      "license_file": "public/agent-icons/LICENSE.skills-manager"
+    },
+    {
+      "file": "public/agent-icons/pochi.png",
+      "sha256": "87d2930b39b6f40b3a5cdba188a5b99ea68e5d82d9c4ccaacadd6c2a524cd874",
+      "upstream_blob_sha1": "7b9de73324c317457c604dab9593e438403b7855",
+      "source": "https://github.com/xingkongliang/skills-manager/blob/28c9f62effb865aeb22849f6d199db50769eb0c8/public/agent-icons/pochi.png",
+      "license": "MIT",
+      "license_file": "public/agent-icons/LICENSE.skills-manager"
+    },
+    {
+      "file": "public/agent-icons/posit.png",
+      "sha256": "2b464eb07c35a0d2d7815bc8285bf01b0962b8ec17622c5f7bb3aa25c73a5d51",
+      "source": "https://posit.co/themes/custom/kinetic/favicon.ico",
+      "derived_from": "ICO converted to PNG",
+      "license": "Official product brand asset (nominative identification; not under project license)",
+      "license_file": "public/agent-icons/BRAND-NOTICES.md"
+    },
+    {
+      "file": "public/agent-icons/qclaw.png",
+      "sha256": "9b46f2ba7fc677f75c2cc722b6de9c804cfd97590ed8ead1a2129f081607ef05",
+      "source": "https://avatars.githubusercontent.com/u/120399745?v=4",
+      "license": "Official product brand asset (nominative identification; not under project license)",
+      "license_file": "public/agent-icons/BRAND-NOTICES.md"
     },
     {
       "file": "public/agent-icons/qoder.svg",
@@ -168,6 +496,14 @@
       "license_file": "public/agent-icons/LICENSE.magpie"
     },
     {
+      "file": "public/agent-icons/replit.png",
+      "sha256": "40ce361b90a27ccd6d7e392142825f7dcf9e7e479181e1f835e43c02db9e3dd4",
+      "upstream_blob_sha1": "03f651f157a62ed559e81cdf77c664183f4bbdba",
+      "source": "https://github.com/xingkongliang/skills-manager/blob/28c9f62effb865aeb22849f6d199db50769eb0c8/public/agent-icons/replit.png",
+      "license": "MIT",
+      "license_file": "public/agent-icons/LICENSE.skills-manager"
+    },
+    {
       "file": "public/agent-icons/roocode.svg",
       "sha256": "34904d40bfd976b5c1c7495d2fdfdca1c137cb416bff2000184e0ee27bfb5161",
       "upstream_blob_sha1": "1f4235faa20fd23575f3e03591156038529e1921",
@@ -176,12 +512,36 @@
       "license_file": "public/agent-icons/LICENSE.lobe-icons"
     },
     {
-      "file": "public/agent-icons/trae.svg",
-      "sha256": "59ef6255dfce52d4b1e77aff4e1b4ee3cda71cda735b4fb45575e9874a1c11f6",
-      "upstream_blob_sha1": "8f42e96f15815f28f881ff3e40f07db403365dd4",
-      "source": "https://github.com/lobehub/lobe-icons/blob/5034719d101444e1e5931831bdc1a858c9111f8a/packages/static-svg/icons/trae.svg",
+      "file": "public/agent-icons/rovo.svg",
+      "sha256": "81a157dbf26e2231c9795b0e58421a670ad145adc41f299819108e8a453a046e",
+      "source": "https://registry.npmjs.org/@atlaskit/logo/-/logo-23.4.1.tgz",
+      "derived_from": "dist/esm/artifacts/logo-components/rovo/icon.js (SVG extracted)",
+      "license": "Apache-2.0",
+      "license_file": "public/agent-icons/LICENSE.atlaskit-logo.txt"
+    },
+    {
+      "file": "public/agent-icons/tabnine.svg",
+      "sha256": "de9896745afd2d7300bf6fb452c75deba4b400acee1076e5ff6512406c95bf80",
+      "source": "https://registry.npmjs.org/@tabler/icons/-/icons-3.62.0.tgz",
+      "derived_from": "package/icons/outline/brand-tabnine.svg",
+      "license": "MIT",
+      "license_file": "public/agent-icons/LICENSE.mit-tabler-icons.txt"
+    },
+    {
+      "file": "public/agent-icons/trae-color.svg",
+      "sha256": "e7aca314ce71b8fa0a7aece005d585772bac24266fc6688cf398e622d4acaf02",
+      "upstream_blob_sha1": "08b3ba0237f06775bb7ec1a29efebd69c6eeedf9",
+      "source": "https://github.com/lobehub/lobe-icons/blob/5034719d101444e1e5931831bdc1a858c9111f8a/packages/static-svg/icons/trae-color.svg",
       "license": "MIT",
       "license_file": "public/agent-icons/LICENSE.lobe-icons"
+    },
+    {
+      "file": "public/agent-icons/warp.svg",
+      "sha256": "6f4042d847772bd3d0662fe183620fb2896bd44b7e75f5fdbd677d7ac19f6289",
+      "upstream_blob_sha1": "423fa24d0dae0b09b43acdb29e7e5ecb01a8c6df",
+      "source": "https://github.com/xingkongliang/skills-manager/blob/28c9f62effb865aeb22849f6d199db50769eb0c8/public/agent-icons/warp.svg",
+      "license": "MIT",
+      "license_file": "public/agent-icons/LICENSE.skills-manager"
     },
     {
       "file": "public/agent-icons/windsurf.svg",
@@ -206,6 +566,14 @@
       "source": "https://github.com/yetone/magpie/blob/a6f0141f212573c5b53a27ddc5ff7a95aeb37e51/internal/gui/assets/icons/zcode.png",
       "license": "MIT",
       "license_file": "public/agent-icons/LICENSE.magpie"
+    },
+    {
+      "file": "public/agent-icons/zencoder.png",
+      "sha256": "2d2bb6bab857263c69cc845f1f38d1abaff90154960e2f13d057c6c2817a408c",
+      "upstream_blob_sha1": "a317201270e6c818ed3e23bf0df4baa51d54d919",
+      "source": "https://github.com/xingkongliang/skills-manager/blob/28c9f62effb865aeb22849f6d199db50769eb0c8/public/agent-icons/zencoder.png",
+      "license": "MIT",
+      "license_file": "public/agent-icons/LICENSE.skills-manager"
     }
   ],
   "project_assets": {

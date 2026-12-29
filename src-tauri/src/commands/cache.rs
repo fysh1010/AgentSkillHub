@@ -10,6 +10,11 @@ pub(crate) type MtimeCache<V> = Mutex<HashMap<PathBuf, (u64, V)>>;
 /// 条目上限；仅淘汰一项，避免触达上限时清空所有缓存。
 const MAX_ENTRIES: usize = 256;
 
+/// 只读查询；指纹仍需调用方重新核对。
+pub(crate) fn peek<V: Clone>(cache: &MtimeCache<V>, key: &std::path::Path) -> Option<(u64, V)> {
+    cache.lock().ok()?.get(key).cloned()
+}
+
 /// 命中返回缓存值；否则用 `compute` 算一次并写入。
 /// `fingerprint` 由调用方提供（文件 mtime 或目录内容指纹），同一 key 下变了即失效。
 pub(crate) fn cached<V: Clone, F: FnOnce() -> V>(

@@ -22,7 +22,7 @@
         "minHeight": 720,
         "resizable": true,
         "center": true,
-        "additionalBrowserArgs": "--disable-background-networking --disable-component-update --disable-extensions --disable-sync --disable-background-timer-throttling --disable-renderer-backgrounding --disk-cache-size=16777216"
+        "additionalBrowserArgs": "--disable-background-networking --disable-component-update --disable-extensions --disable-sync --disable-background-timer-throttling --disable-renderer-backgrounding --disk-cache-size=16777216 --disable-gpu --enable-low-end-device-mode --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,CalculateNativeWinOcclusion,BackForwardCache,Translate --js-flags=--max-old-space-size=128"
       }
     ],
     "security": {
@@ -55,7 +55,15 @@
       "../public/agent-icons/LICENSE.lobe-icons": "licenses/LICENSE.lobe-icons",
       "../public/agent-icons/LICENSE.magpie": "licenses/LICENSE.magpie",
       "../docs/ASSET_SOURCES.json": "licenses/ASSET_SOURCES.json",
-      "../docs/DEPENDENCIES.json": "licenses/DEPENDENCIES.json"
+      "../docs/DEPENDENCIES.json": "licenses/DEPENDENCIES.json",
+      "../public/agent-icons/LICENSE.atlaskit-logo.txt": "licenses/LICENSE.atlaskit-logo.txt",
+      "../public/agent-icons/LICENSE.apache-2.0.txt": "licenses/LICENSE.apache-2.0.txt",
+      "../public/agent-icons/LICENSE.agpl-3.0.txt": "licenses/LICENSE.agpl-3.0.txt",
+      "../public/agent-icons/LICENSE.mit-codemaker.txt": "licenses/LICENSE.mit-codemaker.txt",
+      "../public/agent-icons/LICENSE.mit-lvndry.txt": "licenses/LICENSE.mit-lvndry.txt",
+      "../public/agent-icons/LICENSE.mit-tabler-icons.txt": "licenses/LICENSE.mit-tabler-icons.txt",
+      "../public/agent-icons/LICENSE.skills-manager": "licenses/LICENSE.skills-manager",
+      "../public/agent-icons/BRAND-NOTICES.md": "licenses/BRAND-NOTICES.md"
     },
     "linux": {
       "deb": {

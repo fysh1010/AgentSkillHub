@@ -123,7 +123,7 @@ onUnmounted(() => {
               <p v-if="securityError" class="detail-error" role="alert">安全扫描未完成：{{ securityError }} <button class="btn" type="button" @click="load(skill.key)">重试</button></p>
               <details v-if="security?.findings.length" class="detail-risks"><summary>内容扫描命中 {{ security.findings.length }} 项 · {{ security.level === 'high' ? '高风险' : security.level === 'medium' ? '中风险' : '低风险' }}</summary><ul><li v-for="(finding, index) in security.findings" :key="`${finding.file}:${finding.line}:${index}`"><code>{{ finding.file }}{{ finding.line ? `:${finding.line}` : '' }}</code> · {{ finding.category }} · {{ finding.pattern }}</li></ul></details>
               <p v-else-if="security" class="scan-summary">已扫描 {{ security.scanned_files }} 个文件，未发现内容扫描命中。</p>
-              <article v-if="detail.content" class="skill-detail-content" v-html="content"></article>
+              <article v-if="detail.content" class="skill-detail-content md-view" v-html="content"></article>
               <p v-else class="detail-message">SKILL.md 正文为空。</p>
               <details class="skill-detail-files"><summary>文件清单（{{ detail.files.length }}）</summary><div v-for="file in detail.files" :key="file.name" class="detail-file" :class="{ risky: file.risky }"><span>{{ file.name }}{{ file.is_dir ? '/' : '' }}</span><small>{{ file.is_dir ? '目录' : formatBytes(file.size_bytes) }}</small></div></details>
             </template>
@@ -136,7 +136,7 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
-.skill-detail-mask { position: fixed; inset: 0; z-index: 80; display: flex; justify-content: flex-end; background: rgba(15, 23, 42, .25); }
+.skill-detail-mask { position: fixed; inset: var(--titlebar-height) 0 0 0; z-index: 80; display: flex; justify-content: flex-end; background: rgba(15, 23, 42, .25); }
 .skill-detail-drawer { display: flex; flex-direction: column; width: min(900px, 90vw); height: 100%; min-width: 0; background: var(--panel-solid); color: var(--text); border-left: 1px solid var(--border); box-shadow: var(--shadow-drawer); outline: none; }
 .skill-detail-head { display: flex; align-items: flex-start; justify-content: space-between; flex-shrink: 0; gap: 14px; padding: 20px 24px 16px; border-bottom: 1px solid var(--border); }
 .skill-detail-head > div { min-width: 0; flex: 1; }
@@ -155,19 +155,7 @@ onUnmounted(() => {
 .detail-risks h3 { margin: 0; font-size: 12px; }
 .detail-risks ul { margin: 7px 0 0; padding-left: 18px; }
 .detail-risks summary, .skill-detail-files summary { cursor: pointer; }
-.skill-detail-content { font-size: 13px; line-height: 1.8; overflow-wrap: anywhere; }
-.skill-detail-content :deep(h1) { margin: 18px 0 12px; font-size: 22px; line-height: 1.45; }
-.skill-detail-content :deep(h2) { margin: 18px 0 10px; font-size: 18px; line-height: 1.5; }
-.skill-detail-content :deep(h3), .skill-detail-content :deep(h4) { margin: 16px 0 8px; font-size: 15px; }
-.skill-detail-content :deep(p), .skill-detail-content :deep(ul), .skill-detail-content :deep(ol) { margin: 10px 0; }
-.skill-detail-content :deep(ul), .skill-detail-content :deep(ol) { padding-left: 22px; }
-.skill-detail-content :deep(a) { color: var(--accent); }
-.skill-detail-content :deep(pre) { max-width: 100%; overflow: auto; padding: 12px; border-radius: 6px; background: var(--bg-soft); font: 11.5px/1.7 Consolas, monospace; }
-.skill-detail-content :deep(code) { font-family: Consolas, monospace; }
-.skill-detail-content :deep(blockquote) { margin: 12px 0; padding-left: 12px; border-left: 3px solid var(--border); color: var(--muted); }
-.skill-detail-content :deep(table) { display: block; max-width: 100%; overflow: auto; border-collapse: collapse; }
-.skill-detail-content :deep(th), .skill-detail-content :deep(td) { padding: 6px 10px; border: 1px solid var(--border); text-align: left; }
-.skill-detail-content :deep(hr) { margin: 16px 0; border: 0; border-top: 1px solid var(--border); }
+.skill-detail-content { margin-top: 4px; }
 .skill-detail-files { margin-top: 22px; padding-top: 14px; border-top: 1px solid var(--border); font-size: 12px; }
 .skill-detail-files summary { margin-bottom: 10px; color: var(--muted); }
 .detail-file { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 6px 0; border-bottom: 1px solid var(--border-soft); }

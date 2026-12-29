@@ -4,11 +4,14 @@ import {
   assignSkills,
   hasExternalSkill,
   isAssigned,
+  isEnabled,
+  removePlannedChanges,
   store,
 } from "../store";
 import { applySkillAssignments } from "../api/tauri";
 import { bulkAssignDialog, closeBulkAssign } from "../composables/useSkillAssignments";
 import { useEsc } from "../composables/useEsc";
+import { readStoredJson, writeStoredJson } from "../utils/storage";
 import AgentIcon from "./AgentIcon.vue";
 import type { DeployResult, SkillAssignment } from "../types";
 
@@ -23,14 +26,19 @@ let timer: number | undefined;
 
 const agents = computed(() => store.agents);
 const keys = computed(() => bulkAssignDialog.skillKeys);
+const agentFilter = ref<"all" | "assigned" | "unassigned">("all");
+/** 每个目标 Agent 对本次所选技能的已分配统计，用于「已分配 / 未分配」筛选与标签。 */
+const agentStates = computed(() => agents.value.map(a => {
+  const total = keys.value.length;
+  const assigned = keys.value.filter(key => isEnabled(a.agent.id, key)).length;
+  const state: "all" | "partial" | "none" = total > 0 && assigned === total ? "all" : assigned > 0 ? "partial" : "none";
+  return { agent: a, assigned, total, state };
+}));
+const visibleAgents = computed(() => agentStates.value.filter(item => agentFilter.value === "all" ? true : agentFilter.value === "assigned" ? item.assigned > 0 : item.assigned === 0));
 
 function rememberTarget() {
-  try {
-    const saved = JSON.parse(localStorage.getItem("ash.assignAgents") || "[]") as string[];
-    return saved.filter((id) => agents.value.some((a) => a.agent.id === id));
-  } catch {
-    return [];
-  }
+  const saved = readStoredJson<string[]>("ash.assignAgents", []);
+  return Array.isArray(saved) ? saved.filter((id) => agents.value.some((a) => a.agent.id === id)) : [];
 }
 
 watch(
@@ -40,14 +48,17 @@ watch(
     selected.value = rememberTarget();
     action.value = "all";
     mode.value = "";
+    agentFilter.value = "all";
     preview.value = undefined;
     error.value = "";
   }
 );
 
 useEsc(() => {
-  if (!store.assigning) closeBulkAssign();
-});
+  if (store.assigning) return false;
+  closeBulkAssign();
+  return true;
+}, { active: () => bulkAssignDialog.open });
 
 const skipped = computed(() => {
   let count = 0;
@@ -104,7 +115,7 @@ watch(
 );
 
 function selectAll() {
-  selected.value = agents.value.map((a) => a.agent.id);
+  selected.value = visibleAgents.value.map((item) => item.agent.agent.id);
 }
 
 function clearAll() {
@@ -122,9 +133,8 @@ async function apply() {
   const pending = changes.value;
   const ok = await assignSkills(pending);
   if (ok) {
-    try {
-      localStorage.setItem("ash.assignAgents", JSON.stringify(selected.value));
-    } catch { /* 记住目标失败不影响本次分配。 */ }
+    removePlannedChanges(pending);
+    writeStoredJson("ash.assignAgents", selected.value);
     closeBulkAssign();
   }
 }
@@ -143,23 +153,31 @@ async function apply() {
         <div class="assign-section">
           <div class="assign-section-head">
             <span>目标 Agent <b>{{ selected.length }}</b> / {{ agents.length }}</span>
-            <div class="assign-links"><button type="button" @click="selectAll">全选</button><button type="button" @click="clearAll">清空</button></div>
+            <div class="assign-head-actions">
+              <select v-model="agentFilter" class="assign-filter" aria-label="按分配状态筛选 Agent" :disabled="!agents.length">
+                <option value="all">全部状态</option>
+                <option value="assigned">已分配</option>
+                <option value="unassigned">未分配</option>
+              </select>
+              <div class="assign-links"><button type="button" :disabled="!visibleAgents.length" title="全选当前筛选结果中的 Agent" @click="selectAll">全选</button><button type="button" @click="clearAll">清空</button></div>
+            </div>
           </div>
-          <div v-if="agents.length" class="assign-agents">
+          <div v-if="visibleAgents.length" class="assign-agents">
             <button
-              v-for="agent in agents"
-              :key="agent.agent.id"
+              v-for="item in visibleAgents"
+              :key="item.agent.agent.id"
               type="button"
               class="assign-agent"
-              :class="{ on: selected.includes(agent.agent.id) }"
-              :aria-pressed="selected.includes(agent.agent.id)"
-              @click="toggleAgent(agent.agent.id)"
+              :class="{ on: selected.includes(item.agent.agent.id) }"
+              :aria-pressed="selected.includes(item.agent.agent.id)"
+              @click="toggleAgent(item.agent.agent.id)"
             >
-              <AgentIcon :id="agent.agent.id" :name="agent.agent.name" :size="16" />
-              <span>{{ agent.agent.name }}</span>
+              <AgentIcon :id="item.agent.agent.id" :name="item.agent.agent.name" :size="16" />
+              <span>{{ item.agent.agent.name }}</span>
+              <span class="agent-state" :class="item.state">{{ item.state === "all" ? "已分配" : item.state === "partial" ? `部分 ${item.assigned}/${item.total}` : "未分配" }}</span>
             </button>
           </div>
-          <p v-else class="empty" style="padding:14px">还没有已开启的 Agent，请先到 设置 → Agents 允许配置本机工具。</p>
+          <p v-else class="empty" style="padding:14px">{{ agents.length ? "没有符合筛选条件的 Agent，试试切换状态。" : "还没有已开启的 Agent，请先到 设置 → Agents 允许配置本机工具。" }}</p>
         </div>
 
         <div class="assign-section">
@@ -207,12 +225,20 @@ async function apply() {
 .assign-section-head small { color: var(--faint); font-size: 10.5px; font-weight: 400; }
 .assign-links { display: flex; gap: 12px; }
 .assign-links button { padding: 0; border: 0; background: none; color: var(--muted); font: inherit; font-size: 11px; cursor: pointer; }
-.assign-links button:hover { color: var(--accent); }
+.assign-links button:hover:not(:disabled) { color: var(--accent); }
+.assign-links button:disabled { opacity: .4; cursor: default; }
+.assign-head-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+.assign-filter { height: 27px; padding: 0 22px 0 7px; border: 1px solid var(--border); border-radius: 6px; background-color: var(--bg-soft); color: var(--text); font: inherit; font-size: 11px; cursor: pointer; }
+.assign-filter:focus { outline: 0; border-color: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 12%, transparent); }
 .assign-agents { display: flex; flex-wrap: wrap; gap: 6px; }
 .assign-agent { display: inline-flex; align-items: center; gap: 6px; padding: 5px 9px 5px 6px; border: 1px solid var(--border-soft); border-radius: 8px; background: var(--panel-2); color: var(--muted); font: inherit; font-size: 11.5px; cursor: pointer; }
 .assign-agent :deep(.agent-icon) { opacity: 0.5; filter: grayscale(1); }
 .assign-agent.on { background: var(--green-soft); border-color: color-mix(in srgb, var(--green) 36%, var(--border)); color: var(--text); }
 .assign-agent.on :deep(.agent-icon) { opacity: 1; filter: none; }
+.agent-state { padding: 1px 5px; border-radius: 4px; font-size: 9.5px; line-height: 1.5; white-space: nowrap; }
+.agent-state.all { background: rgba(34,197,94,.12); color: #15803d; }
+.agent-state.partial { background: rgba(245,158,11,.14); color: #b45309; }
+.agent-state.none { background: var(--bg-soft); border: 1px solid var(--border-soft); color: var(--muted); }
 .assign-actions { display: inline-flex; gap: 3px; padding: 3px; border: 1px solid var(--border-soft); border-radius: 9px; background: var(--bg-soft); }
 .assign-actions button { padding: 5px 12px; border: 1px solid transparent; border-radius: 7px; background: none; color: var(--muted); font: inherit; font-size: 11.5px; cursor: pointer; }
 .assign-actions button.active { background: var(--panel); border-color: var(--border); color: var(--text); font-weight: 600; box-shadow: var(--shadow-sm); }

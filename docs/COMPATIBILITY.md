@@ -20,7 +20,7 @@ Windows 以本机原生测试和 CI 为证据。macOS/Linux 由对应系统 CI �
 
 ## MCP
 
-配置适配按目标 schema 区分 JSON、JSONC、TOML、`mcpServers`、`servers`、`mcp_servers` 等结构，不能把一个客户端的格式直接套给另一个。未核实的产品应显示指南或允许手动配置，不凭目录存在就写入。
+配置适配按目标 schema 区分 JSON、JSONC、TOML、YAML 与 `mcpServers`、`servers`、`mcp_servers` 等结构，不能把一个客户端的格式直接套给另一个。DeepSeek Harness 使用 profile 的 `cordis.patch.yml`（`@deepseek-ai/dsh-mcp-client` 插件实例，支持 stdio / streamable-http）；豆包 Doubao 等仅提供应用内连接器的工具只显示指南，不凭目录存在就写入。未核实的产品显示指南或允许手动配置。
 
 握手成功、工具清单成功、目标 Agent 读取成功是不同层次。远端来源和协议支持会变化，报告问题时注明版本、系统、Agent 和脱敏配置。
 

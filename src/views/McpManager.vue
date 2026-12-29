@@ -95,11 +95,19 @@ function instanceFor(e:Entry,t:McpTarget){
 }
 function enabledOn(e:Entry,t:McpTarget){const i=instanceFor(e,t);return !!i&&!paused(i)&&!disabled(i.server);}
 function canAssign(t:McpTarget){return t.writable&&!!t.binding&&!t.app_managed;}
+function mcpPath(t:McpTarget){return t.binding?.path||t.guide_path||'由原工具设置管理';}
+function targetNotice(t:McpTarget){
+ if(t.blocked_reason)return t.blocked_reason;
+ if(t.app_managed)return t.guide?.notes||'此工具目前只能在原应用内配置 MCP，本工具仅提供配置说明。';
+ if(!t.installed)return '尚未确认安装此工具。';
+ if(!t.binding)return '该工具尚无已验证的 MCP 配置文件位置，可在「Agents → 本机工具」中确认或手动绑定。';
+ return '请先在「Agents → 本机工具」中允许管理此工具。';
+}
 function conflicting(e:Entry,t:McpTarget){return userSources.value.some(s=>s.agent_id===t.agent_id&&s.servers.some(server=>server.name===e.server.name&&!same(server,e.server)));}
 function assignmentBlocked(e:Entry,t:McpTarget){
  if(hosted(e.server))return '此服务的授权由原应用管理';
  if(!e.library&&e.instances.length&&!instanceFor(e,t))return '此服务来自其他 Agent 的原配置；另存到服务库后才能分配';
- if(!canAssign(t))return t.blocked_reason||(!t.installed?'尚未确认安装':!t.binding?'请先绑定适配的配置文件':'请在「Agents → 本机工具」中开启「允许配置」');
+  if(!canAssign(t))return t.blocked_reason||(t.app_managed?'此工具仅支持在原应用内配置 MCP':!t.installed?'尚未确认安装':!t.binding?'请先绑定适配的配置文件':'请在「Agents → 本机工具」中开启「允许配置」');
  if(disabled(e.server)&&!instanceFor(e,t))return '源定义已禁用，请先启用源 Agent 或编辑服务定义';
  if(conflicting(e,t)&&!(e.library&&t.managed.includes(e.server.name)))return '存在同名的不同配置，请选择对应 Agent 后确认';
  const saved=data.value.servers.find(s=>s.name===e.server.name);
@@ -332,7 +340,7 @@ watch(()=>store.revision,()=>{if(!busy.value&&!editorOpen.value&&!assignEntry.va
   </div>
   <p v-if="refreshing&&!data.targets.length" class="embedded-hint" role="status">正在读取 MCP 配置…</p>
   <template v-if="target">
-   <p v-if="!canAssign(target)" class="workspace-error" role="status">{{target.blocked_reason||'此 Agent 尚未开启 MCP 配置管理，请先在本机工具中确认配置位置。'}}</p>
+   <p v-if="!canAssign(target)" class="workspace-error" :class="{ 'guide-note': target.app_managed }" role="status">{{targetNotice(target)}}</p>
    <div v-for="s in sourceErrors.filter(s=>s.agent_id===agentId)" :key="s.id" class="workspace-error" role="alert">{{s.error}} · {{s.path}}</div>
    <section v-if="embeddedFilter!=='library'" class="embedded-section">
     <div class="embedded-section-head"><h3>已配置服务 <span>{{toolInstances.length}}</span></h3><button v-if="target.can_restore" class="text-action" :disabled="busy||!target.writable" @click="restoreTarget=target">恢复上次修改</button></div>
@@ -384,8 +392,8 @@ watch(()=>store.revision,()=>{if(!busy.value&&!editorOpen.value&&!assignEntry.va
 
  <div v-if="!embedded&&tab==='agents'" class="agent-workspace">
   <div v-if="target" class="agent-panel">
-   <div class="agent-context"><span class="target-agent"><AgentIcon :id="target.agent_id" :name="target.name" :size="22"/><b>{{target.name}}</b></span><code :title="target.binding?.path">{{target.binding?.path||'尚未绑定 MCP 配置文件'}}</code><button class="text-action" @click="openAgentSettings(target.agent_id)">管理配置位置</button><button v-if="target.can_restore" class="text-action" :disabled="busy||!target.writable" @click="restoreTarget=target">恢复上次修改</button><button class="btn compact" :disabled="busy" @click="openSkillAllocation(target.agent_id,'mcp')">分配服务</button></div>
-   <p v-if="!canAssign(target)" class="workspace-error" role="status">{{target.blocked_reason||'请先在 Agents → 本机工具中确认配置位置并允许管理。'}}</p>
+   <div class="agent-context"><span class="target-agent"><AgentIcon :id="target.agent_id" :name="target.name" :size="22"/><b>{{target.name}}</b></span><code :title="mcpPath(target)">{{ mcpPath(target) }}</code><button class="text-action" @click="openAgentSettings(target.agent_id)">管理配置位置</button><button v-if="target.can_restore" class="text-action" :disabled="busy||!target.writable" @click="restoreTarget=target">恢复上次修改</button><button class="btn compact" :disabled="busy" @click="openSkillAllocation(target.agent_id,'mcp')">分配服务</button></div>
+    <p v-if="!canAssign(target)" class="workspace-error" :class="{ 'guide-note': target.app_managed }" role="status">{{targetNotice(target)}}</p>
    <div v-for="s in sourceErrors.filter(s=>s.agent_id===agentId)" :key="s.id" class="workspace-error" role="alert">{{s.error}} · {{s.path}}</div>
    <article v-for="i in visibleToolInstances" :key="i.source.id+':'+i.server.name" class="agent-service">
     <div class="service-identity"><McpIcon :name="i.server.name" :config="i.server.config"/><div><h3>{{i.server.name}} <span class="transport-tag">{{transport(i.server)}}</span></h3><p>{{paused(i)?'已暂停 · 定义已保留':disabled(i.server)?'原配置已禁用':summary(i.server)}}</p><McpCheckStatus :server="i.server" :disabled="paused(i)||disabled(i.server)" presentation="status"/></div></div>
@@ -557,6 +565,7 @@ select { border: 1px solid var(--border); border-radius: var(--radius-sm); backg
 .success-text { color: var(--green); font-size: 11px; font-weight: 500; margin-left: 8px; }
 .workspace-error { background: var(--red-soft); border: 1px solid color-mix(in srgb, var(--red) 28%, transparent); color: var(--red); font-size: 11.5px; line-height: 1.8; padding: 12px 14px; border-radius: var(--radius-sm); margin: 12px 0; }
 .workspace-error button { border: 0; background: none; color: var(--red); cursor: pointer; text-decoration: underline; }
+.workspace-error.guide-note { background: var(--accent-soft); border-color: var(--border); color: var(--muted); }
 .compact-dialog { width: 500px; }
 .mcp-workspace.is-embedded { max-width: none; margin: 0; padding: 0; }
 .embedded-toolbar { display: flex; align-items: center; gap: 8px; }
@@ -612,7 +621,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
 .library-service-info { flex: 1; min-width: 0; }
 .library-service-info h3 { font-size: 12.5px; font-weight: 600; display: flex; align-items: center; gap: 7px; margin: 0 0 5px; overflow-wrap: anywhere; }
 .library-service-info p { margin: 0; font-size: 11px; color: var(--muted); line-height: 1.65; overflow-wrap: anywhere; }
-.assignment-overlay { justify-content: flex-end; padding: 0; backdrop-filter: none; -webkit-backdrop-filter: none; }
+.assignment-overlay { top: var(--titlebar-height); justify-content: flex-end; padding: 0; backdrop-filter: none; -webkit-backdrop-filter: none; }
 .assignment-dialog { width: min(720px, 100%); height: 100%; max-height: 100%; min-width: 0; border-radius: 0; border: 0; border-left: 1px solid var(--border); background: var(--panel-solid); backdrop-filter: none; -webkit-backdrop-filter: none; box-shadow: -10px 0 35px rgba(15,23,42,.1); animation: mcp-slide-in .2s cubic-bezier(.2,.7,.2,1); }
 .workspace-dialog > header, .workspace-dialog > footer { flex-shrink: 0; }
 .dialog-body { flex: 1; min-height: 0; }

@@ -8,7 +8,7 @@ const builtins=props.sources.filter(s=>s.id==='official'||s.id.startsWith('built
 const drafts=ref(props.sources.filter(s=>s.id!=='official'&&!s.id.startsWith('builtin:')).map(s=>({...s})));
 const busy=ref(false); const error=ref('');
 const sample=JSON.stringify({servers:[{name:'my-service',title:'我的 MCP',description:'服务说明',icons:[{src:'https://example.com/icon.png'}],config:{type:'http',url:'https://example.com/mcp'}}]},null,2);
-function close(){if(!busy.value)emit('close');}
+function close(): boolean { if (busy.value) return false; emit('close'); return true; }
 useEsc(close);
 function add(){drafts.value.push({id:`source-${Date.now()}-${Math.random().toString(36).slice(2,7)}`,name:'',url:'',kind:'registry'});}
 async function save(){busy.value=true;error.value='';try{emit('saved',await mcpSaveMarketSources(drafts.value));}catch(e){error.value=String(e);}finally{busy.value=false;}}

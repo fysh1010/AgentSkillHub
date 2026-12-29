@@ -32,9 +32,13 @@ assert.deepEqual(sources.assets.map(asset => asset.file).sort(), actualAssets, '
 for (const asset of sources.assets) {
   const content = asset.file.endsWith('.svg') ? Buffer.from(read(asset.file).replace(/\r\n/g, '\n')) : readFileSync(asset.file);
   assert.equal(hash(content), asset.sha256, `Asset hash changed: ${asset.file}`);
-  const blob = createHash('sha1').update(`blob ${content.length}\0`).update(content).digest('hex');
-  assert.equal(blob, asset.upstream_blob_sha1, `Asset differs from recorded upstream blob: ${asset.file}`);
-  assert(/^https:\/\/github\.com\/[^/]+\/[^/]+\/blob\/[a-f0-9]{40}\//.test(asset.source), `Asset must pin an upstream commit: ${asset.file}`);
+  if (/^https:\/\/github\.com\/[^/]+\/[^/]+\/blob\/[a-f0-9]{40}\//.test(asset.source)) {
+    const blob = createHash('sha1').update(`blob ${content.length}\0`).update(content).digest('hex');
+    assert.equal(blob, asset.upstream_blob_sha1, `Asset differs from recorded upstream blob: ${asset.file}`);
+  } else {
+    assert(/^https:\/\//.test(asset.source), `Asset needs a verifiable source URL: ${asset.file}`);
+    assert(asset.derived_from || asset.license_file === 'public/agent-icons/BRAND-NOTICES.md', `Modified or official brand asset needs derivation or brand notice: ${asset.file}`);
+  }
   assert(asset.license && existsSync(asset.license_file), `Asset license missing: ${asset.file}`);
 }
 for (const name of sources.excluded_unverified_assets) assert(!existsSync(`public/agent-icons/${name}`), `Unverified asset was reintroduced: ${name}`);

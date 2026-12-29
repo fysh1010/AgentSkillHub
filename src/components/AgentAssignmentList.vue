@@ -35,8 +35,8 @@ const count = computed(() => props.agents.filter(a => a.on).length);
 .assignment-actions button:hover { color:var(--text); }
 .assignment-actions button:disabled { opacity:.45; cursor:wait; }
 .agent-toggles { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
-.agent-toggle { position: relative; display: grid; place-items: center; width: 26px; height: 26px; padding: 3px; border: 1px solid var(--border-soft); border-radius: 8px; background: var(--bg-soft); cursor: pointer; transition: background-color 0.15s, border-color 0.15s, transform 0.14s, box-shadow 0.15s; }
-.agent-toggle:hover:not(:disabled) { transform: translateY(-1px); border-color: var(--border); background: var(--panel-hover); }
+.agent-toggle { position: relative; display: grid; place-items: center; width: 26px; height: 26px; padding: 3px; border: 1px solid var(--border-soft); border-radius: 8px; background: var(--bg-soft); cursor: pointer; transition: background-color 0.15s, border-color 0.15s; }
+.agent-toggle:hover:not(:disabled) { border-color: var(--border); background: var(--panel-hover); }
 .agent-toggle :deep(.agent-icon) { opacity: 0.42; filter: grayscale(1); transition: opacity 0.15s, filter 0.15s; }
 .agent-toggle.on { background: var(--green-soft); border-color: color-mix(in srgb, var(--green) 40%, var(--border)); box-shadow: 0 2px 8px color-mix(in srgb, var(--green) 18%, transparent); }
 .agent-toggle.external { opacity: 1 !important; background: var(--amber-soft); border-color: color-mix(in srgb, var(--amber) 38%, var(--border)); }

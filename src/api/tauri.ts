@@ -25,11 +25,16 @@ import type {
   Project,
   ProjectAgent,
   ProjectAgentCandidate,
-  AuditEntry,
+  ProjectAgentDirState,
 } from "../types";
 
 export function getSyncData(): Promise<SyncResult> {
   return invoke("get_sync_data");
+}
+
+/** 仅启动首帧使用的磁盘快照；不存在或已失效时返回 null。 */
+export function getStartupSyncData(): Promise<SyncResult | null> {
+  return invoke("get_startup_sync_data");
 }
 
 export function workspaceStamp(): Promise<string> {
@@ -80,6 +85,20 @@ export function removeProjectAgent(projectId: string, agentId: string): Promise<
   return invoke("remove_project_agent", { projectId, agentId });
 }
 
+/** 关掉 / 启用项目 Agent：保留分配清单，同步移除 / 恢复项目目录里的受管链接与副本 */
+export function setProjectAgentPaused(projectId: string, agentId: string, paused: boolean): Promise<AppConfig> {
+  return invoke("set_project_agent_paused", { projectId, agentId, paused });
+}
+
+/** 从项目中整体移除技能：清理所有项目 Agent 目录里的受管链接 / 副本与空目录 */
+export function removeProjectSkill(projectId: string, skillKey: string): Promise<AppConfig> {
+  return invoke("remove_project_skill", { projectId, skillKey });
+}
+
+export function pruneProjectMissingSkills(projectId: string): Promise<AppConfig> {
+  return invoke("prune_project_missing_skills", { projectId });
+}
+
 export function applyProjectAssignments(
   projectId: string,
   agentId: string,
@@ -87,6 +106,9 @@ export function applyProjectAssignments(
   dryRun = false
 ): Promise<DeployResult> {
   return invoke("apply_project_assignments", { projectId, agentId, changes, dryRun });
+}
+export function setProjectSkillPaused(projectId: string, skillKey: string, paused: boolean): Promise<AppConfig> {
+  return invoke("set_project_skill_paused", { projectId, skillKey, paused });
 }
 
 export function projectAssignments(projectId: string, agentId: string): Promise<string[]> {
@@ -96,6 +118,11 @@ export function projectAssignments(projectId: string, agentId: string): Promise<
 /** 识别项目根目录下已存在但未登记的 Agent 目录（只读，不写配置） */
 export function detectProjectAgents(projectId: string): Promise<ProjectAgentCandidate[]> {
   return invoke("detect_project_agents", { projectId });
+}
+
+/** 核对已登记项目 Agent 的目录是否仍存在于磁盘（只读，不写配置） */
+export function projectAgentDirs(projectId: string): Promise<ProjectAgentDirState[]> {
+  return invoke("project_agent_dirs", { projectId });
 }
 
 
@@ -110,6 +137,10 @@ export function setAgentDeployMode(agentId: string, mode: "" | "junction" | "cop
 
 export function setDefaultDeployMode(mode: "junction" | "copy"): Promise<AppConfig> {
   return invoke("set_default_deploy_mode", { mode });
+}
+
+export function resetAgentDeployModes(): Promise<AppConfig> {
+  return invoke("reset_agent_deploy_modes");
 }
 
 export function convertAgentDeployMode(
@@ -140,10 +171,6 @@ export function deployAgent(agentId: string, dryRun: boolean): Promise<DeployRes
   return invoke("deploy_cmd", { agentId, dryRun });
 }
 
-export function rollbackAgent(agentId: string): Promise<DeployResult> {
-  return invoke("rollback_cmd", { agentId });
-}
-
 /** 项目内某个 Agent 的部署差异（配置 vs 实际链接）。 */
 export function computeProjectDiff(projectId: string, agentId: string): Promise<DiffItem[]> {
   return invoke("compute_project_diff", { projectId, agentId });
@@ -152,20 +179,6 @@ export function computeProjectDiff(projectId: string, agentId: string): Promise<
 /** 按项目分配清单同步项目内 Agent 目录（dryRun 仅预览）。 */
 export function deployProject(projectId: string, agentId: string, dryRun: boolean): Promise<DeployResult> {
   return invoke("deploy_project", { projectId, agentId, dryRun });
-}
-
-/** 回滚项目内某个 Agent 最近一次部署。 */
-export function rollbackProject(projectId: string, agentId: string): Promise<DeployResult> {
-  return invoke("rollback_project", { projectId, agentId });
-}
-
-export function clearAudit(): Promise<void> {
-  return invoke("clear_audit");
-}
-
-/** 部署记录明细（同步负载不再携带审计，按需读取） */
-export function auditEntries(): Promise<AuditEntry[]> {
-  return invoke("audit_entries");
 }
 
 /** 按需批量读取技能图标（data URL），键为技能 key 或目录绝对路径 */
@@ -224,19 +237,6 @@ export function purgeTrash(name: string): Promise<void> {
 
 export function setSkillMeta(key: string, starred: boolean, tags: string[]): Promise<AppConfig> {
   return invoke("set_skill_meta", { key, starred, tags });
-}
-
-export function savePreset(
-  id: string,
-  name: string,
-  skills: string[],
-  categories: string[]
-): Promise<AppConfig> {
-  return invoke("save_preset", { id, name, skills, categories });
-}
-
-export function deletePreset(id: string): Promise<AppConfig> {
-  return invoke("delete_preset", { id });
 }
 
 export function gitBackup(message: string): Promise<string> {
@@ -360,6 +360,10 @@ export function latestManifest(): Promise<string | null> {
 
 export function revealPath(path: string): Promise<void> {
   return invoke("reveal_path", { path });
+}
+
+export function openProjectHome(): Promise<void> {
+  return invoke("open_project_home");
 }
 
 // ===== 翻译 =====

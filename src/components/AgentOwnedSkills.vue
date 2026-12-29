@@ -4,6 +4,7 @@ import { store, loadAll, toast, discoverMachine, discovery, ensureTranslate, ski
 import { adoptAgentSkill, revealPath } from "../api/tauri";
 import type { AgentOwnedSkill } from "../types";
 import AgentIcon from "./AgentIcon.vue";
+import ChevronIcon from "./ChevronIcon.vue";
 import SkillIcon from "./SkillIcon.vue";
 import { previewSkillLink, previewRestoreSkill } from '../composables/useSkillLinks';
 const backups = computed(() => (store.config?.skill_link_backups || []).filter(b=>store.agents.some(a=>a.agent.id===b.agent_id)));
@@ -11,6 +12,16 @@ const keyword = ref("");
 const agent = ref("");
 const adopting = ref("");
 const checked = ref<string[]>([]);
+const expandedGroups = ref<string[]>([]);
+const filtering = computed(() => !!keyword.value.trim() || !!agent.value);
+function groupExpanded(id: string) {
+  return filtering.value || expandedGroups.value.includes(id);
+}
+function toggleGroup(id: string) {
+  const index = expandedGroups.value.indexOf(id);
+  if (index >= 0) expandedGroups.value.splice(index, 1);
+  else expandedGroups.value.push(id);
+}
 const agents = computed(() => [...new Map(store.ownedSkills.map(s => [s.agent_id, s.agent_name])).entries()]);
 const visible = computed(() => store.ownedSkills.filter(s => (!agent.value || s.agent_id === agent.value) && `${s.skill.name} ${s.skill.description} ${s.agent_name}`.toLowerCase().includes(keyword.value.trim().toLowerCase())));
 const importable = computed(() => visible.value.filter(row => !row.library_key));
@@ -33,6 +44,7 @@ watch(importable, rows => {
 });
 watch(agents, rows => {
   if (agent.value && !rows.some(([id]) => id === agent.value)) agent.value = "";
+  expandedGroups.value = expandedGroups.value.filter(id => rows.some(([agentId]) => agentId === id));
 });
 
 function relativePath(row: AgentOwnedSkill, root: string): string {
@@ -99,22 +111,27 @@ async function open(path: string) {
       </div>
       <section v-for="group in groups" :key="group.id" class="card owned-list" :data-agent-id="group.id" :aria-label="`${group.name} 的自有技能`">
         <header class="owned-directory">
-          <div class="directory-owner"><AgentIcon :id="group.id" :name="group.name" :size="23" /><b>{{ group.name }}</b><span>{{ group.rows.length }} 个技能</span></div>
+          <button class="directory-owner" type="button" :aria-expanded="groupExpanded(group.id)" :disabled="filtering" :title="filtering ? '搜索或筛选时自动展开' : (groupExpanded(group.id) ? '折叠该工具的自有技能' : '展开该工具的自有技能')" @click="toggleGroup(group.id)">
+            <ChevronIcon class="directory-chevron" :expanded="groupExpanded(group.id)" />
+            <AgentIcon :id="group.id" :name="group.name" :size="23" /><b>{{ group.name }}</b><span>{{ group.rows.length }} 个技能</span>
+          </button>
           <div v-if="group.path" class="directory-location">
             <div class="directory-path"><span>技能目录</span><code :title="group.path">{{ group.path }}</code></div>
             <div class="directory-actions"><button class="btn" type="button" :aria-label="`复制 ${group.name} 的技能目录`" @click="copyPath(group.path)">复制路径</button><button class="btn" type="button" :aria-label="`打开 ${group.name} 的技能目录`" @click="open(group.path)">打开目录 <span aria-hidden="true">↗</span></button></div>
           </div>
           <p v-else class="directory-unavailable">未找到技能根目录，可点击技能的子目录打开。</p>
         </header>
-        <div v-for="row in group.rows" :key="row.agent_id + ':' + row.skill.key" class="owned-row">
-          <label v-if="!row.library_key" class="owned-check"><input v-model="checked" type="checkbox" :value="rowId(row)" :aria-label="'选择 ' + row.skill.name" /></label>
-          <span v-else class="owned-check" />
-          <SkillIcon :name="row.skill.name" :identity="row.skill.path" :description="row.skill.description" :src="skillIcon(row.skill.path)" />
-          <div class="owned-info"><b>{{ row.skill.name }}</b><span :title="row.skill.description">{{ ensureTranslate(row.skill.description) || '暂无描述' }}</span><button class="owned-path" type="button" :title="row.skill.path" :aria-label="`打开 ${row.skill.name} 的目录：${row.skill.path}`" @click="open(row.skill.path)">{{ relativePath(row, group.path) }} <span aria-hidden="true">↗</span></button></div>
-          <span class="badge gray">{{ row.linked ? '外部链接' : '实体目录' }}</span>
-          <span v-if="row.library_key" class="badge" :class="row.same_content ? 'green' : 'amber'" :title="row.same_content ? '与技能库同名条目的 SKILL.md 内容一致' : '与技能库同名条目的 SKILL.md 内容不同'">{{ row.same_content ? '内容相同' : '内容不同' }}</span>
-          <button v-if="row.library_key && !row.linked" class="btn" @click="previewSkillLink(row.agent_id,row.library_key,row.skill.key)">备份并转为链接</button>
-          <button v-if="!row.library_key" class="btn" :disabled="!!adopting" title="复制到统一技能库，保留原目录" @click="adopt(row)">{{ adopting === rowId(row) ? '导入中…' : '导入技能库' }}</button>
+        <div v-show="groupExpanded(group.id)" class="owned-rows">
+          <div v-for="row in group.rows" :key="row.agent_id + ':' + row.skill.key" class="owned-row">
+            <label v-if="!row.library_key" class="owned-check"><input v-model="checked" type="checkbox" :value="rowId(row)" :aria-label="'选择 ' + row.skill.name" /></label>
+            <span v-else class="owned-check" />
+            <SkillIcon :name="row.skill.name" :identity="row.skill.path" :description="row.skill.description" :src="skillIcon(row.skill.path)" />
+            <div class="owned-info"><b>{{ row.skill.name }}</b><span :title="row.skill.description">{{ ensureTranslate(row.skill.description) || '暂无描述' }}</span><button class="owned-path" type="button" :title="row.skill.path" :aria-label="`打开 ${row.skill.name} 的目录：${row.skill.path}`" @click="open(row.skill.path)">{{ relativePath(row, group.path) }} <span aria-hidden="true">↗</span></button></div>
+            <span class="badge gray">{{ row.linked ? '外部链接' : '实体目录' }}</span>
+            <span v-if="row.library_key" class="badge" :class="row.same_content ? 'green' : 'amber'" :title="row.same_content ? '与技能库同名条目的 SKILL.md 内容一致' : '与技能库同名条目的 SKILL.md 内容不同'">{{ row.same_content ? '内容相同' : '内容不同' }}</span>
+            <button v-if="row.library_key && !row.linked" class="btn" @click="previewSkillLink(row.agent_id,row.library_key,row.skill.key)">备份并转为链接</button>
+            <button v-if="!row.library_key" class="btn" :disabled="!!adopting" title="复制到统一技能库，保留原目录" @click="adopt(row)">{{ adopting === rowId(row) ? '导入中…' : '导入技能库' }}</button>
+          </div>
         </div>
       </section>
       <div v-if="!visible.length" class="card empty">{{ store.ownedSkills.length ? '没有匹配的自有技能' : '未发现技能库之外的用户技能。其他工具安装技能后，这里会自动更新。' }}</div>
@@ -139,9 +156,12 @@ async function open(path: string) {
 .owned-check { width:16px; display:flex; align-items:center; flex-shrink:0; }
 .owned-list { container-type: inline-size; padding: 0; margin-bottom:14px; overflow: hidden; }
 .owned-directory { display:grid; gap:10px; padding:14px 18px; border-bottom:1px solid var(--border); background:var(--bg-soft); }
-.directory-owner { display:flex; align-items:center; flex-wrap:wrap; gap:8px; min-width:0; }
+.directory-owner { display:flex; align-items:center; flex-wrap:wrap; gap:8px; min-width:0; width:fit-content; max-width:100%; padding:0; border:0; background:transparent; color:var(--text); font:inherit; text-align:left; cursor:pointer; }
+.directory-owner:disabled { cursor:default; }
 .directory-owner b { font-size:12.5px; font-weight:600; }
 .directory-owner > span { color:var(--muted); font-size:11px; }
+.directory-chevron { color:var(--muted); flex-shrink:0; }
+.owned-rows { border-top:0; }
 .directory-location { display:flex; align-items:center; gap:12px; min-width:0; }
 .directory-path { display:flex; align-items:baseline; flex:1; gap:9px; min-width:0; }
 .directory-path > span { color:var(--muted); font-size:11px; white-space:nowrap; }

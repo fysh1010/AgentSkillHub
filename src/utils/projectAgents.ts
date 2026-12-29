@@ -7,6 +7,7 @@ const DEFAULT_DIRECTORIES: Record<string, string> = {
   workbuddy: ".workbuddy/skills", doubao: ".doubao/skills", "trae-cn": ".trae/skills", trae: ".trae/skills",
   "qoder-cn": ".qoder/skills", qoderCN: ".qoder/skills", "qoder-cli": ".qoder/skills",
   zcode: ".zcode/skills", copilot: ".github/skills",
+  codebuddy: ".codebuddy/skills", "kimi-code": ".kimi-code/skills", kimi: ".kimi-code/skills",
 };
 
 /** 项目 Agent 的技能目录（相对项目根目录）。 */

@@ -16,6 +16,8 @@ export interface McpTarget {
   /** 尚无已验证文件适配的工具，仅支持在原工具中配置。 */
   app_managed: boolean;
   guide: McpGuide | null; blocked_reason: string;
+  /** 内置指南展开后的 MCP 文件位置；只读参考，不代表已适配写入。 */
+  guide_path: string;
   reload_notice: string;
 }
 export interface McpGuide { agent_id: string; path: string; format: string; docs_url: string; notes: string; checked_at: string; status: string }
@@ -35,4 +37,4 @@ export interface McpProbeResult {state:string;code:string;phase:string;message:s
 export const mcpProbeCheck=(id:string,server:McpServer)=>invoke<McpProbeResult>('mcp_probe_check',{request:{id,server}});
 export const mcpProbeCancel=(id:string)=>invoke<void>('mcp_probe_cancel',{id});
 
-export const mcpFormats=[{id:'json',name:'JSON · mcpServers'},{id:'codex',name:'Codex · TOML'},{id:'grok',name:'Grok · TOML'},{id:'gemini',name:'Gemini / Qwen / iFlow'},{id:'opencode',name:'OpenCode / Kilo'},{id:'posit',name:'Posit Assistant'},{id:'zcode',name:'Zcode · mcp.servers'},{id:'vscode',name:'VS Code · servers'},{id:'cline',name:'Cline CLI · transport 对象'},{id:'kimi',name:'Kimi Code'},{id:'antigravity',name:'Antigravity · serverUrl'},{id:'copilot',name:'Copilot CLI'},{id:'desktop',name:'Claude Desktop · STDIO'},{id:'crush',name:'Crush · mcp'},{id:'pochi',name:'Pochi · mcp'}];
+export const mcpFormats=[{id:'json',name:'JSON · mcpServers'},{id:'codex',name:'Codex · TOML'},{id:'grok',name:'Grok · TOML'},{id:'gemini',name:'Gemini / Qwen / iFlow'},{id:'opencode',name:'OpenCode / Kilo'},{id:'posit',name:'Posit Assistant'},{id:'zcode',name:'Zcode · mcp.servers'},{id:'vscode',name:'VS Code · servers'},{id:'cline',name:'Cline CLI · transport 对象'},{id:'kimi',name:'Kimi Code'},{id:'antigravity',name:'Antigravity · serverUrl'},{id:'copilot',name:'Copilot CLI'},{id:'desktop',name:'Claude Desktop · STDIO'},{id:'crush',name:'Crush · mcp'},{id:'pochi',name:'Pochi · mcp'},{id:'amp',name:'Amp · amp.mcpServers'},{id:'dsh',name:'DeepSeek Harness · cordis.patch.yml'}];

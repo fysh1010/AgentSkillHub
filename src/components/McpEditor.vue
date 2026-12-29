@@ -68,7 +68,7 @@ function save(){
 </section></div>
 </template>
 <style scoped>
-.mcp-editor-overlay { position: fixed; inset: 0; z-index: 100; background: rgba(15, 23, 42, 0.34); display: flex; align-items: stretch; justify-content: flex-end; padding: 0; }
+.mcp-editor-overlay { position: fixed; inset: var(--titlebar-height) 0 0 0; z-index: 100; background: rgba(15, 23, 42, 0.34); display: flex; align-items: stretch; justify-content: flex-end; padding: 0; }
 .mcp-editor { width: min(720px, 100%); max-width: 100%; height: 100%; max-height: 100%; display: flex; flex-direction: column; background: var(--panel-solid); border: 0; border-left: 1px solid var(--border); border-radius: 0; box-shadow: -10px 0 35px rgba(15,23,42,.1); color: var(--text); overflow: hidden; }
 header { display: flex; gap: 12px; align-items: center; padding: 18px 26px; border-bottom: 1px solid var(--border-soft); }
 h2 { font-size: 16.5px; font-weight: 650; margin: 0; overflow-wrap: anywhere; }

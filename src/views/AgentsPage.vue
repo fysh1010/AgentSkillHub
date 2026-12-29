@@ -11,7 +11,6 @@ import { useAttention } from "../composables/useAttention";
 // 页签状态放在全局 ui 里：设置页的「管理路径 / 去开启 Agent」需要直接落到「本机工具」，
 // 若用组件内局部状态，跳转过去永远停在默认的「部署同步」。
 const tab = computed(() => ui.agentTab);
-const deployAllOpen = ref(false);
 const pathAgentId = ref("");
 let pathOpener: HTMLElement | null = null;
 function configurePath(agentId: string, opener: EventTarget | null) {
@@ -41,25 +40,29 @@ function setTab(next: "deploy" | "tools" | "owned") {
       </div>
       <div class="head-actions">
         <button v-if="unassigned.length" class="inventory-link" type="button" @click="navigate('skills', { skillsUnassigned: true })">未分配技能 <span>{{ unassigned.length }}</span> →</button>
-        <button v-if="store.agents.length && tab === 'deploy'" class="btn" type="button" @click="deployAllOpen = true">全部部署</button>
+        <button v-if="store.agents.length && tab === 'deploy'" class="btn" type="button" @click="ui.deployAllOpen = true">全部部署</button>
       </div>
     </header>
 
-    <nav class="agent-tabs" aria-label="Agents 视图">
-      <button type="button" :class="{ active: tab === 'deploy' }" :aria-selected="tab === 'deploy'" @click="setTab('deploy')">部署同步 <span>{{ store.agents.length }}</span></button>
-      <button type="button" :class="{ active: tab === 'tools' }" :aria-selected="tab === 'tools'" @click="setTab('tools')">本机工具</button>
-      <button type="button" :class="{ active: tab === 'owned' }" :aria-selected="tab === 'owned'" @click="setTab('owned')">自有技能</button>
+    <nav class="agent-tabs" role="tablist" aria-label="Agents 视图">
+      <button id="agent-tab-deploy" type="button" role="tab" aria-controls="agent-panel-deploy" :class="{ active: tab === 'deploy' }" :aria-selected="tab === 'deploy'" :tabindex="tab === 'deploy' ? 0 : -1" @click="setTab('deploy')">部署同步 <span>{{ store.agents.length }}</span></button>
+      <button id="agent-tab-tools" type="button" role="tab" aria-controls="agent-panel-tools" :class="{ active: tab === 'tools' }" :aria-selected="tab === 'tools'" :tabindex="tab === 'tools' ? 0 : -1" @click="setTab('tools')">本机工具</button>
+      <button id="agent-tab-owned" type="button" role="tab" aria-controls="agent-panel-owned" :class="{ active: tab === 'owned' }" :aria-selected="tab === 'owned'" :tabindex="tab === 'owned' ? 0 : -1" @click="setTab('owned')">自有技能</button>
     </nav>
 
-    <template v-if="tab === 'deploy'">
+    <div v-if="tab === 'deploy'" id="agent-panel-deploy" class="agent-tab-panel" role="tabpanel" aria-labelledby="agent-tab-deploy">
       <AttentionStrip />
       <AgentConfig @configure-path="configurePath" />
-    </template>
-    <AgentManager v-else-if="tab === 'tools'" />
-    <AgentOwnedSkills v-else />
+    </div>
+    <div v-else-if="tab === 'tools'" id="agent-panel-tools" class="agent-tab-panel" role="tabpanel" aria-labelledby="agent-tab-tools">
+      <AgentManager />
+    </div>
+    <div v-else id="agent-panel-owned" class="agent-tab-panel" role="tabpanel" aria-labelledby="agent-tab-owned">
+      <AgentOwnedSkills />
+    </div>
 
     <AgentManager v-if="pathAgentId" :key="pathAgentId" editor-only :edit-agent-id="pathAgentId" @close="closePathEditor" />
-    <DeployAllDialog :open="deployAllOpen" @close="deployAllOpen = false" />
+    <DeployAllDialog :open="ui.deployAllOpen" @close="ui.deployAllOpen = false" />
   </div>
 </template>
 

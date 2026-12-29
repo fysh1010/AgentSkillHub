@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { skillLinkDialog as state, applySkillLink } from '../composables/useSkillLinks';
 import { useEsc } from '../composables/useEsc';
-function close() { if (!state.loading && !state.saving) state.open=false; }
-useEsc(close);
+function close(): boolean { if (state.loading || state.saving) return false; state.open=false; return true; }
+useEsc(close, { active: () => state.open });
 </script>
 <template>
   <div v-if="state.open" class="modal-mask" @click.self="close"><section class="modal" style="max-width:700px" role="dialog" aria-modal="true" aria-label="实体技能与链接转换">

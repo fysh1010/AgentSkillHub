@@ -99,20 +99,47 @@ export async function loadAll(silent = false): Promise<void> {
   try {
     const data = await api.getSyncData();
     if (request !== syncRequest) return;
-    // 后端快照整体替换、不就地修改；markRaw 避免 Vue 为每条技能/审计/图标创建深层 Proxy 占用堆内存
-    store.skills = markRaw(data.skills);
-    store.agents = markRaw(data.agents);
-    store.config = markRaw(data.config);
-    const managed = new Set(data.agents.map(a => a.agent.id));
-    store.ownedSkills = markRaw((data.owned_skills || []).filter(s => managed.has(s.agent_id)));
-    store.revision++;
-    // 上下文预算统计由后端按 mtime 缓存估算，刷新失败不影响主流程。
-    void refreshTokenStats();
+    applySyncData(data);
   } catch (e) {
     toast(String(e), "error");
   } finally {
     if (request === syncRequest) store.loading = false;
   }
+}
+
+function applySyncData(data: Awaited<ReturnType<typeof api.getSyncData>>): void {
+  // 后端快照整体替换、不就地修改；markRaw 避免 Vue 为每条技能/图标创建深层 Proxy 占用堆内存
+  store.skills = markRaw(data.skills);
+  store.agents = markRaw(data.agents);
+  store.config = markRaw(data.config);
+  const managed = new Set(data.agents.map(a => a.agent.id));
+  store.ownedSkills = markRaw((data.owned_skills || []).filter(s => managed.has(s.agent_id)));
+  store.revision++;
+  // 上下文预算统计由后端按 mtime 缓存估算，刷新失败不影响主流程。
+  void refreshTokenStats();
+}
+
+/**
+ * 首屏优先吃磁盘快照，窗口能立即显示；真实数据随后在后台重新扫描替换。
+ * 没有快照（首次启动、缓存损坏或技能库根变化）时走原来的全量加载。
+ */
+export async function loadInitial(): Promise<boolean> {
+  const request = ++syncRequest;
+  store.loading = true;
+  let cached: Awaited<ReturnType<typeof api.getStartupSyncData>> = null;
+  try {
+    cached = await api.getStartupSyncData();
+  } catch (e) {
+    console.warn("启动快照读取失败", e);
+  }
+  if (request !== syncRequest) return false;
+  if (!cached) {
+    await loadAll();
+    return false;
+  }
+  applySyncData(cached);
+  store.loading = false;
+  return true;
 }
 
 export function isEnabled(agentId: string, skillKey: string): boolean {
@@ -168,18 +195,7 @@ export async function deploy(agentId: string, dryRun: boolean): Promise<DeployRe
   }
 }
 
-export async function rollback(agentId: string): Promise<DeployResult | null> {
-  try {
-    const r = await api.rollbackAgent(agentId);
-    await loadAll();
-    return r;
-  } catch (e) {
-    toast(String(e), "error");
-    return null;
-  }
-}
-
-/** 顺序复用单项删除与审计；整批完成后只刷新一次，避免每项都全量扫描。 */
+/** 顺序复用单项删除与受管清理；整批完成后只刷新一次，避免每项都全量扫描。 */
 export async function deleteSkills(keys: string[], onProgress?: (done: number) => void): Promise<{
   results: DeleteResult[];
   failures: { key: string; error: string }[];

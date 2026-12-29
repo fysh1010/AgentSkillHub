@@ -8,8 +8,9 @@
 | --- | --- | --- |
 | [Lobe Icons](https://github.com/lobehub/lobe-icons) | `5034719d101444e1e5931831bdc1a858c9111f8a` | Copyright (c) 2023 LobeHub；[MIT 全文](public/agent-icons/LICENSE.lobe-icons) |
 | [Magpie 图标资源](https://github.com/yetone/magpie/tree/a6f0141f212573c5b53a27ddc5ff7a95aeb37e51/internal/gui/assets/icons) | `a6f0141f212573c5b53a27ddc5ff7a95aeb37e51` | Copyright (c) 2026 yetone；[MIT 全文](public/agent-icons/LICENSE.magpie) |
+| [skills-manager 图标资源](https://github.com/xingkongliang/skills-manager/tree/28c9f62effb865aeb22849f6d199db50769eb0c8/public/agent-icons) | `28c9f62effb865aeb22849f6d199db50769eb0c8` | Copyright (c) 2026 Tianliang Zhang；[MIT 全文](public/agent-icons/LICENSE.skills-manager) |
 
-逐文件路径、上游永久链接和 SHA-256 见 [ASSET_SOURCES.json](docs/ASSET_SOURCES.json)。此记录核对的是文件与上游开源许可，不授予品牌商标权，也不表示品牌所有者背书。无法核实授权的 CatPaw、通义灵码及 Marvis PNG 已从新版发行移除，改用文字占位。
+逐文件路径、上游永久链接和 SHA-256 见 [ASSET_SOURCES.json](docs/ASSET_SOURCES.json)。此记录核对的是文件与上游开源许可，不授予品牌商标权，也不表示品牌所有者背书。没有收录品牌图的 Agent 使用应用自绘的彩色字母徽章，不冒充任何产品的官方图标。
 
 ## 软件依赖
 

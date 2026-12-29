@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
-import { discoverMachine, discovery, navigate, openAgentSettings, store, toast, ui } from "../store";
+import { discoverMachine, discovery, navigate, openAgentSettings, selectScope, store, toast, ui } from "../store";
 import { revealPath } from "../api/tauri";
 import { mcpInventory } from "../api/mcp";
 import { PAGES } from "../navigation";
@@ -97,7 +97,6 @@ function entries(): Entry[] {
       glyph: "▣",
       search: `${skill.name} ${skill.key} ${skill.description} ${skill.category}`,
       run: () => {
-        ui.skillsResource = "library";
         navigate("skills", { skillKey: skill.key });
         close();
       },
@@ -113,7 +112,6 @@ function entries(): Entry[] {
       glyph: "▤",
       search: `${category} ${categoryLabel(category)} 分类 文件夹`,
       run: () => {
-        ui.skillsResource = "library";
         navigate("skills", { category });
         close();
       },
@@ -166,6 +164,53 @@ function entries(): Entry[] {
       },
     },
     {
+      id: "action:new-skill",
+      label: "新建技能",
+      hint: "技能库 · 创建本地技能",
+      run: () => {
+        close();
+        navigate("skills");
+        ui.skillCreate = true;
+      },
+    },
+    {
+      id: "action:deploy-all",
+      label: "部署全部 Agent",
+      hint: "Agents · 部署差异",
+      run: () => {
+        close();
+        navigate("agents", { agentTab: "deploy" });
+        ui.deployAllOpen = true;
+      },
+    },
+    {
+      id: "action:backups",
+      label: "备份与同步",
+      hint: "设置 · 本地备份 / Git 同步 / WebDAV / 配置清单",
+      run: () => {
+        close();
+        navigate("settings", { settingsTab: "backups" });
+      },
+    },
+    {
+      id: "action:settings-general",
+      label: "设置：通用",
+      hint: "设置 · 外观与部署偏好",
+      run: () => {
+        close();
+        navigate("settings", { settingsTab: "general" });
+      },
+    },
+    {
+      id: "action:settings-about",
+      label: "设置：关于与更新",
+      hint: "设置 · 版本与更新",
+      run: () => {
+        close();
+        navigate("settings", { settingsTab: "about" });
+      },
+    },
+    {
       id: "action:library-folder",
       label: "打开技能库目录",
       hint: store.config?.skills_root || "尚未设置",
@@ -186,6 +231,37 @@ function entries(): Entry[] {
   ];
   for (const action of actions) {
     list.push({ id: action.id, group: "操作", label: action.label, hint: action.hint, glyph: "▶", search: `${action.label} ${action.hint}`, run: action.run });
+  }
+
+  for (const project of store.config?.projects || []) {
+    list.push({
+      id: `project:${project.id}`,
+      group: "项目",
+      label: `切换项目：${project.name}`,
+      hint: project.path,
+      glyph: "▤",
+      search: `${project.name} ${project.path} project 项目 工作区 切换`,
+      run: () => {
+        selectScope(project.id);
+        navigate("workspaces");
+        close();
+      },
+    });
+  }
+
+  if (ui.scope === "project" && ui.projectId) {
+    list.push({
+      id: "project:global",
+      group: "项目",
+      label: "切换到全局作用域",
+      hint: "取消项目范围",
+      glyph: "▤",
+      search: "global 全局 作用域 切换 项目",
+      run: () => {
+        selectScope("");
+        close();
+      },
+    });
   }
 
   return list;
@@ -249,6 +325,7 @@ function onKeydown(event: KeyboardEvent) {
   if (!ui.paletteOpen) return;
   if (event.key === "Escape") {
     event.preventDefault();
+    event.stopImmediatePropagation();
     close();
   } else if (event.key === "ArrowDown") {
     event.preventDefault();

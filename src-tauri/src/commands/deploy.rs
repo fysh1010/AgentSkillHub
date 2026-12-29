@@ -177,27 +177,106 @@ pub fn create_junction(link: &Path, target: &Path) -> Result<(), String> {
     return std::os::unix::fs::symlink(target, link)
         .map_err(|e| format!("创建目录符号链接失败: {e}"));
     #[cfg(windows)]
-    {
-        let mut command = crate::commands::hidden_command("cmd");
-        use std::os::windows::process::CommandExt;
-        let link = link.to_string_lossy().replace('/', "\\");
-        let target = target.to_string_lossy().replace('/', "\\");
-        if [&link, &target].iter().any(|s| s.contains(['"', '\r', '\n'])) {
-            return Err("链接路径含非法字符".into());
-        }
-        // cmd 不按普通程序的 argv 规则解析；路径通过环境传入并始终加引号。
-        // 关闭延迟展开，保留空格、&、%、! 等合法路径字符。
-        command.env("ASH_JUNCTION_LINK", link).env("ASH_JUNCTION_TARGET", target)
-            .raw_arg("/D /V:OFF /C mklink /J \"%ASH_JUNCTION_LINK%\" \"%ASH_JUNCTION_TARGET%\"");
-        let out = command
-        .output()
-        .map_err(|e| format!("调用 mklink 失败: {e}"))?;
-        if out.status.success() {
-            Ok(())
+    return create_junction_win(link, target);
+}
+
+#[cfg(windows)]
+fn create_junction_win(link: &Path, target: &Path) -> Result<(), String> {
+    use windows_sys::Win32::Foundation::{CloseHandle, GENERIC_WRITE, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::Storage::FileSystem::{
+        CreateFileW, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, OPEN_EXISTING,
+    };
+    use windows_sys::Win32::System::Ioctl::FSCTL_SET_REPARSE_POINT;
+    use windows_sys::Win32::System::IO::DeviceIoControl;
+
+    const FILE_SHARE_READ_WRITE: u32 = 0x1 | 0x2;
+    const IO_REPARSE_TAG_MOUNT_POINT: u32 = 0xA0000003;
+
+    // 直接用 IOCTL 写挂载点重解析数据，避免每个链接起一次 cmd/mklink 子进程。
+    fn plain_path(path: &Path) -> String {
+        let text = path.to_string_lossy().replace('/', "\\");
+        if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+            format!(r"\\{rest}")
         } else {
-            Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
+            text.strip_prefix(r"\\?\").unwrap_or(&text).to_string()
         }
     }
+
+    let absolute_link = fs::canonicalize(link.parent().unwrap_or(link))
+        .map(|p| p.join(link.file_name().unwrap_or_default()))
+        .map_err(|e| format!("解析链接路径失败: {e}"))?;
+    let absolute_target = fs::canonicalize(target)
+        .map_err(|e| format!("解析链接目标失败 {}: {e}", target.display()))?;
+    if fs::symlink_metadata(&absolute_link).is_ok() {
+        return Err(format!("目标路径已存在: {}", link.display()));
+    }
+    fs::create_dir(&absolute_link).map_err(|e| format!("创建链接目录失败: {e}"))?;
+
+    let result = (|| -> Result<(), String> {
+        let target_str = plain_path(&absolute_target);
+        let substitute: Vec<u16> = format!(r"\??\{target_str}").encode_utf16().collect();
+        let print: Vec<u16> = target_str.encode_utf16().collect();
+        let mut path_buffer: Vec<u16> = Vec::with_capacity(substitute.len() + print.len() + 2);
+        path_buffer.extend_from_slice(&substitute);
+        path_buffer.push(0);
+        path_buffer.extend_from_slice(&print);
+        path_buffer.push(0);
+
+        let substitute_bytes = substitute.len() * 2;
+        let print_bytes = print.len() * 2;
+        let print_offset = substitute_bytes + 2;
+        // REPARSE_DATA_BUFFER：8 字节头 + 4 个 u16 字段 + UTF-16 路径缓冲（含两个 NUL）。
+        let data_len = 8 + path_buffer.len() * 2;
+        let total = 8 + data_len;
+        let mut buffer: Vec<u8> = vec![0u8; total];
+        buffer[0..4].copy_from_slice(&IO_REPARSE_TAG_MOUNT_POINT.to_le_bytes());
+        buffer[4..6].copy_from_slice(&(data_len as u16).to_le_bytes());
+        buffer[8..10].copy_from_slice(&0u16.to_le_bytes());
+        buffer[10..12].copy_from_slice(&(substitute_bytes as u16).to_le_bytes());
+        buffer[12..14].copy_from_slice(&(print_offset as u16).to_le_bytes());
+        buffer[14..16].copy_from_slice(&(print_bytes as u16).to_le_bytes());
+        for (i, unit) in path_buffer.iter().enumerate() {
+            buffer[16 + i * 2..16 + i * 2 + 2].copy_from_slice(&unit.to_le_bytes());
+        }
+
+        let mut wide_link: Vec<u16> = format!(r"\\?\{}", plain_path(&absolute_link)).encode_utf16().collect();
+        wide_link.push(0);
+        unsafe {
+            let handle = CreateFileW(
+                wide_link.as_ptr(),
+                GENERIC_WRITE,
+                FILE_SHARE_READ_WRITE,
+                std::ptr::null(),
+                OPEN_EXISTING,
+                FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+                std::ptr::null_mut(),
+            );
+            if handle == INVALID_HANDLE_VALUE {
+                return Err(format!("打开链接目录失败: {}", std::io::Error::last_os_error()));
+            }
+            let mut returned = 0u32;
+            let ok = DeviceIoControl(
+                handle,
+                FSCTL_SET_REPARSE_POINT,
+                buffer.as_ptr() as *const _,
+                buffer.len() as u32,
+                std::ptr::null_mut(),
+                0,
+                &mut returned,
+                std::ptr::null_mut(),
+            );
+            let err = std::io::Error::last_os_error();
+            CloseHandle(handle);
+            if ok == 0 {
+                return Err(format!("设置目录联接失败: {err}"));
+            }
+        }
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = fs::remove_dir(&absolute_link);
+    }
+    result
 }
 
 /// 删除 junction（只删链接本身，不碰目标）
@@ -280,13 +359,14 @@ pub(crate) fn assigned_skills_with_modes(
     let dir = Path::new(&agent.skills_dir);
     let mut assigned = Vec::new();
     let mut modes = std::collections::HashMap::new();
+    // 整目录链接（旧 _common 模式）对每个技能都成立，只判断一次。
+    let whole_root = is_junction(dir) || same_target(dir, Path::new(root));
     super::scan::visit_skills(root, |target, name, _, key| {
         let link = dir.join(name);
         if !link.join("SKILL.md").is_file() {
             return;
         }
-        let linked = (is_junction(&link) || is_junction(dir) || same_target(dir, Path::new(root)))
-            && same_target(&link, &target);
+        let linked = (is_junction(&link) || whole_root) && same_target(&link, &target);
         if linked {
             modes.insert(key.clone(), "junction".into());
             assigned.push(key);
@@ -306,6 +386,11 @@ pub(crate) fn assigned_skills(agent: &AgentDef, root: &str) -> Vec<String> {
 
 /// 计算期望状态 vs 实际状态的差异
 pub fn compute_diff(agent: &AgentDef, cfg: &AppConfig) -> Vec<DiffItem> {
+    let links = scan_agent_links(Path::new(&agent.skills_dir));
+    compute_diff_with_links(agent, cfg, &links)
+}
+
+fn compute_diff_with_links(agent: &AgentDef, cfg: &AppConfig, links: &AgentLinks) -> Vec<DiffItem> {
     let mut diff = Vec::new();
     let skills_dir = Path::new(&agent.skills_dir);
     let skills_root = &cfg.skills_root;
@@ -314,8 +399,6 @@ pub fn compute_diff(agent: &AgentDef, cfg: &AppConfig) -> Vec<DiffItem> {
         .get(&agent.id)
         .map(|c| c.enabled_skills.clone())
         .unwrap_or_default();
-    let links = scan_agent_links(skills_dir);
-
     // 1. 整目录链接（旧 _common 模式）处理
     if let Some(parent_t) = &links.parent_link {
         if within_root(skills_root, parent_t) {
@@ -699,155 +782,9 @@ pub fn deploy(agent: &AgentDef, cfg: &AppConfig, dry_run: bool) -> DeployResult 
     DeployResult { ok: errs == 0, actions, summary }
 }
 
-/// 回滚最近一次部署（反向执行其动作）
-pub fn rollback_last(cfg: &AppConfig, agent_id: &str) -> DeployResult {
-    let entry = cfg.audit.iter().rev()
-        .take_while(|a| a.action != "classify_skills")
-        .find(|a| a.agent_id == agent_id);
-    let Some(entry) = entry else {
-        return DeployResult {
-            ok: false,
-            actions: Vec::new(),
-            summary: if cfg.audit.iter().any(|a| a.action == "classify_skills") {
-                "分类迁移前的部署记录仅供查阅，请使用迁移备份恢复；当前没有可回滚的新部署".into()
-            } else { "没有可回滚的部署记录".into() },
-        };
-    };
-    let mut actions = Vec::new();
-    let mut errs = 0usize;
-    for a in entry.actions.iter().rev() {
-        match a.kind.as_str() {
-            "create_link" => {
-                let link = Path::new(&a.link_path);
-                if a.ok && is_junction(link) && junction_target(link).is_some_and(|t| same_target(&t, Path::new(&a.target))) {
-                    match remove_junction(link) {
-                        Ok(()) => actions.push(DeployAction {
-                            kind: "remove_link".into(),
-                            skill_key: a.skill_key.clone(),
-                            link_path: a.link_path.clone(),
-                            target: a.target.clone(),
-                            ok: true,
-                            message: "回滚：已移除链接".into(),
-                        }),
-                        Err(e) => {
-                            errs += 1;
-                            actions.push(DeployAction {
-                                kind: "remove_link".into(),
-                                skill_key: a.skill_key.clone(),
-                                link_path: a.link_path.clone(),
-                                target: a.target.clone(),
-                                ok: false,
-                                message: e,
-                            });
-                        }
-                    }
-                } else if a.ok && fs::symlink_metadata(link).is_ok() {
-                    errs += 1;
-                    actions.push(DeployAction {
-                        ok: false,
-                        message: "链接已被外部修改，拒绝回滚".into(),
-                        ..a.clone()
-                    });
-                }
-            }
-            "remove_link" => {
-                let target = Path::new(&a.target);
-                if a.ok && !a.target.is_empty() {
-                    match create_junction(Path::new(&a.link_path), target) {
-                        Ok(()) => actions.push(DeployAction {
-                            kind: "create_link".into(),
-                            skill_key: a.skill_key.clone(),
-                            link_path: a.link_path.clone(),
-                            target: a.target.clone(),
-                            ok: true,
-                            message: "回滚：已恢复链接".into(),
-                        }),
-                        Err(e) => {
-                            errs += 1;
-                            actions.push(DeployAction {
-                                kind: "create_link".into(),
-                                skill_key: a.skill_key.clone(),
-                                link_path: a.link_path.clone(),
-                                target: a.target.clone(),
-                                ok: false,
-                                message: e,
-                            });
-                        }
-                    }
-                }
-            }
-            "copy_skill" => {
-                let dest = Path::new(&a.link_path);
-                if a.ok && is_managed_copy_of(dest, Path::new(&a.target)) {
-                    match remove_managed_copy(dest, Some(Path::new(&a.target)), None) {
-                        Ok(()) => actions.push(DeployAction {
-                            kind: "remove_copy".into(),
-                            skill_key: a.skill_key.clone(),
-                            link_path: a.link_path.clone(),
-                            target: a.target.clone(),
-                            ok: true,
-                            message: "回滚：已移除复制副本".into(),
-                        }),
-                        Err(e) => {
-                            errs += 1;
-                            actions.push(DeployAction {
-                                kind: "remove_copy".into(),
-                                skill_key: a.skill_key.clone(),
-                                link_path: a.link_path.clone(),
-                                target: a.target.clone(),
-                                ok: false,
-                                message: e,
-                            });
-                        }
-                    }
-                } else if a.ok && fs::symlink_metadata(dest).is_ok() {
-                    errs += 1;
-                    actions.push(DeployAction {
-                        ok: false,
-                        message: "目录已被外部修改，拒绝回滚".into(),
-                        ..a.clone()
-                    });
-                }
-            }
-            "remove_copy" => {
-                let target = Path::new(&a.target);
-                if a.ok && !a.target.is_empty() {
-                    match copy_skill_dir(Path::new(&a.link_path), target, &a.skill_key) {
-                        Ok(()) => actions.push(DeployAction {
-                            kind: "copy_skill".into(),
-                            skill_key: a.skill_key.clone(),
-                            link_path: a.link_path.clone(),
-                            target: a.target.clone(),
-                            ok: true,
-                            message: "回滚：已恢复复制副本".into(),
-                        }),
-                        Err(e) => {
-                            errs += 1;
-                            actions.push(DeployAction {
-                                kind: "copy_skill".into(),
-                                skill_key: a.skill_key.clone(),
-                                link_path: a.link_path.clone(),
-                                target: a.target.clone(),
-                                ok: false,
-                                message: e,
-                            });
-                        }
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-    DeployResult {
-        ok: errs == 0,
-        actions,
-        summary: if errs == 0 { "回滚完成".into() } else { format!("回滚完成（{errs} 个失败）") },
-    }
-}
-
 /// 将 Agent 目录下属于当前技能库且形态与 `target_mode` 不同的受管技能转换（软连接 ↔ 直接复制）。
 /// `only_skill_key` 为 `Some` 时仅转换该指定技能；为 `None` 时转换全部不同形态的受管技能。
-/// 每个技能先移除旧形态再落盘新形态，失败时自动恢复原形态；动作顺序兼容 `rollback_last` 逆序回滚。
+/// 每个技能先移除旧形态再落盘新形态，失败时自动恢复原形态。
 pub fn convert_deploy_mode(
     agent: &AgentDef,
     cfg: &AppConfig,
@@ -1069,7 +1006,7 @@ pub fn agent_status(agent: &AgentDef, cfg: &AppConfig) -> AgentStatus {
         }
         _ => 0,
     };
-    let diff = compute_diff(agent, cfg);
+    let diff = compute_diff_with_links(agent, cfg, &links);
     let has_action = diff.iter().any(|d| matches!(d.kind.as_str(), "to_create" | "to_remove" | "to_replace" | "expand_parent_link"));
     let drift = has_action || parent_internal;
     let message = if !dir_ok {
@@ -1205,21 +1142,6 @@ mod tests {
     }
 
     #[test]
-    fn rollback_never_replays_targets_from_before_classification() {
-        let mut cfg = AppConfig::default();
-        let entry = |action: &str, agent_id: &str| AuditEntry {
-            id: action.into(), ts: 1, action: action.into(), agent_id: agent_id.into(),
-            detail: String::new(), actions: Vec::new(),
-        };
-        cfg.audit = vec![entry("deploy", "agent"), entry("classify_skills", "")];
-        let result = rollback_last(&cfg, "agent");
-        assert!(!result.ok);
-        assert!(result.summary.contains("分类迁移"));
-        cfg.audit.push(entry("deploy", "agent"));
-        assert!(rollback_last(&cfg, "agent").ok);
-    }
-
-    #[test]
     fn junction_create_and_remove() {
         let tmp = crate::commands::test_scratch("test_junction");
         std::fs::create_dir_all(tmp.join("target")).unwrap();
@@ -1255,14 +1177,12 @@ mod tests {
                     enabled_skills: vec!["开发/code".into()],
                 },
             )]),
-            audit: Vec::new(),
             market_sources: Vec::new(),
             skill_meta: std::collections::HashMap::new(),
             token_budget: 8000,
             agent_preferences: HashMap::new(),
             builtin_sources: Vec::new(),
             default_deploy_mode: "junction".into(),
-            presets: Vec::new(),
             projects: Vec::new(),
             tray_enabled: true,
         };
@@ -1295,114 +1215,6 @@ mod tests {
     }
 
     #[test]
-    fn rollback_undoes_creation() {
-        let tmp = crate::commands::test_scratch("test_rb");
-        let root = tmp.join("lib");
-        std::fs::create_dir_all(&root).unwrap();
-        write_skill(&root, "开发", "code");
-
-        let agent_dir = tmp.join("agent_skills");
-        std::fs::create_dir_all(&agent_dir).unwrap();
-        let agent = AgentDef {
-            id: "test".into(),
-            name: "Test".into(),
-            skills_dir: agent_dir.to_string_lossy().to_string(),
-            builtin: true,
-        };
-        let cfg = AppConfig {
-            skill_link_backups: Vec::new(),
-            skills_root: root.to_string_lossy().to_string(),
-            agents: Vec::new(),
-            agent_configs: HashMap::from([(
-                "test".into(),
-                crate::models::AgentConfig {
-                    enabled_skills: vec!["开发/code".into()],
-                },
-            )]),
-            audit: Vec::new(),
-            market_sources: Vec::new(),
-            skill_meta: std::collections::HashMap::new(),
-            token_budget: 8000,
-            agent_preferences: HashMap::new(),
-            builtin_sources: Vec::new(),
-            default_deploy_mode: "junction".into(),
-            presets: Vec::new(),
-            projects: Vec::new(),
-            tray_enabled: true,
-        };
-        let result = deploy(&agent, &cfg, false);
-        assert!(result.ok);
-        assert!(is_junction(&agent_dir.join("code")));
-
-        // 记录部署动作到审计
-        let mut cfg2 = cfg.clone();
-        cfg2.audit.push(crate::models::AuditEntry {
-            id: "t".into(),
-            ts: 1,
-            action: "deploy".into(),
-            agent_id: "test".into(),
-            detail: "test".into(),
-            actions: result.actions.clone(),
-        });
-
-        // 回滚应撤销创建 → 移除链接
-        let rb = rollback_last(&cfg2, "test");
-        assert!(rb.ok, "回滚应成功: {}", rb.summary);
-        assert!(
-            !agent_dir.join("code").exists(),
-            "回滚后已创建的链接应被移除"
-        );
-        assert!(root.join("开发").join("code").is_dir(), "源文件不受影响");
-        let _ = std::fs::remove_dir_all(&tmp);
-    }
-
-    #[test]
-    fn rollback_restores_removed() {
-        let tmp = crate::commands::test_scratch("test_rb2");
-        let root = tmp.join("lib");
-        std::fs::create_dir_all(&root).unwrap();
-        write_skill(&root, "开发", "code");
-        let agent_dir = tmp.join("agent_skills");
-        std::fs::create_dir_all(&agent_dir).unwrap();
-
-        // 构造一条包含 remove_link 的审计（目标仍存在）
-        let cfg = AppConfig {
-            skill_link_backups: Vec::new(),
-            skills_root: root.to_string_lossy().to_string(),
-            agents: Vec::new(),
-            agent_configs: HashMap::new(),
-            market_sources: Vec::new(),
-            skill_meta: std::collections::HashMap::new(),
-            audit: vec![crate::models::AuditEntry {
-                id: "t".into(),
-                ts: 1,
-                action: "deploy".into(),
-                agent_id: "test".into(),
-                detail: "test".into(),
-                actions: vec![DeployAction {
-                    kind: "remove_link".into(),
-                    skill_key: "开发/code".into(),
-                    link_path: agent_dir.join("code").to_string_lossy().to_string(),
-                    target: root.join("开发").join("code").to_string_lossy().to_string(),
-                    ok: true,
-                    message: "test".into(),
-                }],
-            }],
-            token_budget: 8000,
-            agent_preferences: HashMap::new(),
-            builtin_sources: Vec::new(),
-            default_deploy_mode: "junction".into(),
-            presets: Vec::new(),
-            projects: Vec::new(),
-            tray_enabled: true,
-        };
-        let rb = rollback_last(&cfg, "test");
-        assert!(rb.ok, "回滚应成功: {}", rb.summary);
-        assert!(is_junction(&agent_dir.join("code")), "回滚应重建被移除的链接");
-        let _ = std::fs::remove_dir_all(&tmp);
-    }
-
-    #[test]
     fn import_existing_from_parent_link() {
         let tmp = crate::commands::test_scratch("test_import");
         let root = tmp.join("lib");
@@ -1419,14 +1231,12 @@ mod tests {
             skills_root: root.to_string_lossy().to_string(),
             agents: Vec::new(),
             agent_configs: HashMap::new(),
-            audit: Vec::new(),
             market_sources: Vec::new(),
             skill_meta: std::collections::HashMap::new(),
             token_budget: 8000,
             agent_preferences: HashMap::new(),
             builtin_sources: Vec::new(),
             default_deploy_mode: "junction".into(),
-            presets: Vec::new(),
             projects: Vec::new(),
             tray_enabled: true,
         };
@@ -1459,14 +1269,12 @@ mod tests {
             skills_root: root.to_string_lossy().to_string(),
             agents: Vec::new(),
             agent_configs: HashMap::new(),
-            audit: Vec::new(),
             market_sources: Vec::new(),
             skill_meta: std::collections::HashMap::new(),
             token_budget: 8000,
             agent_preferences: HashMap::new(),
             builtin_sources: Vec::new(),
             default_deploy_mode: "junction".into(),
-            presets: Vec::new(),
             projects: Vec::new(),
             tray_enabled: true,
         };
@@ -1482,7 +1290,7 @@ mod tests {
     }
 
     #[test]
-    fn copy_mode_deploy_sync_switch_and_rollback() {
+    fn copy_mode_deploy_sync_switch_and_convert() {
         let tmp = crate::commands::test_scratch("test_copy_mode");
         let root = tmp.join("lib");
         std::fs::create_dir_all(&root).unwrap();
@@ -1578,21 +1386,11 @@ mod tests {
         assert_eq!(mixed_st.assigned_modes.get("开发/code").map(String::as_str), Some("copy"));
         assert_eq!(mixed_st.assigned_modes.get("开发/alpha").map(String::as_str), Some("junction"));
 
-        // 4) 显式按需转换为直接复制（单技能指定），并验证可回滚恢复原软连接
+        // 4) 显式按需转换为直接复制（单技能指定），只动目标技能，源文件保持完整
         let conv = convert_deploy_mode(&agent, &cfg, "copy", Some("开发/alpha"));
         assert!(conv.ok, "显式转换为直接复制应成功: {}", conv.summary);
         assert!(!is_junction(&alpha_path) && read_copy_marker(&alpha_path).is_some(), "alpha 应已转为复制副本");
-        cfg.audit.push(AuditEntry {
-            id: "rb-convert".into(),
-            ts: 1,
-            action: "deploy".into(),
-            agent_id: "antigravity".into(),
-            detail: "convert".into(),
-            actions: conv.actions,
-        });
-        let rb = rollback_last(&cfg, "antigravity");
-        assert!(rb.ok, "转换操作应可回滚: {}", rb.summary);
-        assert!(is_junction(&alpha_path), "回滚后 alpha 应恢复为原软连接");
+        assert!(!is_junction(&deployed) && read_copy_marker(&deployed).is_some(), "未指定的 code 应保持复制副本");
         assert!(root.join("开发/code/SKILL.md").is_file(), "技能库源文件不受影响");
 
         // 5) 未带标记的外部实体目录拒绝删除
@@ -1602,5 +1400,30 @@ mod tests {
         assert!(remove_managed_copy(&ext, None, Some(&cfg.skills_root)).is_err());
         assert!(ext.join("custom.txt").is_file());
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn effective_mode_follows_global_default_then_agent_override() {
+        let mut cfg = AppConfig::default();
+        for id in ["claude", "codex", "gemini"] {
+            cfg.agents.push(AgentDef {
+                id: id.into(),
+                name: id.into(),
+                skills_dir: format!("C:/tmp/{id}"),
+                builtin: true,
+            });
+        }
+        assert_eq!(effective_deploy_mode(&cfg, "claude"), "junction", "未设置时跟随全局软连接");
+        cfg.default_deploy_mode = "copy".into();
+        assert_eq!(effective_deploy_mode(&cfg, "claude"), "copy", "切换全局默认后立即生效");
+        cfg.agent_preferences.entry("codex".into()).or_default().deploy_mode = "junction".into();
+        assert_eq!(effective_deploy_mode(&cfg, "codex"), "junction", "Agent 单独设置优先于全局默认");
+        cfg.default_deploy_mode = "junction".into();
+        cfg.agent_preferences.entry("gemini".into()).or_default().deploy_mode = "copy".into();
+        assert_eq!(effective_deploy_mode(&cfg, "gemini"), "copy", "单独复制不受全局软连接影响");
+        assert_eq!(effective_deploy_mode(&cfg, "claude"), "junction");
+        assert_eq!(crate::commands::agent_policy::clear_deploy_mode_overrides(&mut cfg), 2);
+        assert_eq!(effective_deploy_mode(&cfg, "gemini"), "junction", "清除覆盖后重新跟随全局默认");
+        assert_eq!(crate::commands::agent_policy::clear_deploy_mode_overrides(&mut cfg), 0);
     }
 }

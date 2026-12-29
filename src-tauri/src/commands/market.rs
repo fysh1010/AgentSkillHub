@@ -1022,6 +1022,178 @@ pub fn github_install(repo: &str, skill_path: &str, skills_root: &str) -> Result
     github_install_named(repo, Some(skill_path), skills_root, name)
 }
 
+// ================= 通用 Git 仓库导入 =================
+
+#[derive(Clone, serde::Serialize)]
+pub struct GitSkillCandidate {
+    pub name: String,
+    pub path: String,
+    pub description: String,
+}
+
+fn valid_git_url(url: &str) -> bool {
+    let url = url.trim();
+    !url.is_empty()
+        && url.len() <= 2048
+        && !url.starts_with('-')
+        && !url.chars().any(|c| c.is_control() || c.is_whitespace())
+        && (url.starts_with("https://")
+            || url.starts_with("http://")
+            || url.starts_with("ssh://")
+            || url.starts_with("git://")
+            || url.starts_with("file://")
+            || (url.starts_with("git@") && url.contains(':')))
+}
+
+fn valid_git_reference(reference: &str) -> bool {
+    let reference = reference.trim();
+    reference.len() <= 200
+        && !reference.starts_with('-')
+        && !reference.chars().any(|c| c.is_control() || c.is_whitespace() || "<>\\".contains(c))
+}
+
+/// 浅克隆到独立临时目录；调用方持有 TempRepo，Drop 时清理。凭据提示一律关闭，
+/// 私有仓库由本机已有 SSH key / credential helper 决定，本工具不读取也不保存凭据。
+struct TempRepo {
+    path: PathBuf,
+}
+impl Drop for TempRepo {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.path);
+    }
+}
+
+fn clone_repo(url: &str, reference: &str) -> Result<TempRepo, String> {
+    let url = url.trim().trim_end_matches('/');
+    if !valid_git_url(url) {
+        return Err("请输入有效的 Git 仓库地址（https://、ssh:// 或 git@host:owner/repo.git）".into());
+    }
+    let reference = reference.trim();
+    if !valid_git_reference(reference) {
+        return Err("分支或标签名称无效".into());
+    }
+    let unique = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|e| e.to_string())?.as_nanos();
+    let dest = std::env::temp_dir().join(format!("ash_git_{}_{unique}", std::process::id()));
+    std::fs::create_dir(&dest).map_err(|e| format!("创建临时目录失败: {e}"))?;
+    let mut cmd = crate::commands::hidden_command("git");
+    cmd.env("GIT_TERMINAL_PROMPT", "0")
+        .args(["-c", "credential.helper=", "-c", "http.lowSpeedLimit=1000", "-c", "http.lowSpeedTime=60", "clone", "--depth", "1", "--single-branch", "--no-tags"]);
+    if !reference.is_empty() {
+        cmd.args(["--branch", reference]);
+    }
+    cmd.arg("--").arg(url).arg(&dest);
+    let out = cmd.output().map_err(|e| {
+        let _ = std::fs::remove_dir_all(&dest);
+        format!("调用 git 失败（请确认已安装 Git）: {e}")
+    })?;
+    if !out.status.success() {
+        let _ = std::fs::remove_dir_all(&dest);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let tail: Vec<&str> = stderr.lines().filter(|l| !l.trim().is_empty()).rev().take(4).collect();
+        return Err(format!("克隆失败: {}", tail.into_iter().rev().collect::<Vec<_>>().join(" | ")));
+    }
+    Ok(TempRepo { path: dest })
+}
+
+fn collect_git_skills(root: &Path) -> Vec<GitSkillCandidate> {
+    fn walk(root: &Path, dir: &Path, depth: usize, visited: &mut usize, out: &mut Vec<GitSkillCandidate>) {
+        if depth > 6 || *visited >= 4000 || out.len() >= 500 {
+            return;
+        }
+        *visited += 1;
+        let marker = dir.join("SKILL.md");
+        if marker.is_file() {
+            if let Ok(rel) = dir.strip_prefix(root) {
+                let rel = rel.to_string_lossy().replace('\\', "/");
+                let (name, _, description, _, _) = scan::read_skill_md_pub(&marker);
+                if !rel.is_empty() && !name.is_empty() && !description.is_empty() {
+                    out.push(GitSkillCandidate { name, path: rel, description });
+                }
+            }
+            return;
+        }
+        let Ok(entries) = std::fs::read_dir(dir) else { return };
+        let mut children: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+        children.sort();
+        for child in children {
+            if !child.is_dir() {
+                continue;
+            }
+            let Some(name) = child.file_name().and_then(|n| n.to_str()) else { continue };
+            if matches!(name, ".git" | "node_modules" | "target" | "dist" | "build" | ".next" | ".venv" | "__pycache__") || name.starts_with('.') {
+                continue;
+            }
+            walk(root, &child, depth + 1, visited, out);
+        }
+    }
+    if std::fs::symlink_metadata(root).is_ok_and(|m| m.file_type().is_symlink()) {
+        return Vec::new();
+    }
+    let mut visited = 0;
+    let mut out = Vec::new();
+    walk(root, root, 0, &mut visited, &mut out);
+    out
+}
+
+/// 克隆并列出仓库里可作为技能的目录；不执行仓库内任何脚本。
+#[tauri::command]
+pub async fn git_repo_preview(url: String, reference: String) -> Result<Vec<GitSkillCandidate>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let repo = clone_repo(&url, &reference)?;
+        Ok(collect_git_skills(&repo.path))
+    })
+    .await
+    .map_err(|e| format!("读取仓库任务失败: {e}"))?
+}
+
+/// 把仓库中明确勾选的技能复制进中央仓库；逐个定位并遵循同名冲突与分类校验。
+#[tauri::command]
+pub async fn git_install_skills(
+    url: String, reference: String, paths: Vec<String>, category: String, force: bool, skills_root: String,
+) -> Result<Vec<String>, String> {
+    if skills_root.is_empty() || !Path::new(&skills_root).is_absolute() {
+        return Err("中央技能库位置无效".into());
+    }
+    if paths.is_empty() || paths.len() > 100 {
+        return Err("请选择要安装的技能".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let repo = clone_repo(&url, &reference)?;
+        let root_canon = std::fs::canonicalize(&repo.path).map_err(|e| e.to_string())?;
+        let archive = Path::new(&skills_root).join("_archive");
+        checked_library_dir(Path::new(&skills_root), &archive)?;
+        std::fs::create_dir_all(&archive).map_err(|e| e.to_string())?;
+        let unique = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|e| e.to_string())?.as_nanos();
+        let staging = archive.join(format!("git-install-{}-{unique}", std::process::id()));
+        std::fs::create_dir(&staging).map_err(|e| e.to_string())?;
+        let result = (|| -> Result<Vec<String>, String> {
+            let candidates = collect_git_skills(&repo.path);
+            let mut installed = Vec::new();
+            for chosen in &paths {
+                validate_repository_path(chosen)?;
+                let Some(candidate) = candidates.iter().find(|c| &c.path == chosen) else {
+                    return Err(format!("仓库中不存在技能目录: {chosen}"));
+                };
+                let source = root_canon.join(chosen);
+                let canonical = std::fs::canonicalize(&source).map_err(|e| e.to_string())?;
+                if !canonical.starts_with(&root_canon) || !canonical.join("SKILL.md").is_file() {
+                    return Err(format!("技能路径无效: {chosen}"));
+                }
+                let folder = source.file_name().and_then(|n| n.to_str()).unwrap_or(&candidate.name);
+                let plan = prepare_install(&skills_root, folder, force, &category)?;
+                let staged = staging.join(format!("skill-{}", installed.len()));
+                copy_dir_all(&canonical, &staged)?;
+                installed.push(commit_install(&skills_root, &plan, &staged)?);
+            }
+            Ok(installed)
+        })();
+        let _ = std::fs::remove_dir_all(&staging);
+        result
+    })
+    .await
+    .map_err(|e| format!("安装任务失败: {e}"))?
+}
+
 pub(crate) fn extract_github_skill(archive: &Path, destination: &Path, skill_path: Option<&str>, name: &str) -> Result<PathBuf, String> {
     std::fs::create_dir_all(destination).map_err(|e| format!("创建解压目录失败: {e}"))?;
     // Locate using only skill markers first. Unrelated repository files can

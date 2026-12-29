@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { getCurrentInstance, markRaw, onErrorCaptured, onMounted, ref, shallowRef, watch, type Component, type ComponentInternalInstance } from "vue";
+import { getCurrentInstance, markRaw, onBeforeUnmount, onErrorCaptured, onMounted, ref, shallowRef, watch, type Component, type ComponentInternalInstance } from "vue";
 import { navigate } from "../store";
 import { pageName, type PageId } from "../navigation";
 
-const props = defineProps<{ page: PageId }>();
+const props = defineProps<{ page: PageId; ready?: boolean }>();
 const loaders: Record<PageId, () => Promise<{ default: Component }>> = {
   dashboard: () => import("../views/Dashboard.vue"),
   skills: () => import("../views/Skills.vue"),
@@ -11,9 +11,6 @@ const loaders: Record<PageId, () => Promise<{ default: Component }>> = {
   agents: () => import("../views/AgentsPage.vue"),
   mcp: () => import("../views/McpManager.vue"),
   workspaces: () => import("../views/Workspaces.vue"),
-  presets: () => import("../views/Presets.vue"),
-  audit: () => import("../views/AuditView.vue"),
-  backups: () => import("../views/Backups.vue"),
   settings: () => import("../views/Settings.vue"),
 };
 const view = shallowRef<Component>();
@@ -58,23 +55,33 @@ async function loadPage() {
 }
 watch(() => props.page, loadPage, { immediate: true });
 
-// 首屏完成后利用空闲时间预取其余页面，并把组件放入缓存，之后切页只做渲染。
+// 首屏稳定后逐个预取其余页面；模块之间留出空隙，避免预取与启动、切页争抢主线程。
 let prefetched = false;
+let disposed = false;
+let prefetchTimer: number | undefined;
 function prefetchPages() {
-  if (prefetched) return;
+  if (prefetched || props.ready === false) return;
   prefetched = true;
-  for (const id of Object.keys(loaders) as PageId[]) {
-    if (cache.has(id)) continue;
+  const queue = (Object.keys(loaders) as PageId[]).filter(id => id !== props.page && !cache.has(id));
+  const next = () => {
+    if (disposed) return;
+    const id = queue.shift();
+    if (!id) return;
     void loaders[id]()
       .then(module => { if (!cache.has(id)) cache.set(id, markRaw(module.default)); })
-      .catch(() => {});
-  }
+      .catch(() => {})
+      .finally(() => {
+        if (!disposed) prefetchTimer = window.setTimeout(next, 160);
+      });
+  };
+  prefetchTimer = window.setTimeout(next, 900);
 }
-onMounted(() => {
-  const idle = (window as Window & { requestIdleCallback?: (cb: () => void, options?: { timeout: number }) => void }).requestIdleCallback;
-  if (idle) idle(prefetchPages, { timeout: 3000 });
-  else window.setTimeout(prefetchPages, 1500);
+watch(() => props.ready, prefetchPages);
+onBeforeUnmount(() => {
+  disposed = true;
+  if (prefetchTimer !== undefined) window.clearTimeout(prefetchTimer);
 });
+onMounted(prefetchPages);
 onErrorCaptured((cause, source) => {
   let pageRoot: ComponentInternalInstance | null = source?.$ ?? null;
   while (pageRoot?.parent && pageRoot.parent !== boundary) pageRoot = pageRoot.parent;

@@ -170,7 +170,7 @@ async function copyLogs() {
 </template>
 
 <style scoped>
-.sync-card { margin-bottom:18px; }.sync-card h3 { font-size:15px; }.sync-card p { font-size:12px; line-height:1.8; color:var(--muted); margin:10px 0; }.sync-card label { display:block; font-size:12px; margin:12px 0; }.sync-card input { margin-top:6px; }.sync-actions { display:flex; align-items:center; flex-wrap:wrap; gap:10px; }.sync-result { white-space:pre-wrap; overflow-wrap:anywhere; }.sync-result.failed { color:var(--red); }
+.sync-card { margin-bottom:18px; }.sync-card h3 { font-size:15px; }.sync-card p { font-size:12px; line-height:1.8; color:var(--muted); margin:10px 0; }.sync-card label { display:block; font-size:12px; margin:12px 0; }.sync-card input { margin-top:6px; }.sync-card .sync-mode { display:flex; align-items:center; gap:8px; }.sync-card .sync-mode input { margin-top:0; flex:0 0 auto; }.sync-actions { display:flex; align-items:center; flex-wrap:wrap; gap:10px; }.sync-result { white-space:pre-wrap; overflow-wrap:anywhere; }.sync-result.failed { color:var(--red); }
 .sync-progress { margin-top:14px; }
 .sync-progress-label { display:flex; justify-content:space-between; flex-wrap:wrap; gap:6px 12px; font-size:12px; color:var(--muted); }
 .sync-progress progress { display:block; width:100%; height:8px; margin-top:8px; accent-color:var(--accent); }

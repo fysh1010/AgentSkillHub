@@ -54,7 +54,7 @@ function onImageError() {
   height: 36px;
   flex-shrink: 0;
   border: 1px solid;
-  border-radius: 10px;
+  border-radius: var(--radius);
   box-shadow: var(--glass-highlight);
   overflow: hidden;
 }

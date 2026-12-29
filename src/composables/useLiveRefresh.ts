@@ -4,9 +4,9 @@ import { discovery, discoverMachine, store } from "../store";
 
 export const liveRefresh = reactive({ refreshing: false, lastUpdated: 0, error: "" });
 
-const POLL_INTERVAL_MS = 5_000;
-const MAX_POLL_INTERVAL_MS = 30_000;
-const PERIODIC_DISCOVERY_MS = 300_000;
+const POLL_INTERVAL_MS = 6_000;
+const MAX_POLL_INTERVAL_MS = 45_000;
+const PERIODIC_DISCOVERY_MS = 600_000;
 
 /** 无需新增系统依赖：仅在窗口可见时检查目录指纹，最小化后台唤醒与内存抖动。
  *  连续无变更时逐步拉长轮询间隔（5s → 30s），检测到变更或窗口重新激活时回到最短间隔。 */
@@ -84,10 +84,7 @@ export function useLiveRefresh() {
   onMounted(() => {
     window.addEventListener("focus", wake);
     document.addEventListener("visibilitychange", wake);
-    // 启动后立即记录基线，避免窗口初始化到首次轮询之间的变更被当成基线吞掉。
-    void workspaceStamp()
-      .then(stamp => { if (!stopped && previous === undefined) previous = stamp; })
-      .catch(() => {});
+    // 基线改由首轮轮询记录：启动瞬间不再与首屏扫描同时遍历整棵技能库。
     schedule();
   });
 

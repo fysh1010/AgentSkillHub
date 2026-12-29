@@ -435,14 +435,18 @@ mod tests {
                     enabled_skills: vec!["alpha".into(), "beta".into()],
                 },
             )]),
-            audit: Vec::new(),
             market_sources: Vec::new(),
             skill_meta: std::collections::HashMap::new(),
             token_budget: 8000,
-            agent_preferences: HashMap::new(),
+            agent_preferences: HashMap::from([(
+                "test".into(),
+                crate::models::AgentPreference {
+                    enabled: true,
+                    ..Default::default()
+                },
+            )]),
             builtin_sources: Vec::new(),
             default_deploy_mode: "junction".into(),
-            presets: Vec::new(),
             projects: Vec::new(),
             tray_enabled: true,
         }
@@ -568,7 +572,7 @@ mod tests {
         write_skill(&root,"alpha"); write_skill(&root,"beta");
         crate::commands::deploy::create_junction(&agent.join("alpha"),&root.join("alpha")).unwrap();
         let mut cfg=base_cfg(&root,&agent);
-        cfg.agent_preferences.entry("test".into()).or_default();
+        cfg.agent_preferences.get_mut("test").unwrap().enabled = false;
         let error=delete_skill(&mut cfg,"alpha").unwrap_err();
         assert!(error.contains("尚未允许配置"));
         assert!(root.join("alpha/SKILL.md").is_file());
@@ -636,6 +640,9 @@ mod tests {
                 skills_subdir: ".claude/skills".into(),
                 deploy_mode: "junction".into(),
                 enabled_skills: vec!["alpha".into(), "beta".into()],
+
+                disabled_skills: Vec::new(),
+                paused: false,
             }],
         });
 
@@ -667,6 +674,9 @@ mod tests {
                 skills_subdir: ".claude/skills".into(),
                 deploy_mode: "junction".into(),
                 enabled_skills: vec!["gone-skill".into(), "keep".into()],
+
+                disabled_skills: Vec::new(),
+                paused: false,
             }],
         });
         let target = root.join("gone-skill");

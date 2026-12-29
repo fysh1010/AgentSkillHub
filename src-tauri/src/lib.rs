@@ -73,6 +73,11 @@ fn set_tray_enabled(
     Ok(state.config.lock().unwrap().clone())
 }
 
+#[tauri::command]
+fn open_project_home() -> Result<(), String> {
+    commands::native::open_url("https://github.com/fysh1010/AgentSkillHub#readme")
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -117,6 +122,7 @@ pub fn run() {
             commands::updates::check_app_update,
             commands::updates::open_update_link,
             commands::get_sync_data,
+            commands::get_startup_sync_data,
             commands::workspace_stamp,
             commands::apply_skill_assignments,
             commands::adopt_agent_skill,
@@ -129,7 +135,6 @@ pub fn run() {
             commands::toggle_skill,
             commands::compute_diff_cmd,
             commands::deploy_cmd,
-            commands::rollback_cmd,
             commands::delete_skill,
             commands::edit::create_skill,
             commands::edit::create_skill_category,
@@ -137,8 +142,6 @@ pub fn run() {
             commands::edit::write_skill_content,
             commands::edit::relocate_skill,
             commands::edit::search_skill_content,
-            commands::clear_audit,
-            commands::audit_entries,
             commands::skill_icons,
             commands::refresh_status,
             commands::import_existing_links,
@@ -146,20 +149,23 @@ pub fn run() {
             commands::set_agent_management,
             commands::set_agent_deploy_mode,
             commands::set_default_deploy_mode,
-            commands::save_preset,
-            commands::delete_preset,
+            commands::reset_agent_deploy_modes,
             commands::projects::save_project,
             commands::projects::check_project_directory,
             commands::projects::remove_project,
+    commands::projects::prune_project_missing_skills,
             commands::projects::save_project_agent,
             commands::projects::remove_project_agent,
             commands::projects::project_agent_status,
             commands::projects::apply_project_assignments,
+            commands::projects::set_project_skill_paused,
+            commands::projects::set_project_agent_paused,
+            commands::projects::remove_project_skill,
             commands::projects::project_assignments,
             commands::projects::compute_project_diff,
             commands::projects::deploy_project,
-            commands::projects::rollback_project,
             commands::projects::detect_project_agents,
+            commands::projects::project_agent_dirs,
             commands::convert_agent_deploy_mode,
             commands::save_custom_agent,
             commands::market_sources,
@@ -176,6 +182,8 @@ pub fn run() {
             commands::market::skillsmp::market_skillsmp_access,
             commands::market::skillsmp::market_set_skillsmp_key,
             commands::market_install,
+            commands::market::git_repo_preview,
+            commands::market::git_install_skills,
             commands::builtin_source_skills,
             commands::adopt_builtin_skill,
             commands::save_builtin_source,
@@ -196,6 +204,7 @@ pub fn run() {
             commands::import_manifest,
             commands::latest_manifest,
             commands::reveal_path,
+            open_project_home,
             commands::mcp::mcp_inventory,
             commands::mcp::mcp_market_search,
             commands::mcp::mcp_market_sources,

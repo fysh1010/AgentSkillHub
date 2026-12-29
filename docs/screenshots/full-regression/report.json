@@ -1,0 +1,116 @@
+{
+  "identifier": "com.agentskillhub.validation.full-regression",
+  "isolatedHome": "D:\\Tools\\tmp\\agentskillhub-full-BbjzOr\\home",
+  "executedAt": "2026-12-28T14:48:40.272Z",
+  "checks": [
+    {
+      "name": "启动加载与配置归一：仪表盘渲染、deepseek 别名合并、未开启的 Agent 不进入部署同步",
+      "status": "passed"
+    },
+    {
+      "name": "本机扫描：已安装工具完整且无重复 DeepSeek，未安装工具不混入已安装列表",
+      "status": "passed"
+    },
+    {
+      "name": "技能库：列表/分类渲染、关键词搜索、Trae CN 图标加载正常",
+      "status": "passed"
+    },
+    {
+      "name": "技能详情：抽屉打开并渲染 SKILL.md 正文，可正常关闭",
+      "status": "passed"
+    },
+    {
+      "name": "新建技能：通过界面创建目录与 SKILL.md 并即时出现在列表",
+      "status": "passed"
+    },
+    {
+      "name": "点击即分配：技能行 Agent 图标点击后直接落地/撤销，无待应用条与预览弹窗",
+      "status": "passed"
+    },
+    {
+      "name": "全局分配与部署：勾选写入配置、创建 Junction、取消后清理链接",
+      "status": "passed"
+    },
+    {
+      "name": "部署同步：无「已安装尚未启用」提醒，未开启的 WorkBuddy/Gemini 不显示在同步列表",
+      "status": "passed"
+    },
+    {
+      "name": "本机工具：只显示已安装工具，筛选为全部/已启用/未启用，图标与开关状态正确",
+      "status": "passed"
+    },
+    {
+      "name": "自有技能：按 Agent 分组默认折叠，可展开/再次折叠查看技能",
+      "status": "passed"
+    },
+    {
+      "name": "MCP 服务：服务库/原配置读取、编辑器、位置指引与预览写入/还原均正常",
+      "status": "passed"
+    },
+    {
+      "name": "DeepSeek Harness MCP：cordis.patch.yml YAML patch 可读取/写入/还原并保留注释与 !!js；豆包 Doubao：应用内连接器指南正确展示且不误报未开启",
+      "status": "passed"
+    },
+    {
+      "name": "多 Agent 部署与文件夹核对：Codex/Claude 为 Junction，Trae CN/DeepSeek 为复制副本，项目目录链接已创建（6 张文件夹截图）",
+      "status": "passed"
+    },
+    {
+      "name": "项目工作区：项目自动选中并显示 3 个已分配技能，添加 Skill 抽屉正常开关",
+      "status": "passed"
+    },
+    {
+      "name": "新建项目：文件夹选择器支持输入/粘贴路径并回填，项目可创建",
+      "status": "passed"
+    },
+    {
+      "name": "外部删除识别：技能库删除 doc-writer 后项目自动清理失效分配与链接，数量同步为 2",
+      "status": "passed"
+    },
+    {
+      "name": "设置与备份：通用设置渲染正常，配置清单导出成功",
+      "status": "passed"
+    },
+    {
+      "name": "技能市场：市场页面与 Git 仓库安装弹窗可正常打开与关闭",
+      "status": "passed"
+    },
+    {
+      "name": "命令面板：快捷键入口按钮打开面板，Esc 关闭正常",
+      "status": "passed"
+    }
+  ],
+  "screenshots": [
+    "docs\\screenshots\\full-regression\\01-dashboard.png",
+    "docs\\screenshots\\full-regression\\02-skills-library.png",
+    "docs\\screenshots\\full-regression\\03-skill-detail.png",
+    "docs\\screenshots\\full-regression\\04-skill-create-modal.png",
+    "docs\\screenshots\\full-regression\\05-skill-created.png",
+    "docs\\screenshots\\full-regression\\05b-skill-direct-assign.png",
+    "docs\\screenshots\\full-regression\\06-agents-deploy-sync.png",
+    "docs\\screenshots\\full-regression\\07-agents-local-tools-all.png",
+    "docs\\screenshots\\full-regression\\08-agents-local-tools-enabled.png",
+    "docs\\screenshots\\full-regression\\09-agents-local-tools-disabled.png",
+    "docs\\screenshots\\full-regression\\10-owned-collapsed.png",
+    "docs\\screenshots\\full-regression\\11-owned-expanded.png",
+    "docs\\screenshots\\full-regression\\12-mcp-services.png",
+    "docs\\screenshots\\full-regression\\13-mcp-editor.png",
+    "docs\\screenshots\\full-regression\\12b-mcp-dsh-config.png",
+    "docs\\screenshots\\full-regression\\12c-mcp-doubao-guide.png",
+    "docs\\screenshots\\full-regression\\folder-01-codex-skills.png",
+    "docs\\screenshots\\full-regression\\folder-02-claude-skills.png",
+    "docs\\screenshots\\full-regression\\folder-03-trae-cn-copy.png",
+    "docs\\screenshots\\full-regression\\folder-04-trae-cn-copied-skill.png",
+    "docs\\screenshots\\full-regression\\folder-05-deepseek-copy.png",
+    "docs\\screenshots\\full-regression\\folder-06-project-codex-skills.png",
+    "docs\\screenshots\\full-regression\\14-project-workspace.png",
+    "docs\\screenshots\\full-regression\\15-project-add-skill-sheet.png",
+    "docs\\screenshots\\full-regression\\16-project-dialog-picked-path.png",
+    "docs\\screenshots\\full-regression\\17-project-after-external-delete.png",
+    "docs\\screenshots\\full-regression\\18-settings-general.png",
+    "docs\\screenshots\\full-regression\\19-backups-manifest.png",
+    "docs\\screenshots\\full-regression\\20-market.png",
+    "docs\\screenshots\\full-regression\\21-market-git-modal.png",
+    "docs\\screenshots\\full-regression\\22-command-palette.png"
+  ]
+}

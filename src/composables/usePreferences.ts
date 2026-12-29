@@ -1,23 +1,17 @@
 import { reactive, watch } from "vue";
+import { readStored, writeStored } from "../utils/storage";
 
 export type FontScale = "small" | "normal" | "large";
 const FONT_ZOOM: Record<FontScale, string> = { small: "0.92", normal: "1", large: "1.08" };
 
 function readFlag(key: string, fallback: boolean): boolean {
-  try {
-    const value = localStorage.getItem(key);
-    return value === null ? fallback : value === "1";
-  } catch {
-    return fallback;
-  }
+  const value = readStored(key, "");
+  return value === "" ? fallback : value === "1";
 }
 
 function readFontScale(): FontScale {
-  try {
-    const value = localStorage.getItem("ash.fontScale");
-    if (value === "small" || value === "normal" || value === "large") return value;
-  } catch { /* 本地存储不可用时使用默认值。 */ }
-  return "normal";
+  const value = readStored("ash.fontScale", "normal");
+  return value === "small" || value === "normal" || value === "large" ? value : "normal";
 }
 
 /** 轻量本地偏好：不涉及后端配置，刷新后保持。 */
@@ -36,15 +30,13 @@ function applyFontScale() {
 
 watch(
   () => prefs.autoTranslate,
-  value => {
-    try { localStorage.setItem("ash.autoTranslate", value ? "1" : "0"); } catch { /* 本地存储不可用时忽略。 */ }
-  }
+  value => writeStored("ash.autoTranslate", value ? "1" : "0")
 );
 
 watch(
   () => prefs.fontScale,
   value => {
-    try { localStorage.setItem("ash.fontScale", value); } catch { /* 本地存储不可用时忽略。 */ }
+    writeStored("ash.fontScale", value);
     applyFontScale();
   },
   { immediate: true }

@@ -1,37 +1,63 @@
 # AgentSkillHub
 
-**A desktop manager for agent skills and MCP configuration.**
+**A local desktop manager for AI agent skills and MCP configuration.**
 
-[简体中文](README.md) · [Download](https://github.com/fysh1010/AgentSkillHub/releases/latest) · [Contribute](CONTRIBUTING.md) · [Contributors wanted](https://github.com/fysh1010/AgentSkillHub/discussions/2)
+[简体中文](README.md) · [Download](https://github.com/fysh1010/AgentSkillHub/releases/latest) · [Usage](docs/USAGE.md) · [Test report](docs/TEST_REPORT.md) · [Contribute](CONTRIBUTING.md)
 
-![Skills library and inline agent allocation](docs/images/skills.png)
+Keep one central skill library and assign skills to selected agents globally or per project. AgentSkillHub also manages MCP definitions, skill marketplaces, encrypted backups and Git sync. It uses Vue 3, TypeScript, Rust and Tauri 2 with the system WebView.
 
-Keep one central skill library and assign skills to selected agents globally or per project. AgentSkillHub also manages MCP definitions, skill marketplaces, presets and encrypted backups. It uses Vue 3, TypeScript, Rust and Tauri 2, with the operating system WebView.
+The project is open source under MIT for learning, research and practical skills management. Third-party skills, dependencies and marks keep their own licenses and rights; see [copyright and attribution](COPYRIGHT.md).
 
-This is an open-source project for learning, research and practical skills management. Its original code is MIT-licensed; that includes commercial use subject to preserving applicable notices. An educational purpose does not replace third-party permission. Dependencies, third-party content and trademarks retain their respective rights. See [copyright and attribution](COPYRIGHT.md).
+## Interface previews
+
+Fresh screenshots captured from isolated demo data (no personal paths, configurations or secrets). Window layout is shared across platforms; system dialogs and link types follow the OS.
+
+| Skills: click an agent icon to assign | Agents: deploy sync |
+| --- | --- |
+| ![Skills library and direct agent assignment](docs/images/skills.png) | ![Agents deploy sync](docs/images/agents.png) |
+
+| Dashboard | Project workspace |
+| --- | --- |
+| ![Dashboard](docs/images/dashboard.png) | ![Project workspace](docs/images/workspaces.png) |
+
+| MCP: DeepSeek Harness | Doubao MCP guide |
+| --- | --- |
+| ![DeepSeek Harness MCP config](docs/images/mcp.png) | ![Doubao MCP guide](docs/images/mcp-doubao.png) |
+
+| Settings and deploy mode | Backups and manifest |
+| --- | --- |
+| ![Settings](docs/images/settings.png) | ![Backups manifest](docs/images/backups.png) |
+
+| Skill marketplace |
+| --- |
+| ![Skill marketplace](docs/images/market.png) |
+
+See the [full regression test report](docs/TEST_REPORT.md) for UI screenshots, real Agent folder captures and item-by-item verification.
 
 ## Features
 
-- List, three-column and four-column skill layouts; search, categories, favorites, tags and 48-item pagination.
-- Inline agent icons, per-agent toggles and previewed select-all / deselect-all / invert operations.
-- Windows junctions or macOS/Linux symlinks; managed-copy deployment is also available.
-- Skill editing, renaming, relocation, batch deletion, application trash and restoration.
-- Separate project assignments, presets, deployment previews, dry runs, rollback and audit history.
-- MCP configuration adapters with backup, external-edit protection and handshake / tools-list diagnostics.
-- Marketplace installation, Git synchronization, encrypted local/WebDAV backups and environment manifests.
-- Ten themes, font sizing, command search, tray controls and release notifications.
+- Central skill library with `SKILL.md` parsing, nested categories, list / three-column / four-column layouts, 48-item pagination, search, favorites and tags.
+- Click-to-assign agent icons with immediate apply/undo, rollback on failure, batch assignment, Windows junctions, macOS/Linux symlinks and managed-copy deployment.
+- Protected same-name external skills; batch deletion to application trash with restore and retry for partial failures; stale project assignments and links are cleaned after external deletion.
+- Agent discovery with installed-only filtering (All / Enabled / Disabled), per-agent enablement, custom paths, deploy diffs and dry runs; owned skills grouped by agent.
+- Project workspace with independent project assignments, pausable/removable project agents and folder picker accepting pasted paths.
+- MCP service library, per-agent assignment and JSON / JSONC / TOML adapters, plus a YAML patch adapter for **DeepSeek Harness** (`cordis.patch.yml`, `@deepseek-ai/dsh-mcp-client` entries; preserves comments, `!!js` and unrelated patches). **Doubao** and other app-managed tools show clear in-app configuration guidance without false errors.
+- Skill marketplaces, encrypted local/WebDAV backups, Git sync, manifest export/import with confirmation dialogs.
+- Light Fluent UI, font sizing, sidebar width, WorkBuddy-style top menu bar (Edit / Window / Help / About), single sidebar brand logo with magnifier search (`Ctrl+K`), command palette, system tray and release notifications.
+
+Existing files or configuration do not guarantee that a running Agent has reloaded or authorized them. Agent-side reload, trust and permission rules still apply.
 
 ## Download
 
 Use actual assets in [Releases](https://github.com/fysh1010/AgentSkillHub/releases/latest). Windows x64 builds include a portable ZIP and NSIS installer. macOS has separate Apple Silicon and Intel DMGs. Linux x64 has DEB and AppImage packages. Verify downloads against `SHA256SUMS.txt`.
 
-Starting with v1.3.1, packages include a `licenses` directory and the About page provides offline notices. A separate `*-licenses.zip` is attached to each release. Preserve these notices when redistributing the application.
+Starting with v1.3.1, packages include a `licenses` directory and the in-app **Settings → About** section provides offline notices. A separate `*-licenses.zip` is attached to each release. Preserve these notices when redistributing the application.
 
-Windows requires WebView2. macOS builds are currently unsigned and not notarized. Linux marketplace extraction requires `bsdtar` (`libarchive-tools` on Debian/Ubuntu); network and Git features use `curl` and `git`. Package builds do not prove every supported agent works on each host. See [compatibility](docs/COMPATIBILITY.md).
+Windows requires WebView2. macOS builds are currently unsigned and not notarized. Linux marketplace extraction requires `bsdtar` (`libarchive-tools` on Debian/Ubuntu); network and Git features use `curl` and `git`. See [compatibility](docs/COMPATIBILITY.md).
 
 ## Getting started
 
-Choose a central library, enable the agents you want to manage, then click agent icons in the library. Add a workspace for project-specific assignments. Bulk operations show a preview; deleting a skill moves its files into application trash. Restoring files does not automatically re-enable previous assignments.
+Open **Settings → General** to choose the central library, then enable the tools you want under **Agents → Local tools**. In the skill library, click an agent icon on a skill row to assign or unassign immediately; bulk actions confirm once in a batch dialog. Add a project in **Project workspace** for project-only assignments. Use the magnifier or `Ctrl+K` for command search, and create an encrypted backup or manifest under **Settings → Backups & sync** before major changes.
 
 Data stays on your machine. Marketplaces, optional translation, release checks, Git and WebDAV contact their corresponding services. There is no model account or inference service bundled with the app.
 
@@ -49,6 +75,6 @@ See [development](docs/DEVELOPMENT.md), [contribution guidelines](CONTRIBUTING.m
 
 ## Project documentation and rights
 
-[Usage](docs/USAGE.md) · [Compatibility](docs/COMPATIBILITY.md) · [Changelog](CHANGELOG.md) · [Support](SUPPORT.md) · [Copyright](COPYRIGHT.md) · [Third-party notices](THIRD_PARTY_NOTICES.md)
+[Usage](docs/USAGE.md) · [Test report](docs/TEST_REPORT.md) · [Compatibility](docs/COMPATIBILITY.md) · [Architecture](docs/ARCHITECTURE.md) · [Changelog](CHANGELOG.md) · [Support](SUPPORT.md) · [Copyright](COPYRIGHT.md) · [Third-party notices](THIRD_PARTY_NOTICES.md)
 
 The [asset inventory](docs/ASSET_SOURCES.json) records pinned upstream files and hashes. The [dependency inventory](docs/DEPENDENCIES.json) records versions, licenses and upstream source archives; [license texts](THIRD_PARTY_LICENSES.txt) preserve the supplied notices. Product names and marks identify compatibility only and imply no affiliation, sponsorship or endorsement. Upstream software licensing does not grant trademark rights. Report specific rights concerns through the [rights form](https://github.com/fysh1010/AgentSkillHub/issues/new?template=rights.yml).

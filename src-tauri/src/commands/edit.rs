@@ -3,7 +3,7 @@
 //! 原则：
 //! 1. 所有写操作只允许落在技能库根目录内，拒绝路径穿越与链接目录；
 //! 2. 覆盖正文先写备份到 `_archive/skill-edits`，原文件可回滚；
-//! 3. 重命名 / 移动会先清理本工具管理的旧链接，并同步配置与技能包里的 key，
+//! 3. 重命名 / 移动会先清理本工具管理的旧链接，并同步配置里的 key，
 //!    未开启配置的 Agent 若仍在使用该技能则拒绝操作。
 
 use crate::commands::deploy::{
@@ -19,7 +19,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use tauri::State;
 
-use super::{now_ts, save_config, push_audit, AppState, SKILL_IO};
+use super::{now_ts, save_config, AppState, SKILL_IO};
 
 fn same_path(a: &Path, b: &Path) -> bool {
     crate::commands::deploy::normalize(a) == crate::commands::deploy::normalize(b)
@@ -255,14 +255,13 @@ fn remove_managed_links(root: &str, cfg: &AppConfig, allowed: &HashSet<String>, 
     removed
 }
 
-/// 把 Agent 配置与技能包中的旧 key 改写为新 key，返回更新数量。
+/// 把 Agent 配置中的旧 key 改写为新 key，返回更新的 Agent 数量。
 fn rewrite_references(
     cfg: &mut AppConfig,
     old_keys: &HashSet<String>,
     new_key: &str,
-) -> (usize, usize) {
+) -> usize {
     let mut updated_agents = 0usize;
-    let mut updated_presets = 0usize;
     for ac in cfg.agent_configs.values_mut() {
         let mut changed = false;
         for k in ac.enabled_skills.iter_mut() {
@@ -275,20 +274,7 @@ fn rewrite_references(
             updated_agents += 1;
         }
     }
-    for preset in cfg.presets.iter_mut() {
-        let mut changed = false;
-        for k in preset.skills.iter_mut() {
-            if old_keys.contains(k) {
-                *k = new_key.to_string();
-                changed = true;
-            }
-        }
-        if changed {
-            preset.updated_ts = now_ts();
-            updated_presets += 1;
-        }
-    }
-    (updated_agents, updated_presets)
+    updated_agents
 }
 
 /// 重命名 / 移动技能（可只改名称或只改分类），并同步所有引用。
@@ -342,7 +328,6 @@ pub fn relocate_skill(
         return Ok(RelocateResult {
             key: new_key,
             updated_agents: 0,
-            updated_presets: 0,
             updated_projects: 0,
             removed_links: 0,
             warnings: Vec::new(),
@@ -378,19 +363,12 @@ pub fn relocate_skill(
         }
     }
 
-    // 收集所有等价旧 key（含别名变体），用于同步配置与技能包。
+    // 收集所有等价旧 key（含别名变体），用于同步配置。
     let mut old_keys: HashSet<String> = HashSet::new();
     old_keys.insert(key.clone());
     for ac in cfg_snapshot.agent_configs.values() {
         for k in &ac.enabled_skills {
             if resolve_skill_target(&root, k).is_some_and(|p| same_path(&p, &target)) {
-                old_keys.insert(k.clone());
-            }
-        }
-    }
-    for preset in &cfg_snapshot.presets {
-        for k in &preset.skills {
-            if old_keys.contains(k) || resolve_skill_target(&root, k).is_some_and(|p| same_path(&p, &target)) {
                 old_keys.insert(k.clone());
             }
         }
@@ -411,12 +389,10 @@ pub fn relocate_skill(
         format!("移动失败（目录可能被占用）：{e}。原目录未改动：{}", target.display())
     })?;
 
-    let (updated_agents, updated_presets, updated_projects);
+    let (updated_agents, updated_projects);
     {
         let mut cfg = state.config.lock().unwrap();
-        let (agents, presets) = rewrite_references(&mut cfg, &old_keys, &new_key);
-        updated_agents = agents;
-        updated_presets = presets;
+        updated_agents = rewrite_references(&mut cfg, &old_keys, &new_key);
         updated_projects = crate::commands::projects::rewrite_project_references(&mut cfg, &old_keys, &new_key);
         if let Some(meta) = cfg.skill_meta.remove(&key) {
             cfg.skill_meta.entry(new_key.clone()).or_insert(meta);
@@ -426,23 +402,11 @@ pub fn relocate_skill(
                 backup.skill_key = new_key.clone();
             }
         }
-        push_audit(
-            &mut cfg,
-            AuditEntry {
-                id: format!("{}-move-{}", now_ts(), new_key),
-                ts: now_ts(),
-                action: "relocate_skill".into(),
-                agent_id: "-".into(),
-                detail: format!("{key} → {new_key}"),
-                actions: Vec::new(),
-            },
-        );
     }
     save_config(&state)?;
     Ok(RelocateResult {
         key: new_key,
         updated_agents,
-        updated_presets,
         updated_projects,
         removed_links,
         warnings: project_warnings,
@@ -553,7 +517,7 @@ pub fn search_skill_content(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::{AgentConfig, SkillPreset};
+    use crate::models::AgentConfig;
 
     fn fixture(tag: &str) -> std::path::PathBuf {
         let root = crate::commands::test_scratch(tag);
@@ -664,6 +628,8 @@ mod tests {
                 skills_subdir: ".claude/skills".into(),
                 deploy_mode: "junction".into(),
                 enabled_skills: vec![key.clone()],
+                disabled_skills: Vec::new(),
+                paused: false,
             }],
         });
 
@@ -681,7 +647,7 @@ mod tests {
     }
 
     #[test]
-    fn rewrite_references_updates_agents_and_presets() {
+    fn rewrite_references_updates_agents() {
         let mut cfg = AppConfig::default();
         cfg.agent_configs.insert(
             "a".into(),
@@ -691,19 +657,11 @@ mod tests {
             "b".into(),
             AgentConfig { enabled_skills: vec!["keep".into()] },
         );
-        cfg.presets.push(SkillPreset {
-            id: "p1".into(),
-            name: "pack".into(),
-            skills: vec!["old/demo".into()],
-            categories: vec![],
-            updated_ts: 0,
-        });
         let old = HashSet::from(["old/demo".to_string()]);
-        let (agents, presets) = rewrite_references(&mut cfg, &old, "new/demo");
-        assert_eq!((agents, presets), (1, 1));
+        let agents = rewrite_references(&mut cfg, &old, "new/demo");
+        assert_eq!(agents, 1);
         assert_eq!(cfg.agent_configs["a"].enabled_skills, vec!["new/demo", "keep"]);
         assert_eq!(cfg.agent_configs["b"].enabled_skills, vec!["keep"]);
-        assert_eq!(cfg.presets[0].skills, vec!["new/demo"]);
     }
 
     #[test]

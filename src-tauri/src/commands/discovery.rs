@@ -87,6 +87,7 @@ fn override_home(id: &str, env: &Environment) -> Option<PathBuf> {
         "openclaw" => "OPENCLAW_STATE_DIR",
         "workbuddy" => "WORKBUDDY_CONFIG_DIR",
         "qoder" | "qoder-cli" => "QODER_CONFIG_DIR",
+        "deepseek-harness" => "DSH_HOME",
         _ => return None,
     };
     env.get(variable)
@@ -102,21 +103,9 @@ fn skill_path_with_env(bases: &Bases, id: &str, env: &Environment) -> Option<Pat
     if let Some(root) = override_home(id, env) {
         return Some(root.join("skills"));
     }
-    // 新安装遵循官方通用用户目录；保留已有 Codex 私有技能目录的兼容行为。
-    if id == "codex" && !bases.home.join(".codex/skills").is_dir() {
-        return Some(bases.home.join(".agents/skills"));
-    }
     let agent = known_agents::KNOWN_AGENTS.iter().find(|a| a.id == id)?;
     if agent.rel.contains(&"*") {
         return None;
-    }
-    if id == "doubao" {
-        let legacy = known_agents::template_path(bases, id).map(PathBuf::from);
-        // 已有工作区优先，避免把旧配置从实际使用的位置迁走。
-        if legacy.as_ref().is_some_and(|p| p.is_dir()) {
-            return legacy;
-        }
-        return Some(bases.home.join("Doubao").join("skills"));
     }
     if agent.rel.first() == Some(&".config") {
         if let Some(root) = env
@@ -141,6 +130,13 @@ fn binary_names(id: &str) -> Vec<&str> {
         "factory" => vec!["droid"],
         "kimi-code" => vec!["kimi"],
         "openclaw" => vec!["openclaw", "clawdbot", "moltbot"],
+        "omp-agent" => vec!["omp"],
+        "command-code" => vec!["command-code", "commandcode"],
+        "kilo" => vec!["kilo", "kilocode"],
+        "deepseek-harness" => vec!["dsh", "deepseek-harness"],
+        "workbuddy-overseas" => vec!["workbuddy-ai", "workbuddy"],
+        "gitlab-duo" => vec!["gitlab-duo", "duo"],
+        "freebuff" => vec!["freebuff", "codebuff"],
         "agents" | "config-agents" => vec![],
         _ if known_agents::name_for(id).is_some() => vec![id],
         _ => vec![],
@@ -539,7 +535,10 @@ fn inspect_agent(
             },
         ));
     }
-    let confidence = if proof.iter().any(|e| {
+    let has_product_dir = proof.iter().any(|e| e.kind == "配置目录")
+        && !shared
+        && !matches!(id.as_str(), "cline" | "warp" | "freebuff" | "amp" | "replit");
+    let confidence = if has_product_dir || proof.iter().any(|e| {
         matches!(
             e.kind.as_str(),
             "安装登记"
@@ -548,6 +547,7 @@ fn inspect_agent(
                 | "开始菜单"
                 | "常见安装位置"
                 | "IDE 扩展"
+                | "环境变量"
         )
     }) {
         "confirmed"
@@ -599,13 +599,25 @@ fn detect_with(
     let mut out = Vec::new();
     let mut paths = HashSet::new();
     // 已保存的自定义路径具有优先级，不用推导路径覆盖用户设置。
+    // 旧别名（如 deepseek 与 deepseek-harness）指向同一产品时合并为一条。
     for a in registered {
+        let canonical = known_agents::canonical_agent_id(&a.id);
+        let id = canonical.unwrap_or(&a.id).to_string();
+        let name = known_agents::name_for(&id)
+            .map(str::to_string)
+            .unwrap_or_else(|| a.name.clone());
+        if out
+            .iter()
+            .any(|item: &MachineAgent| item.id.eq_ignore_ascii_case(&id))
+        {
+            continue;
+        }
         paths.insert(logical_key(Path::new(&a.skills_dir)));
         out.push(inspect_agent(
-            a.id.clone(),
-            a.name.clone(),
+            id.clone(),
+            name,
             PathBuf::from(&a.skills_dir),
-            known_agents::name_for(&a.id).is_some(),
+            known_agents::name_for(&id).is_some(),
             true,
             installs,
             env,
@@ -615,7 +627,10 @@ fn detect_with(
         let Some(path) = skill_path_with_env(bases, a.id, env) else {
             continue;
         };
-        if out.iter().any(|item| item.id == a.id) {
+        if out
+            .iter()
+            .any(|item| item.id.eq_ignore_ascii_case(a.id))
+        {
             continue;
         }
         // 不同工具可以共用同一实际目录，不能按 Junction 目标合并产品。
@@ -632,7 +647,10 @@ fn detect_with(
     }
     // 按账号分目录的产品只接受确实存在的技能目录，不从通用父目录猜测账号。
     for hit in known_agents::detect_existing(bases) {
-        if out.iter().any(|a| a.id == hit.agent_id()) {
+        if out
+            .iter()
+            .any(|a| a.id.eq_ignore_ascii_case(&hit.agent_id()))
+        {
             continue;
         }
         if paths.insert(logical_key(&hit.path)) {
@@ -657,15 +675,23 @@ fn detect_with(
             if !path.is_dir() || !paths.insert(logical_key(&path)) {
                 continue;
             }
-            let id = name[1..].to_string();
-            if out.iter().any(|a| a.id == id) {
+            let raw_id = name[1..].to_string();
+            let canonical = known_agents::canonical_agent_id(&raw_id);
+            let id = canonical.unwrap_or(&raw_id).to_string();
+            if out
+                .iter()
+                .any(|a| a.id.eq_ignore_ascii_case(&id))
+            {
                 continue;
             }
+            let display = known_agents::name_for(&id)
+                .map(str::to_string)
+                .unwrap_or_else(|| super::pretty_agent_name(&raw_id));
             out.push(inspect_agent(
                 id.clone(),
-                super::pretty_agent_name(&id),
+                display,
                 path,
-                false,
+                known_agents::name_for(&id).is_some(),
                 false,
                 installs,
                 env,
@@ -1038,9 +1064,57 @@ mod tests {
         let items = detect_with(&b, &[], &[], &Environment::new());
         let cursor = items.iter().find(|a| a.id == "cursor").unwrap();
         assert!(!cursor.dir_exists);
-        assert_eq!(cursor.confidence, "configured");
+        assert_eq!(cursor.confidence, "confirmed");
+        assert!(cursor.installed);
         assert!(!items.iter().find(|a| a.id == "claude").unwrap().installed);
     }
+    #[test]
+    fn legacy_alias_registrations_for_same_product_are_deduplicated() {
+        let b = bases("discovery_alias_duplicate");
+        let skills = b.home.join(".dsh/skills");
+        fs::create_dir_all(&skills).unwrap();
+        let registered = vec![
+            AgentDef {
+                id: "deepseek".into(),
+                name: "DeepSeek".into(),
+                skills_dir: path_text(&skills),
+                builtin: false,
+            },
+            AgentDef {
+                id: "deepseek-harness".into(),
+                name: "DeepSeek Harness".into(),
+                skills_dir: path_text(&skills),
+                builtin: true,
+            },
+        ];
+        let items = detect_with(&b, &registered, &[], &Environment::new());
+        assert_eq!(
+            items
+                .iter()
+                .filter(|a| a.id.to_ascii_lowercase().contains("deepseek"))
+                .count(),
+            1,
+            "同一产品只能出现一条: {:?}",
+            items.iter().map(|a| &a.id).collect::<Vec<_>>()
+        );
+        assert!(items.iter().any(|a| a.id == "deepseek-harness"));
+        assert!(!items.iter().any(|a| a.id == "deepseek"));
+    }
+
+    #[test]
+    fn dsh_home_overrides_skills_and_installation_evidence() {
+        let b = bases("discovery_dsh_home");
+        let custom = b.home.join("relocated-dsh");
+        let env = Environment::from([("DSH_HOME".into(), path_text(&custom))]);
+        let items = detect_with(&b, &[], &[], &env);
+        let dsh = items
+            .iter()
+            .find(|a| a.id == "deepseek-harness")
+            .expect("DeepSeek Harness");
+        assert_eq!(dsh.skills_dir, path_text(&custom.join("skills")));
+        assert!(dsh.installed);
+    }
+
     #[test]
     fn environment_and_custom_paths_take_precedence() {
         let b = bases("discovery_overrides");
@@ -1141,7 +1215,7 @@ mod tests {
         assert!(portable_agent_path(&agent, &b).is_none());
     }
     #[test]
-    fn repairs_obsolete_doubao_default_without_overwriting_custom_path() {
+    fn doubao_uses_its_product_workspace_without_offering_legacy_home_path() {
         let mut b = bases("discovery_doubao_migration");
         b.local_appdata = Some(b.home.join("Local"));
         fs::create_dir_all(b.home.join("Doubao/skills")).unwrap();
@@ -1151,17 +1225,15 @@ mod tests {
             skills_dir: known_agents::template_path(&b, "doubao").unwrap(),
             builtin: true,
         };
+        assert!(agent.skills_dir.ends_with(r"Doubao\User Data\Default\.doubao\agent_mode\workspace\.user_skills"));
         assert_eq!(
             portable_agent_path(&agent, &b),
-            Some(path_text(&b.home.join("Doubao/skills")))
+            None
         );
         agent.skills_dir = path_text(&b.home.join("custom-doubao-skills"));
         assert!(portable_agent_path(&agent, &b).is_none());
-        agent.skills_dir = r"C:\Users\old-account\AppData\Local\Doubao\User Data\Default\.doubao\agent_mode\workspace\.user_skills".into();
-        assert_eq!(
-            portable_agent_path(&agent, &b),
-            Some(path_text(&b.home.join("Doubao/skills")))
-        );
+        agent.skills_dir = r"C:\Users\old-account\Doubao\skills".into();
+        assert!(portable_agent_path(&agent, &b).is_none());
     }
     #[test]
     fn real_machine_inventory_is_read_only_and_sources_are_valid() {

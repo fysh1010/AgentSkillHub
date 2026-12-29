@@ -23,7 +23,8 @@ watch(() => props.open, async open => {
     restoreBackground();
     await nextTick();
     if (!props.open) {
-      const target = opener?.isConnected && opener !== document.body ? opener : document.querySelector<HTMLElement>(".workspace-location");
+      const fallback = document.querySelector<HTMLElement>("[data-library-settings-trigger], .nav-settings");
+      const target = opener?.isConnected && opener !== document.body ? opener : fallback;
       target?.focus();
     }
     return;

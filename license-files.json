@@ -6,5 +6,13 @@
   "LICENSE.lobe-icons": "public/agent-icons/LICENSE.lobe-icons",
   "LICENSE.magpie": "public/agent-icons/LICENSE.magpie",
   "ASSET_SOURCES.json": "docs/ASSET_SOURCES.json",
-  "DEPENDENCIES.json": "docs/DEPENDENCIES.json"
+  "DEPENDENCIES.json": "docs/DEPENDENCIES.json",
+  "LICENSE.atlaskit-logo.txt": "public/agent-icons/LICENSE.atlaskit-logo.txt",
+  "LICENSE.apache-2.0.txt": "public/agent-icons/LICENSE.apache-2.0.txt",
+  "LICENSE.agpl-3.0.txt": "public/agent-icons/LICENSE.agpl-3.0.txt",
+  "LICENSE.mit-codemaker.txt": "public/agent-icons/LICENSE.mit-codemaker.txt",
+  "LICENSE.mit-lvndry.txt": "public/agent-icons/LICENSE.mit-lvndry.txt",
+  "LICENSE.mit-tabler-icons.txt": "public/agent-icons/LICENSE.mit-tabler-icons.txt",
+  "LICENSE.skills-manager": "public/agent-icons/LICENSE.skills-manager",
+  "BRAND-NOTICES.md": "public/agent-icons/BRAND-NOTICES.md"
 }
